@@ -25,16 +25,18 @@ public enum HiccupReport {
 
     public static func json(
         entries: [TraceEntry], now: Double, saved: Date, reason: String, commit: String?,
-        window: Double = TraceLimits.window, system: System, counts: TraceCounts, awake: Double,
+        window: Double = TraceLimits.window, lost: Double? = nil, system: System, counts: TraceCounts, awake: Double,
         name: (UInt) -> String
     ) -> JSON {
         let items = timeline(entries, now: now, window: window)
+        let covers = covers(now: now, window: window, lost: lost)
         return object([
             "version": 1,
             "saved": .string(saved.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))),
             "reason": .string(reason),
             "commit": commit.map(JSON.string),
             "window": .number(window),
+            "covers": .number(round(covers, 1)),
             "system": object([
                 "load": .array(system.load.map { .number(round($0, 1)) }),
                 "cores": JSON(system.cores),
@@ -51,13 +53,18 @@ public enum HiccupReport {
                 "loads": JSON(counts.loads),
                 "awake": .number(round(awake, 1)),
             ],
-            "summary": .array(summary(items, window: window, system: system, name: name).map(JSON.string)),
+            "summary": .array(summary(items, window: window, covers: covers, system: system, name: name).map(JSON.string)),
             "entries": .array(items.map { json($0, now: now, name: name) }),
         ])
     }
 
-    public static func summary(entries: [TraceEntry], now: Double, window: Double = TraceLimits.window, system: System, name: (UInt) -> String) -> [String] {
-        summary(timeline(entries, now: now, window: window), window: window, system: system, name: name)
+    public static func summary(entries: [TraceEntry], now: Double, window: Double = TraceLimits.window, lost: Double? = nil, system: System, name: (UInt) -> String) -> [String] {
+        summary(timeline(entries, now: now, window: window), window: window, covers: covers(now: now, window: window, lost: lost), system: system, name: name)
+    }
+
+    // The ring drops its oldest entries when it fills, so a report reaches back only to the newest one it dropped.
+    static func covers(now: Double, window: Double, lost: Double?) -> Double {
+        lost.map { min(window, now - $0) } ?? window
     }
 
     public static func line(ms: Double, phase: TraceEntry.Phase, samples: [[String]]) -> String {
@@ -146,7 +153,7 @@ extension HiccupReport {
         return items.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }.map(\.element)
     }
 
-    static func summary(_ items: [Item], window: Double, system: System, name: (UInt) -> String) -> [String] {
+    static func summary(_ items: [Item], window: Double, covers: Double, system: System, name: (UInt) -> String) -> [String] {
         var stalls: [Stall] = []
         var lates: [(event: String, ms: Double)] = []
         var hosts: [Int: String] = [:]
@@ -208,8 +215,9 @@ extension HiccupReport {
         }
         if system.lowPower { lines.append("Low Power Mode was on, so the Mac ran slower than usual.") }
         if quiet {
-            lines.append("Nothing in the last \(Int(window)) s went over the limits: no stall of \(logged) ms or more, no late input, no load over 1 s and no failed load.")
+            lines.append("Nothing in the last \(Int(covers)) s went over the limits: no stall of \(logged) ms or more, no late input, no load over 1 s and no failed load.")
         }
+        if covers < window { lines.append("The trace filled up, so this report reaches back only \(Int(covers)) s.") }
         return lines
     }
 

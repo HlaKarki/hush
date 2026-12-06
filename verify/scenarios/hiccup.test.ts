@@ -26,6 +26,7 @@ test("the report carries its header, the system's state and this launch's log li
   expect(r.version).toBe(1);
   expect(r.reason).toBe("debug");
   expect(r.window).toBe(180);
+  expect(r.covers).toBe(180);
   expect(r.system.cores).toBeGreaterThan(0);
   expect(r.system.load).toHaveLength(3);
   expect(["nominal", "fair", "serious", "critical"]).toContain(r.system.thermal);

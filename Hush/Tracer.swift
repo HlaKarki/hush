@@ -57,6 +57,7 @@ enum Tracer {
         var saved: Date
         var reason: String
         var window: Double
+        var lost: Double?
         var system: HiccupReport.System
         var awake: Double
         var open: Double?
@@ -66,20 +67,20 @@ enum Tracer {
         let now = now
         // Read before the copy, so a stretch that ends between the two still finds its samples.
         let open = StallWatch.open
-        let (entries, counts) = ring.withLock { ($0.since(now - window), $0.counts) }
+        let (entries, counts, lost) = ring.withLock { ($0.since(now - window), $0.counts, $0.lost) }
         var load = [Double](repeating: 0, count: 3)
         getloadavg(&load, 3)
         let info = ProcessInfo.processInfo
         let shown = Thread.isMainThread ? MainActor.assumeIsolated { shown() } : nil
         let system = HiccupReport.System(load: load, cores: info.activeProcessorCount, thermal: thermal(info.thermalState), lowPower: info.isLowPowerModeEnabled,
                                          hz: shown?.hz, up: now, pages: shown?.pages, live: shown?.live)
-        return Snapshot(entries: entries, counts: counts, now: now, saved: Date(), reason: reason, window: window, system: system, awake: StallWatch.awake, open: open)
+        return Snapshot(entries: entries, counts: counts, now: now, saved: Date(), reason: reason, window: window, lost: lost, system: system, awake: StallWatch.awake, open: open)
     }
 
     static func build(_ snapshot: Snapshot) -> JSON {
         let (entries, names) = named(snapshot.entries, open: snapshot.open)
         return HiccupReport.json(entries: entries, now: snapshot.now, saved: snapshot.saved, reason: snapshot.reason,
-                                 commit: Bundle.main.infoDictionary?["HushCommit"] as? String, window: snapshot.window, system: snapshot.system,
+                                 commit: Bundle.main.infoDictionary?["HushCommit"] as? String, window: snapshot.window, lost: snapshot.lost, system: snapshot.system,
                                  counts: snapshot.counts, awake: snapshot.awake, name: { names[Int($0)] })
     }
 

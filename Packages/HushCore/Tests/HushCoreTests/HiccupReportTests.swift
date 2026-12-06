@@ -33,6 +33,7 @@ import Testing
         #expect(json["reason"] == .string("asked"))
         #expect(json["commit"] == .string("b814b3c"))
         #expect(json["window"] == .number(180))
+        #expect(json["covers"] == .number(180))
         let system: JSON = ["load": [2.0, 1.5, 1.0], "cores": 12, "thermal": "nominal", "lowPower": false, "hz": 120, "up": 5340.2, "pages": 14, "live": 6]
         #expect(json["system"] == system)
         let counts: JSON = ["stalls": ["30": 12, "50": 4, "100": 2, "250": 0], "late": 3, "loads": 41, "awake": 812.4]
@@ -363,6 +364,23 @@ import Testing
         let unnamed = ["WebKit + 4096", "0x10"] + Self.runLoop
         #expect(HiccupReport.line(ms: 300, phase: .work, samples: [unnamed]) == "stall: the main thread held 300 ms in WebKit")
         #expect(HiccupReport.line(ms: 300, phase: .work, samples: [Self.runLoop]) == "stall: the main thread held 300 ms in CoreFoundation __CFRunLoopRun")
+    }
+
+    @Test func aRingThatDroppedEntriesInsideTheWindowSaysHowFarBackTheReportReaches() {
+        let filled = "The trace filled up, so this report reaches back only 65 s."
+        let json = HiccupReport.json(entries: [], now: now, saved: saved, reason: "asked", commit: nil, lost: now - 65.43, system: quiet,
+                                     counts: TraceCounts(stalls: [0, 0, 0, 1]), awake: 1, name: name)
+        #expect(json["covers"] == .number(65.4))
+        #expect(json["summary"] == [
+            "Nothing in the last 65 s went over the limits: no stall of 100 ms or more, no late input, no load over 1 s and no failed load.", .string(filled),
+        ])
+        let stall = [ago(10, .stall(began: now - 10.2, ms: 182, phase: .work))]
+        #expect(HiccupReport.summary(entries: stall, now: now, lost: now - 65.43, system: quiet, name: name)
+            == ["1 stall of 100 ms or more. It held the main thread 182 ms, and no stack was taken.", filled])
+        let older = HiccupReport.json(entries: [], now: now, saved: saved, reason: "asked", commit: nil, lost: now - 180.5, system: quiet,
+                                      counts: TraceCounts(), awake: 1, name: name)
+        #expect(older["covers"] == .number(180))
+        #expect(older["summary"] == [.string(nothing)])
     }
 
     @Test func aStallThatEndsInsideTheWindowKeepsTheSamplesTakenBeforeItsStart() {

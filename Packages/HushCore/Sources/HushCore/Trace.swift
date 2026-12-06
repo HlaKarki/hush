@@ -97,6 +97,7 @@ public struct TraceCounts: Sendable, Equatable {
 
 public struct TraceRing: Sendable {
     public private(set) var counts = TraceCounts()
+    public private(set) var lost: Double?
     private var entries: [TraceEntry] = []
     private var next = 0
     private let capacity: Int
@@ -116,7 +117,12 @@ public struct TraceRing: Sendable {
         var entry = entry
         entry.what = fitted(entry.what)
         counts.add(entry.what)
-        if entries.count < capacity { entries.append(entry) } else { entries[next] = entry }
+        if entries.count < capacity {
+            entries.append(entry)
+        } else {
+            lost = Swift.max(lost ?? -.infinity, entries[next].at)
+            entries[next] = entry
+        }
         next = (next + 1) % capacity
     }
 

@@ -40,6 +40,21 @@ import Testing
         #expect(ring.since(0).count == 8)
     }
 
+    @Test func theRingKeepsTheNewestMomentItDropped() {
+        var ring = TraceRing(capacity: 2)
+        ring.add(log(1))
+        ring.add(log(2))
+        #expect(ring.lost == nil)
+        ring.add(log(3))
+        #expect(ring.lost == 1)
+        ring.add(log(4))
+        ring.add(log(3.5))
+        #expect(ring.lost == 3)
+        ring.add(log(5))
+        ring.add(log(6))
+        #expect(ring.lost == 4)
+    }
+
     @Test func everyTextInAnEntryIsCutToTheLimitInCharacters() {
         var ring = TraceRing(text: 5)
         ring.add(log(1, "abcdefgh"))

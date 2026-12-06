@@ -262,6 +262,7 @@ extension AppController {
             "little": littleState(),
             "littleLinks": JSON(littleLinks),
             "counts": ["pages": JSON(engine.pages.count), "browsers": JSON(engine.browsers.count)],
+            "trace": Tracer.state(),
             "thumbnailAsks": JSON(engine.pages.filter(\.thumbnailAsked).count),
             "engine": ["version": JSON(engine.version)],
             "profile": ["dir": JSON(profile.dir.path), "guarded": JSON(profile.guarded), "moved": JSON(profile.moved),

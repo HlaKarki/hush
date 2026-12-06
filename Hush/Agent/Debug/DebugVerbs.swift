@@ -63,6 +63,21 @@ extension AppController {
                           "pid": JSON(Int(getpid()))]
             case "debug.state":
                 result = debugState()
+            case "debug.trace":
+                let span = request.args["window"]?.number ?? TraceLimits.window
+                if request.args["save"]?.bool == true {
+                    let (report, file) = await Tracer.saved(reason: "debug", window: span)
+                    result = ["report": report, "path": JSON(file?.path)]
+                } else {
+                    result = ["report": await Tracer.report(reason: "debug", window: span)]
+                }
+            case "debug.stall":
+                guard let ms = request.args["ms"]?.number, (0...10_000).contains(ms) else { throw ControlFailure("bad_args", "args.ms must be 0 to 10000") }
+                guard let how = Tracer.StallHow(rawValue: request.args["how"]?.string ?? "busy") else {
+                    throw ControlFailure("bad_args", "args.how must be busy, wait, draw, event or loop")
+                }
+                try await Tracer.debugStall(ms: ms, how: how, mode: request.args["mode"]?.string ?? "hush.debug.loop", in: window)
+                result = [:]
             case "debug.nowPlaying":
                 var pages: [JSON] = []
                 for (page, read) in engine.pages.map({ page in (page, Task { await page.nowPlayingSession() }) }) {
@@ -91,6 +106,16 @@ extension AppController {
                 result = ["shown": JSON(claudeTask)]
             case "debug.key":
                 result = try input.key(try request.args.required("key"), modifiers: request.args.strings("modifiers"), in: try debugOwnWindow(request.args))
+            case "debug.late":
+                guard let ms = request.args["ms"]?.number, ms >= 0 else { throw ControlFailure("bad_args", "args.ms must be a number of 0 or more") }
+                try input.late([ms])
+                result = [:]
+            case "debug.backlog":
+                guard let ages = request.args["ms"]?.array?.compactMap(\.number), !ages.isEmpty else {
+                    throw ControlFailure("bad_args", "args.ms must be a list of numbers")
+                }
+                try input.late(ages)
+                result = [:]
             case "debug.flags":
                 result = try input.flags(request.args.strings("modifiers"))
             case "debug.click":

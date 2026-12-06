@@ -64,6 +64,20 @@ struct FakeInput {
         return flags
     }
 
+    // The other fake inputs go straight to a window, so this posts keys made `ages` ms ago through the app's queue, where a late input is measured.
+    func late(_ ages: [Double]) throws {
+        guard let window else { throw ControlFailure("no_window", "there is no window for key events") }
+        let now = ProcessInfo.processInfo.systemUptime
+        for age in ages {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: now - age / 1000,
+                                               windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                               isARepeat: false, keyCode: 80) else {
+                throw ControlFailure("key_failed", "NSEvent refused a late key")
+            }
+            NSApp.postEvent(event, atStart: false)
+        }
+    }
+
     // debug.key sends a key with its modifiers down and never lifts them, so this is how a test lets go of Ctrl.
     func flags(_ modifiers: [String]) throws -> JSON {
         guard let window else { throw ControlFailure("no_window", "there is no window for key events") }

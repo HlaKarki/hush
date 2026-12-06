@@ -65,6 +65,7 @@ extension AppController {
                 result = debugState()
             case "debug.trace":
                 let span = request.args["window"]?.number ?? TraceLimits.window
+                if request.args["forget"]?.bool == true { Tracer.forgetSaves() }
                 if request.args["save"]?.bool == true {
                     let (report, file) = await Tracer.saved(reason: "debug", window: span)
                     result = ["report": report, "path": JSON(file?.path)]

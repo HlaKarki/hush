@@ -15,6 +15,10 @@ extension Tracer {
         save(reason: reason)
     }
 
+    static func forgetSaves() {
+        saves.withLock { $0 = HiccupSaves() }
+    }
+
     static func save(reason: String, then: (@MainActor (URL?) -> Void)? = nil) {
         let snapshot = snapshot(reason: reason)
         naming.async {

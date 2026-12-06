@@ -12,6 +12,7 @@ extension Tracer {
     static func input(_ event: NSEvent) {
         guard let kind = inputs[event.type], let ms = lates.late(made: event.timestamp, handled: now) else { return }
         note(.late(event: kind, ms: ms))
+        saveIfDue(ms: ms, reason: "late")
     }
 
     @MainActor

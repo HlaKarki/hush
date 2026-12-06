@@ -95,17 +95,35 @@ test("a report saved after the clock moved back stays, and a report the user ask
   expect(kept).not.toContain("20990101-000000-ahead.json");
 });
 
+// A launch on a busy Mac can hold the main thread 400 ms and take the one save of its 10 minutes, so each test starts by forgetting that save.
+async function byItself() {
+  const before = await settled();
+  await hush.call("debug.trace", { window: 1, forget: true });
+  return async () => (await settled()).filter(name => !before.includes(name) && /-(stall|late)\.json$/.test(name));
+}
+
 test("a stall of 400 ms or more saves one report by itself, and the next one inside 10 minutes saves none", async () => {
-  const stalls = async () => (await settled()).filter(name => name.endsWith("-stall.json"));
+  const added = await byItself();
   await hush.call("debug.stall", { ms: 450, how: "busy" });
-  // A launch on a busy Mac can hold the main thread 400 ms, and then its report is the one save instead of this stall's.
-  const saved = await stalls();
+  const saved = await added();
   expect(saved.length).toBe(1);
   const file = read(saved[0]);
   expect(file.reason).toBe("stall");
   expect(file.entries.some((e: any) => e.kind === "stall" && e.ms >= 400)).toBe(true);
   await hush.call("debug.stall", { ms: 450, how: "busy" });
-  expect(await stalls()).toEqual(saved);
+  expect(await added()).toEqual(saved);
+});
+
+test("a key handled 450 ms late saves one report by itself, and it holds that late input", async () => {
+  const added = await byItself();
+  const late = (await hush.state()).trace.late;
+  await hush.call("debug.late", { ms: 450 });
+  await hush.waitFor("the late key in the trace", s => s.trace.late > late);
+  const saved = await added();
+  expect(saved.length).toBe(1);
+  const file = read(saved[0]);
+  expect(file.reason).toBe("late");
+  expect(file.entries.some((e: any) => e.kind === "late" && e.ms >= 450)).toBe(true);
 });
 
 test("a block still running at 3 s leaves a hang report with the stall open", async () => {

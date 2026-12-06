@@ -54,6 +54,8 @@ const allowance: Partial<Metrics> = {
   b2GpuMB: 15, b8GpuMB: 6, b9StripGpuMB: 5, b9CaptureGpuMB: 6,
   // B1's GPU process reads about 11 or 14 MB on one build at one pressure level, so its allowance covers both sizes.
   b1GpuMB: 5.5,
+  // B1's total steps by 3 MB with its GPU process's two sizes, so its allowance covers the larger one.
+  b1IdleMB: 10,
   // A renderer's footprint steps by the block list pages it has read (B8 at 46.4, 50.4, 52, 55.1 or 55.6 MB on the same
   // code), so the allowance covers one renderer's lists and still fails on one more renderer, which costs 11 MB or more.
   b8RendererMB: 10,

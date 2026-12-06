@@ -311,7 +311,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             return 78
         }
         if profile.moved { Log.line("profile moved into the guarded folder") }
-        if !testing, !profile.guarded { Log.line("FAIL profile is outside the guarded folder") }
+        if !testing, ProfileBox.ownEntitled, !profile.guarded { Log.line("FAIL profile is outside the guarded folder") }
         NSApp.delegate = self
         makeEngine(lock: lock)
         makeStores()

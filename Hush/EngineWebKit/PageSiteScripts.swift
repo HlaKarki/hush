@@ -58,8 +58,8 @@ extension HushPage {
         guard let web, let host = zapHost, let js = Self.siteJS(host), let site = ZapList.site(host) else { return }
         let script = "if (!document[Symbol.for(\"hush.boosted\")]) { document[Symbol.for(\"hush.boosted\")] = true;\n(async () => {\n" + js
             + "\n})().catch(error => console.error(\"Hush Boost:\", error)); }\ntrue"
-        web.runQuietly(script, in: nil, in: .defaultClient) { result in
-            if case .failure(let error) = result { Log.line("boost script failed on \(site): \(error.localizedDescription)") }
+        web.runQuietly(script, in: nil, in: .defaultClient) { [profile] result in
+            if case .failure(let error) = result { Log.line("boost script failed on \(profile.logged(site)): \(error.localizedDescription)") }
         }
     }
 

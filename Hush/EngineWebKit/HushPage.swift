@@ -474,7 +474,7 @@ final class HushPage: NSObject {
         if hung {
             hung = false
             hangCheck?.cancel()
-            Log.line("page left while it didn't respond at \(url.host() ?? "a blank page")")
+            Log.line("page left while it didn't respond at \(profile.logged(url.host() ?? "a blank page"))")
             leaveProcess(current, for: url)
         }
         guard let web else { return }
@@ -557,7 +557,7 @@ final class HushPage: NSObject {
         crash = gone
         // The resetting kill forgets the address after its terminate call, so the page keeps the last one it showed either way.
         if let shown { held = PageState(url: shown.url, title: shown.title) }
-        Log.line("page crashed (\(gone.rawValue)) at \(address?.absoluteString ?? "a blank page"), \(why)")
+        Log.line("page crashed (\(gone.rawValue)) at \(profile.logged(address?.absoluteString ?? "a blank page")), \(why)")
         pipEnded()
         forgetPiPFrames()
         onCrash?(gone)
@@ -624,7 +624,7 @@ final class HushPage: NSObject {
 
     // debug.close closes the page the way its own window.close() does.
     func closeAsClient() async throws {
-        Log.line("page closed by the test at \(url?.host() ?? "a blank page")")
+        Log.line("page closed by the test at \(profile.logged(url?.host() ?? "a blank page"))")
         closed?(self)
     }
 
@@ -712,7 +712,7 @@ final class HushPage: NSObject {
             heldStorage = storage
             tearDown(web)
             asleep = true
-            Log.line("page slept at \(held?.url?.host() ?? "a blank page")\(held?.data == nil ? " with no state to wake from" : "")")
+            Log.line("page slept at \(profile.logged(held?.url?.host() ?? "a blank page"))\(held?.data == nil ? " with no state to wake from" : "")")
             onChange?(self)
             done(true)
         }
@@ -858,10 +858,10 @@ final class HushPage: NSObject {
     func run(_ dialog: PageDialog, answer: @escaping (PageDialogAnswer) -> Void) {
         let ticket = DialogTicket(answer)
         guard let dialogs, !closing else {
-            Log.line("\(dialog.kind.rawValue) on \(url?.host() ?? "a page") with no presenter, answered with the default")
+            Log.line("\(dialog.kind.rawValue) on \(profile.logged(url?.host() ?? "a page")) with no presenter, answered with the default")
             return ticket.answer(dialog.kind == .alert || dialog.kind == .beforeUnload ? .accept(text: nil) : .cancel)
         }
-        Log.line("\(dialog.kind.rawValue) on \(url?.host() ?? "a page")")
+        Log.line("\(dialog.kind.rawValue) on \(profile.logged(url?.host() ?? "a page"))")
         openDialog = ticket
         let reply: (PageDialogAnswer) -> Void = { [weak self] value in
             ticket.answer(value)
@@ -891,13 +891,13 @@ final class HushPage: NSObject {
         openSignIn = signIn
         let title = signIn.proxy ? "Sign in to the proxy \(signIn.site)" : "Sign in to \(signIn.site)"
         let message = signIn.secure ? "" : "This site doesn't use a secure connection, so others on the network can see the password."
-        run(PageDialog(kind: .signIn, title: title, message: message, defaultText: nil)) { [weak self] answer in
+        run(PageDialog(kind: .signIn, title: title, message: message, defaultText: nil)) { [weak self, profile] answer in
             self?.openSignIn = nil
             if case .signIn(let user, let password) = answer {
-                Log.line("sign-in on \(signIn.site) sent")
+                Log.line("sign-in on \(profile.logged(signIn.site)) sent")
                 signIn.answer(.useCredential, URLCredential(user: user, password: password, persistence: .forSession))
             } else {
-                Log.line("sign-in on \(signIn.site) cancelled")
+                Log.line("sign-in on \(profile.logged(signIn.site)) cancelled")
                 signIn.answer(.rejectProtectionSpace, nil)
             }
         }

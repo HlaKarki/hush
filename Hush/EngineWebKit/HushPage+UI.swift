@@ -14,7 +14,7 @@ extension HushPage: WKUIDelegate {
         if !keepsPopupsInside, Self.asksPopup(windowFeatures) {
             let size = windowFeatures.width.flatMap { w in windowFeatures.height.map { NSSize(width: w.doubleValue, height: $0.doubleValue) } }
             guard let popup = makePopup?(configuration, size) else { return nil }
-            Log.line("page opened a pop-up window on \(action.request.url?.host() ?? "a blank page")")
+            Log.line("page opened a pop-up window on \(profile.logged(action.request.url?.host() ?? "a blank page"))")
             return popup.web
         }
         guard let page = makeOpened?(configuration) else { return nil }
@@ -22,7 +22,7 @@ extension HushPage: WKUIDelegate {
         let target = action.request.url
         let peek = target.map { peeksLink?($0, flags.contains(.shift)) == true } ?? false
         let foreground = !flags.contains(.command) || flags.contains(.shift)
-        Log.line("page opened \(target?.absoluteString ?? "a blank page")")
+        Log.line("page opened \(profile.logged(target?.absoluteString ?? "a blank page"))")
         // WebKit loads the request into the returned view once this returns, so the shell hears of the page a turn later.
         DispatchQueue.main.async { [weak self] in
             self?.opened?(page, peek || foreground, self, peek ? .peek : .tab)
@@ -54,7 +54,7 @@ extension HushPage: WKUIDelegate {
     func webViewDidClose(_ webView: WKWebView) {
         guard !closing else { return }
         if closeAsk != nil { return settleClose(true) }
-        Log.line("page closed itself at \(url?.host() ?? "a blank page")")
+        Log.line("page closed itself at \(profile.logged(url?.host() ?? "a blank page"))")
         closed?(self)
     }
 

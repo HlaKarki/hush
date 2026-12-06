@@ -40,6 +40,7 @@ struct PageDownload {
 struct HushDownload {
     let id: String
     let path: String
+    let logName: String
     let state: DownloadList.State
     let received: Int64
     let total: Int64

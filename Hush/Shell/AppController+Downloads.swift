@@ -7,7 +7,7 @@ extension AppController {
                                        total: download.total)
         if changed {
             let name = (download.path as NSString).lastPathComponent
-            Log.line("download \(download.state.rawValue): \(name)")
+            Log.line("download \(download.state.rawValue): \(download.logName)")
             switch download.state {
             case .done: toast?.show("Downloaded \(name)", .downloaded)
             case .failed where download.blocked:
@@ -30,7 +30,7 @@ extension AppController {
         case .open: opener.open(download.path)
         case .reveal: opener.reveal(download.path)
         case .drag(let event, let row): opener.drag(download.path, from: row, event: event)
-        case .cancel: if !engine.cancelDownload(id) { Log.line("download \(download.name) had already stopped") }
+        case .cancel: if !engine.cancelDownload(id) { Log.line("a download had already stopped") }
         case .remove:
             downloads.remove(id)
             refreshSidebar()

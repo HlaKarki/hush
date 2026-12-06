@@ -21,7 +21,7 @@ extension HushPage {
             self?.ping { answered in
                 guard let self, !answered, !self.hung, self.crash == nil else { return }
                 self.hung = true
-                Log.line("page stopped responding at \(self.url?.absoluteString ?? "a blank page")")
+                Log.line("page stopped responding at \(self.profile.logged(self.url?.absoluteString ?? "a blank page"))")
                 self.onChange?(self)
             }
         }
@@ -41,7 +41,7 @@ extension HushPage {
         hangCheck?.cancel()
         guard hung else { return }
         hung = false
-        Log.line("page responding again at \(url?.absoluteString ?? "a blank page")")
+        Log.line("page responding again at \(profile.logged(url?.absoluteString ?? "a blank page"))")
         onChange?(self)
     }
 }

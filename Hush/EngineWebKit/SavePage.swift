@@ -33,7 +33,7 @@ extension HushPage {
         // The row goes to the profile, so a page closed mid-archive still lists its file.
         let profile = profile
         let list: @MainActor @Sendable (DownloadList.State, Int64) -> Void = { state, size in
-            profile.onUserDownload?(HushDownload(id: id, path: target.path, state: state, received: size, total: size))
+            profile.onUserDownload?(HushDownload(id: id, path: target.path, logName: profile.logged(target.lastPathComponent), state: state, received: size, total: size))
         }
         guard let web else {
             Log.line("save page failed, since the page closed before its panel ended")

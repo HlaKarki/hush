@@ -76,6 +76,9 @@ final class HushProfile: NSObject {
         return made
     }()
 
+    // A private window must leave no trace of where it went, so every log line that names a page's place or a download's file passes it through here.
+    func logged(_ name: @autoclosure () -> String) -> String { dir == nil ? "a private page" : name() }
+
     // The command bar ranks a copy of the pages on each key, so the profile keeps them in the rank's own type and the copy costs nothing.
     typealias Page = VisitedPage
 

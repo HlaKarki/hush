@@ -47,7 +47,7 @@ extension HushProfile {
                 }
             }
         }
-        Log.line("download started from \(page.url?.host() ?? "a page")")
+        Log.line("download started from \(logged(page.url?.host() ?? "a page"))")
     }
 
     func cancel(_ id: String) -> Bool {
@@ -69,7 +69,7 @@ extension HushProfile {
             try? FileManager.default.removeItem(atPath: path)
         }
         report(entry)
-        Log.line("download \(state.rawValue): \(((entry.path ?? "") as NSString).lastPathComponent)")
+        Log.line("download \(state.rawValue): \(logged(((entry.path ?? "") as NSString).lastPathComponent))")
         downloads[entry.id] = nil
     }
 
@@ -79,7 +79,7 @@ extension HushProfile {
         if entry.folder == nil {
             let onDisk = entry.state == .done ? (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber : nil
             let size = onDisk?.int64Value
-            onUserDownload?(HushDownload(id: entry.id, path: path, state: entry.state,
+            onUserDownload?(HushDownload(id: entry.id, path: path, logName: logged((path as NSString).lastPathComponent), state: entry.state,
                                         received: size ?? max(0, progress.completedUnitCount),
                                         total: size ?? max(0, progress.totalUnitCount), blocked: entry.blocked))
         }

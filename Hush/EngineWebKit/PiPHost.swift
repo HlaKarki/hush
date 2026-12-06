@@ -340,7 +340,7 @@ extension HushPage {
         content.add(PiPMessages.shared, contentWorld: .defaultClient, name: PagePiPState.handler)
     }
 
-    private var pipHost: String { url?.host() ?? "a page" }
+    private var pipHost: String { profile.logged(url?.host() ?? "a page") }
 
     // WebKit calls this as the video lands in the panel and again once it has left.
     @objc(_webView:hasVideoInPictureInPictureDidChange:)

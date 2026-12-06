@@ -8,7 +8,7 @@ extension HushPage {
     func fullScreenAsked(_ on: Bool) {
         guard on != pageFullScreen else { return }
         pageFullScreen = on
-        let site = url?.host() ?? "a page"
+        let site = profile.logged(url?.host() ?? "a page")
         if on {
             guard let fullScreen else { return Log.line("full screen from \(site) stays in its window") }
             Log.line("full screen from \(site)")

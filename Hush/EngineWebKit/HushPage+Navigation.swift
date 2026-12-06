@@ -32,7 +32,7 @@ extension HushPage: WKNavigationDelegate {
         }
         // The scheme check comes first, since a refusal reports a block even for a page that loads anyway.
         if main, let target = action.request.url, !["about", "data"].contains(target.scheme ?? ""), let allows, !allows(target) {
-            Log.line("navigation blocked by the allow list: \(target.host() ?? target.absoluteString)")
+            Log.line("navigation blocked by the allow list: \(profile.logged(target.host() ?? target.absoluteString))")
             commitSettled()
             return decisionHandler(.cancel)
         }
@@ -215,10 +215,10 @@ extension HushPage: WKNavigationDelegate {
 
     // Only tabs are timed, so a private window and a task's page leave no host in the log.
     private func logLoad() {
-        guard inTabs?() == true, web?.configuration.websiteDataStore.isPersistent == true, url?.scheme?.hasPrefix("http") == true, let began = loadBegan, let committed = loadCommitted, committed >= began, let host = url?.host() else { return }
+        guard inTabs?() == true, url?.scheme?.hasPrefix("http") == true, let began = loadBegan, let committed = loadCommitted, committed >= began, let host = url?.host() else { return }
         loadBegan = nil
         let seconds = { (at: TimeInterval) in String(format: "%.2f s", at - began) }
-        Log.line("page loaded \(host): shown after \(seconds(committed)), done after \(seconds(ProcessInfo.processInfo.systemUptime))")
+        Log.line("page loaded \(profile.logged(host)): shown after \(seconds(committed)), done after \(seconds(ProcessInfo.processInfo.systemUptime))")
     }
 
     // WebKit shows what it can and asks before anything else, so an attachment or a type it can't show becomes a download.
@@ -381,14 +381,14 @@ extension HushPage: WKNavigationDelegate {
         let scheme = space.protocol ?? "http"
         let site = space.port == 0 || space.port == (scheme == "https" ? 443 : 80) ? space.host : "\(space.host):\(space.port)"
         if let onRefused {
-            Log.line("sign-in prompt for \(site) cancelled")
+            Log.line("sign-in prompt for \(profile.logged(site)) cancelled")
             completionHandler(.rejectProtectionSpace, nil)
             return onRefused(.signIn(authority: "\(scheme)://\(site)"))
         }
         // Chromium calls a page on its own machine trustworthy over plain http too.
         let local = ["localhost", "127.0.0.1", "::1"].contains(space.host) || space.host.hasSuffix(".localhost")
         signIns.append(SignIn(site: site, secure: scheme == "https" || local, proxy: space.isProxy(), answer: completionHandler))
-        if dialogs == nil { Log.line("sign-in on \(site) waits for its tab to show") }
+        if dialogs == nil { Log.line("sign-in on \(profile.logged(site)) waits for its tab to show") }
         nextSignIn()
     }
 
@@ -396,7 +396,7 @@ extension HushPage: WKNavigationDelegate {
     @objc(_webViewWebProcessDidBecomeUnresponsive:)
     func becameUnresponsive(_ webView: WKWebView) {
         guard webView === web, !hung, crash == nil else { return }
-        Log.line("WebKit reported the page unresponsive at \(url?.absoluteString ?? "a blank page")")
+        Log.line("WebKit reported the page unresponsive at \(profile.logged(url?.absoluteString ?? "a blank page"))")
         checkHang(after: 12)
     }
 
@@ -438,7 +438,7 @@ extension HushPage: WKNavigationDelegate {
     func reloadAfterKill() {
         guard let bypassingCache = reloadWhenGone, let web else { return }
         reloadWhenGone = nil
-        Log.line("page reloaded after it stopped responding at \(url?.absoluteString ?? "a blank page")")
+        Log.line("page reloaded after it stopped responding at \(profile.logged(url?.absoluteString ?? "a blank page"))")
         originAfterCommit = bypassingCache
         web.reload()
         onChange?(self)

@@ -17,7 +17,7 @@ const commit = key("HushCommit");
 // An id with .webkit added or taken away names another app, so this is an id this bundle doesn't have.
 const own = key("CFBundleIdentifier");
 const theirs = own.includes(".webkit") ? own.replace(".webkit", "") : own.replace("dev.hla.hush", "dev.hla.hush.webkit");
-// hush-update takes a build only from the team that signed it, so a build signed ad hoc refuses every update.
+// A build with no team takes no update, so the swap tests need a team's build and the refusal test needs one with none.
 const signed = teamOf(bundle) !== null;
 let hush: Hush;
 let dir: string;
@@ -115,7 +115,7 @@ test("a staged build waits while the user is there, while a private window is op
   expect(statSync(held("next")).isDirectory()).toBe(true);
 });
 
-test.skipIf(signed)("a build signed without a team refuses every update, and Hush stays up", async () => {
+test.skipIf(signed)("a build signed without a team refuses a staged build with the user away, and Hush stays up", async () => {
   const before = statSync(target).ino;
   // The page moves on, so the typed text is gone and nothing holds the build back.
   await hush.open(fixtures.url("/second"));

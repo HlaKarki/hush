@@ -1848,7 +1848,7 @@ test("a worker that keeps calling the extension API stays past the 30 s idle, so
   const wake = wakeKey.id;
   const started = await hush.call("task.start", { name: "wake", space: "general", allow: ["*"] });
   const page = await hush.pageFor(started.targetIDs[0]);
-  // The app hears of a title after the page sets it, and a page that just loaded has none yet, so the page itself gives its title.
+  // A page that just loaded has not told the app its title yet, so the page itself gives its title.
   const ask = async (query = "") => {
     await page.goto(`chrome-extension://${wake}/wake.html${query}`);
     return page.waitForFunction(() => document.title !== "Wake" && document.title, undefined, { timeout: 8000 });

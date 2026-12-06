@@ -29,8 +29,7 @@ export function ownCopy(source: string) {
   mkdirSync(dirname(app), { recursive: true });
   run(["/bin/cp", "-Rc", source, app]);
   run(["/usr/libexec/PlistBuddy", "-c", `Set :CFBundleIdentifier ${own}`, plist(app)]);
-  // The new id breaks the old seal, so the copy is signed again the way the build was: by the same team, which keeps its app
-  // group valid, or ad hoc.
+  // The new id breaks the build's seal, so the copy is signed again with the build's entitlements, ad hoc when the build was.
   run(["codesign", "--force", "--sign", teamOf(source) ? teamIdentity() : "-", "--preserve-metadata=entitlements,flags,runtime", app]);
   const id = idOf(app);
   return {

@@ -33,7 +33,6 @@ export function macprobe(...args: string[]): any {
   return JSON.parse(out.stdout.toString());
 }
 
-// The team that signed a build, or null for one signed ad hoc, which a checkout with no Config/Local.xcconfig makes.
 export const teamOf = (app: string) =>
   /^TeamIdentifier=(?!not set$)(.+)$/m.exec(Bun.spawnSync(["codesign", "-dv", app]).stderr.toString())?.[1] ?? null;
 
@@ -100,7 +99,7 @@ export class Hush {
     if (!existsSync(app)) throw new Error(`no Hush build at ${app}, run scripts/check or xcodebuild first`);
     for (const old of live) if (old.dir === opts.dir && old.alive()) stop(old.proc);
     const dir = opts.dir ?? join(runDir, `${name}-${Math.random().toString(36).slice(2, 6)}`);
-    // macOS binds a socket path of 103 bytes at most, and Hush would only time out on a longer one.
+    // macOS binds a socket path of 103 bytes at most, so a longer folder fails here by name before the wait for the socket times out.
     if (Buffer.byteLength(join(dir, "control.sock")) > 103) throw new Error(`${dir} is too long a folder for a socket, so set HUSH_RUN_DIR to a short one like /tmp/hush-run`);
     mkdirSync(dir, { recursive: true });
     // A killed Hush leaves its socket behind, so the wait below would find the old file with nobody listening.

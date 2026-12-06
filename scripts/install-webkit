@@ -55,7 +55,7 @@ mkdir -p $logs
 trap '$lsr -u $built 2>/dev/null' EXIT
 
 running() { scripts/hush-running $target }
-team() { codesign -dv $1 2>&1 | sed -n 's/^TeamIdentifier=//p' }
+team() { codesign -dv $1 2>&1 | sed -n '/^TeamIdentifier=not set$/d; s/^TeamIdentifier=//p' }
 # Replacing the bundle under a running Hush would crash the user's session, so only one that reads update/next.noindex stays open.
 refuse_if_stuck() {
   if running && [[ $(/usr/libexec/PlistBuddy -c 'Print :HushUpdateLayout' $target/Contents/Info.plist 2>/dev/null) != 2 ]]; then
@@ -63,6 +63,15 @@ refuse_if_stuck() {
   fi
 }
 refuse_if_stuck
+# A team's Hush moves its profile where only that team's builds can open it, so no other build becomes the Hush that links open.
+refuse_if_locked_out() {
+  [[ $target == $own ]] || return 0
+  local new=$(team $built) old=$(team $target)
+  if [[ -z $new && -e ${update:h}/Engine.moved ]] || [[ -n $old && $old != $new ]]; then
+    print "Hush's profile opens only for a build signed by the team that guards it, and this build is not one, so set that team in Config/Local.xcconfig and run this again"
+    exit 1
+  fi
+}
 
 print "== release build"
 xcodegen generate -q --use-cache
@@ -71,6 +80,7 @@ if ! limit 900 xcodebuild -project Hush.xcodeproj -scheme HushWebKit -configurat
   print "release build failed, full log at $logs/build.log"; exit 1
 fi
 grep -E 'warning:' $logs/build.log | sort -u | head -20 || true
+refuse_if_locked_out
 
 print "== scenarios against the release build"
 [[ -d verify/node_modules ]] || (cd verify && bun install --silent)
@@ -85,10 +95,10 @@ git diff --quiet HEAD || rev+="+dirty"
 # The build and scenarios take minutes, and the user may reopen or move a Hush in that time.
 refuse_if_taken
 refuse_if_stuck
+refuse_if_locked_out
 if running; then
   [[ $target == $own ]] || { print "a Hush runs from $target, quit it and run this again"; exit 1 }
-  # hush-update takes a build only from the team that signed the running Hush, and a build signed ad hoc has no team.
-  if [[ $(team $built) == "not set" || $(team $built) != $(team $target) ]]; then
+  if [[ -z $(team $built) || $(team $built) != $(team $target) ]]; then
     print "the Hush running from $target takes an update only from its own signing team, so quit it and run this again"; exit 1
   fi
   # Spotlight calls an app by its staging folder's name for about 2 s after the swap, so the build waits under the bundle's own

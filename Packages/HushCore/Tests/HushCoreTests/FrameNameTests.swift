@@ -106,9 +106,18 @@ import Testing
         #expect(FrameName.line(image: "AppKit", symbol: nil, offset: 4096) == "AppKit + 4096")
     }
 
-    @Test func aRepeatedSymbolFoldsIntoTheFrameBeforeIt() {
+    @Test func theLinkRegisterFoldsIntoThePcWhenItNamesTheSameFunction() {
         let stack = ["Hush Tracer.debugStall(ms:wait:) + 120", "Hush Tracer.debugStall(ms:wait:) + 124", "Hush AppController.handle() + 220", "0x10", "0x10"]
-        #expect(FrameName.fold(stack) == ["Hush Tracer.debugStall(ms:wait:) + 120", "Hush AppController.handle() + 220", "0x10"])
+        #expect(FrameName.fold(stack) == ["Hush Tracer.debugStall(ms:wait:) + 120", "Hush AppController.handle() + 220", "0x10", "0x10"])
+        #expect(FrameName.fold(["Hush Tree.visit(_:) + 40"]) == ["Hush Tree.visit(_:) + 40"])
+        #expect(FrameName.fold([]) == [])
+    }
+
+    @Test func recursionBelowTheLinkRegisterKeepsItsDepth() {
+        let stack = ["Hush Tree.visit(_:) + 40", "Hush Tree.visit(_:) + 88", "Hush Tree.visit(_:) + 88", "Hush Tree.visit(_:) + 88", "Hush AppController.start() + 20"]
+        #expect(FrameName.fold(stack) == ["Hush Tree.visit(_:) + 40", "Hush Tree.visit(_:) + 88", "Hush Tree.visit(_:) + 88", "Hush AppController.start() + 20"])
+        let deeper = ["AppKit -[NSView layout] + 4", "Hush Tree.layout() + 8", "Hush Tree.layout() + 8"]
+        #expect(FrameName.fold(deeper) == deeper)
     }
 
     @Test func aStallIsDrawingWhenMostOfItsSamplesAreInTheDisplayCycle() {

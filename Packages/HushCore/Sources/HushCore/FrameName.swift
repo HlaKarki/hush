@@ -9,11 +9,10 @@ public enum FrameName {
         return file.hasSuffix(".debug.dylib") ? String(file.dropLast(".debug.dylib".count)) : file
     }
 
-    // A non-leaf function's stale lr names the pc's own function again, so a symbol that repeats the frame before it goes.
+    // A non-leaf function's stale lr names the pc's own function again, so frame 1 goes when it repeats frame 0's symbol.
     public static func fold(_ frames: [String]) -> [String] {
-        var kept: [String] = []
-        for frame in frames where kept.last.map(symbol) != symbol(frame) { kept.append(frame) }
-        return kept
+        guard frames.count > 1, symbol(frames[0]) == symbol(frames[1]) else { return frames }
+        return [frames[0]] + frames.dropFirst(2)
     }
 
     // AppKit lays out and draws from a run loop source on macOS 27, between the same checkpoints as other work, so the stack tells drawing apart.

@@ -2,7 +2,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Hush, expectQuit } from "../lib/hush";
 
 // S57 load steps in the trace: each page load notes its start, commit, first paint and finish under one id, with the page's own split of the
-// wait before the request, the server and the page itself, so a hiccup report says which step took the time. Only a Space's tab names its host.
+// redirects, the wait before the request, the server and the page itself, so a hiccup report says which step took the time. Only a Space's tab
+// names its host, and its commit names the host it landed on after a redirect to another one. A content process starts and ends once.
 const server = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
@@ -14,12 +15,22 @@ const server = Bun.serve({
       return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>', { headers: { "content-type": "image/svg+xml", "cache-control": "no-store" } });
     }
     if (pathname === "/server-waits") await Bun.sleep(300);
+    if (pathname === "/redirect-waits") {
+      await Bun.sleep(1100);
+      return new Response(null, { status: 302, headers: { location: "/redirected", "cache-control": "no-store" } });
+    }
+    // localhost and 127.0.0.1 on one port are two hosts to the page, so this redirect crosses hosts.
+    if (pathname === "/across" || pathname === "/across-quick") {
+      const to = pathname === "/across" ? "/across-waits" : "/hidden";
+      return new Response(null, { status: 302, headers: { location: at(to), "cache-control": "no-store" } });
+    }
+    if (pathname === "/across-waits") await Bun.sleep(1100);
     const picture = pathname === "/painted" ? '<img src="/picture.svg">' : "";
     return new Response(`<!doctype html><title>${pathname.slice(1)}</title><h1 style="font:48px -apple-system">${pathname.slice(1)}</h1>${picture}`,
       { headers: { "content-type": "text/html", "cache-control": "no-store" } });
   },
 });
-const at = (path: string) => `http://127.0.0.1:${server.port}${path}`;
+const at = (path: string, host = "127.0.0.1") => `http://${host}:${server.port}${path}`;
 let hush: Hush;
 
 beforeAll(async () => {
@@ -88,6 +99,48 @@ test("a server that waits 300 ms shows as the server's time in the finish", asyn
   expect(finish.timing.dom).toBeGreaterThanOrEqual(finish.timing.before + finish.timing.server);
 });
 
+// The summary names only the slowest load in its window, so the window starts just before this load's start, after a pause past any earlier finish.
+async function summaryOf(steps: any[]): Promise<string> {
+  const { report } = await hush.call("debug.trace", { window: -step(steps, "start").at + 1 });
+  const line = (report.summary as string[]).find(l => l.includes(" to load"));
+  if (!line) throw new Error(`no load line in ${JSON.stringify(report.summary)}`);
+  return line;
+}
+
+const secondsIn = (line: string, words: string) => Number(line.match(new RegExp(`(\\d+\\.\\d\\d) s ${words}`))?.[1]);
+
+test("a server on the same host that waits before it redirects shows as redirect time, never as time before the request left", async () => {
+  await Bun.sleep(1500);
+  const before = await lastLoad();
+  await hush.page().goto(at("/redirect-waits"));
+  const steps = await nextLoad(before, "the page that redirects on its host");
+  expect(step(steps, "start").host).toBe("127.0.0.1");
+  expect("host" in step(steps, "commit")).toBe(false);
+  const { timing } = step(steps, "finish");
+  expect(timing.redirects).toBeGreaterThanOrEqual(1100);
+  expect(timing.before).toBeLessThan(1100);
+  expect(timing.redirects + timing.before + timing.server).toBeLessThanOrEqual(timing.dom);
+  const line = await summaryOf(steps);
+  expect(line).toMatch(/^127\.0\.0\.1 took \d+\.\d\d s to load: \d+\.\d\d s in redirects, \d+\.\d\d s before the request left, \d+\.\d\d s waiting for the server\.$/);
+  expect(secondsIn(line, "in redirects")).toBeGreaterThanOrEqual(1.1);
+});
+
+test("a redirect to another host notes the landing host at commit, hides the page's split and sums up with the time to the commit", async () => {
+  await Bun.sleep(1500);
+  const before = await lastLoad();
+  await hush.page().goto(at("/across", "localhost"));
+  const steps = await nextLoad(before, "the page that redirects to another host");
+  expect(step(steps, "start").host).toBe("localhost");
+  expect(step(steps, "commit").host).toBe("127.0.0.1");
+  expect(step(steps, "commit").ms).toBeGreaterThanOrEqual(1100);
+  const { timing } = step(steps, "finish");
+  expect(timing.hidden).toBe(true);
+  expect(["before", "server", "redirects"].filter(key => key in timing)).toEqual([]);
+  const line = await summaryOf(steps);
+  expect(line).toMatch(/^127\.0\.0\.1 took \d+\.\d\d s to load after a redirect from localhost: \d+\.\d\d s until the page committed\. The page hides how that time splits after a redirect to another host\.$/);
+  expect(secondsIn(line, "until the page committed")).toBeGreaterThanOrEqual(1.1);
+});
+
 test("a load to a port nothing listens on notes its failure with the error's domain and code", async () => {
   const probe = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
   const closed = probe.port;
@@ -100,11 +153,11 @@ test("a load to a port nothing listens on notes its failure with the error's dom
   expect(step(steps, "fail").ms).toBeGreaterThan(0);
 });
 
-test("a private window's load has its steps and names no host", async () => {
+test("a private window's load that redirects to another host has its steps and names no host", async () => {
   await hush.key("N", "cmd", "shift");
   await hush.waitFor("a private window with its field focused", s => s.little.at(-1)?.private && s.little.at(-1).fieldFocused);
   const before = await lastLoad();
-  await hush.little().type(at("/hidden"));
+  await hush.little().type(at("/across-quick", "localhost"));
   await hush.little().key("return");
   const steps = await nextLoad(before, "the private page");
   // A page this small can paint just after its finish reads the page's paint entry, so its paint step may be missing.
@@ -129,4 +182,15 @@ test("a tab whose content process is killed notes that process's end, after the 
   expect(line.text).toStartWith(`page crashed (crashed) at http://127.0.0.1:${server.port}, `);
   expect(hush.log()).toContain(`page crashed (crashed) at ${doomed}, `);
   expect(JSON.stringify(await entries())).not.toContain("hunter2");
+});
+
+test("a content process that two pages share is noted started once", async () => {
+  await hush.page().goto(at("/opener"));
+  const before = await lastLoad();
+  await hush.page().evaluate((u: string) => { window.open(u); }, at("/opened"));
+  const opened = await nextLoad(before, "the opened page");
+  const pid = step(opened, "commit").pid;
+  expect(loads(await entries()).find(e => e.id === before && e.step === "commit")?.pid).toBe(pid);
+  const changes = (await entries()).filter(e => e.kind === "process" && e.pid === pid).map(e => e.change);
+  expect(changes).toEqual(["started"]);
 });

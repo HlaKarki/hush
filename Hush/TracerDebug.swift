@@ -22,6 +22,8 @@ extension Tracer {
         CFRunLoopRemoveTimer(CFRunLoopGetMain(), timer, mode)
     }
 
+    @MainActor private static var stallEvents = 0
+
     @MainActor
     static func debugStall(ms: Double, how: StallHow, mode: String, in window: NSWindow?) async throws {
         switch how {
@@ -40,14 +42,16 @@ extension Tracer {
             view.removeFromSuperview()
         case .event:
             let subtype: Int16 = 0x4854
+            stallEvents += 1
+            let mine = stallEvents
             guard let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: now,
-                                                 windowNumber: 0, context: nil, subtype: subtype, data1: 0, data2: 0) else {
+                                                 windowNumber: 0, context: nil, subtype: subtype, data1: mine, data2: 0) else {
                 throw ControlFailure("no_event", "AppKit made no event")
             }
             var monitor: Any?
             await withCheckedContinuation { done in
                 monitor = NSEvent.addLocalMonitorForEvents(matching: .applicationDefined) { event in
-                    guard event.subtype.rawValue == subtype else { return event }
+                    guard event.subtype.rawValue == subtype, event.data1 == mine else { return event }
                     debugStall(ms: ms, wait: false)
                     done.resume()
                     return nil

@@ -76,7 +76,8 @@ extension AppController {
                 guard let how = Tracer.StallHow(rawValue: request.args["how"]?.string ?? "busy") else {
                     throw ControlFailure("bad_args", "args.how must be busy, wait, draw, event or loop")
                 }
-                try await Tracer.debugStall(ms: ms, how: how, mode: request.args["mode"]?.string ?? "hush.debug.loop", in: window)
+                try await Tracer.debugStall(ms: ms, how: how, mode: request.args["mode"]?.string ?? "hush.debug.loop",
+                                            busy: request.args["busy"]?.number ?? 0, in: window)
                 result = [:]
             case "debug.nowPlaying":
                 var pages: [JSON] = []

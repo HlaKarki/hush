@@ -5,7 +5,7 @@ import HushSample
 // The main thread passes a checkpoint at every run loop observer call, and a gap of 30 ms or more between two is a stall.
 // The watch thread reads only these cells while the main thread may be stuck, so neither side takes a lock to share them.
 enum StallWatch {
-    private enum Cell: Int, CaseIterable { case last, woke, wokeCPU, fired, slept }
+    private enum Cell: Int, CaseIterable { case last, woke, wokeCPU, fired, slept, idle, seen }
 
     private static let cells: UnsafeMutablePointer<hush_cell_t> = {
         let cells = UnsafeMutablePointer<hush_cell_t>.allocate(capacity: Cell.allCases.count)
@@ -84,12 +84,22 @@ enum StallWatch {
 
     private static func pass(_ point: StallClock.Point) {
         let ticks = mach_absolute_time()
+        // The watch thread found this stretch asleep in a run loop mode nobody watched, so the stretch ends where it was last seen awake.
+        let idle = hush_cell_load(cell(.idle))
+        if idle != 0 {
+            hush_cell_store(cell(.idle), 0)
+            if idle == hush_cell_load(cell(.last)) { step(.sleeps, at: hush_cell_load(cell(.seen))) }
+        }
+        step(point, at: ticks)
+    }
+
+    private static func step(_ point: StallClock.Point, at ticks: UInt64) {
         if point == .sleeps {
             hush_cell_store(cell(.last), 0)
             hush_timer_cancel(timer)
             asleep = true
         } else {
-            // A wake with no sleep seen means the thread slept in a run loop mode nobody watched, so it starts a new wake as StallClock does.
+            // A wake with no sleep seen means the thread slept in a run loop mode nobody watched, so that wake starts a new stretch too.
             if asleep || point == .woke {
                 asleep = false
                 hush_cell_store(cell(.wokeCPU), clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID))
@@ -116,6 +126,7 @@ enum StallWatch {
         var stall: UInt64 = 0
         var taken = 0
         var hung = false
+        var lastAwake: UInt64 = 0
         var looked = (ticks: UInt64(0), cpu: UInt64(0))
         while true {
             let at = hush_cell_load(cell(.last))
@@ -125,24 +136,32 @@ enum StallWatch {
                 continue
             }
             if at != stall {
-                (stall, taken, hung) = (at, 0, false)
+                (stall, taken, hung, lastAwake) = (at, 0, false, 0)
             }
-            let due = at + due(after: taken)
-            // A signal can end the wait early, so the loop reads the clock again before it samples.
-            if mach_absolute_time() < due {
-                mach_wait_until(due)
-                hush_cell_store(cell(.fired), hush_cell_load(cell(.fired)) + 1)
+            let now = mach_absolute_time()
+            if now < at + every {
+                wait(until: at + every)
                 continue
             }
             // A thread asleep in its run loop is idle whatever the mode, so a held menu or a framework's private wait is no stall and gets no sample.
             if CFRunLoopIsWaiting(CFRunLoopGetMain()) {
+                if lastAwake != 0, hush_cell_load(cell(.last)) == at {
+                    hush_cell_store(cell(.seen), lastAwake)
+                    hush_cell_store(cell(.idle), at)
+                }
                 cover()
-                taken += 1
+                wait(until: now + every)
+                continue
+            }
+            lastAwake = now
+            // A stall can end and the next one begin inside the second between two late samples, so no wait runs past 30 ms.
+            let due = at + due(after: taken)
+            if now < due {
+                wait(until: min(due, now + every))
                 continue
             }
             let woke = hush_cell_load(cell(.woke))
             let base = looked.ticks >= woke ? looked : (ticks: woke, cpu: hush_cell_load(cell(.wokeCPU)))
-            let now = mach_absolute_time()
             let sample = hush_sample(main, frames, Int32(TraceLimits.frames), cell(.last), at)
             if sample.count < 0 { continue }
             taken += 1
@@ -164,5 +183,11 @@ enum StallWatch {
                 Tracer.saveNow(reason: "hang")
             }
         }
+    }
+
+    // A signal can end the wait early, so the caller reads the clock again after it.
+    private static func wait(until ticks: UInt64) {
+        mach_wait_until(ticks)
+        hush_cell_store(cell(.fired), hush_cell_load(cell(.fired)) + 1)
     }
 }

@@ -28,7 +28,7 @@ enum Tracer {
     }
 
     static func stalled(began: Double, ms: Double, phase: TraceEntry.Phase) {
-        note(.stall(began: began, ms: ms, phase: phase))
+        note(.stall(began: began, ms: ms, phase: phase), at: began + ms / 1000)
         guard ms >= TraceLimits.logged * 1000 else { return }
         naming.async { logStall(began: began, ms: ms, phase: phase) }
         saveIfDue(ms: ms, reason: "stall")

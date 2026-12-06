@@ -84,6 +84,27 @@ const loopStalls = async () => {
   return report.entries.filter((e: any) => e.kind === "stall" && e.samples.some((s: any) => s.frames.some((f: string) => f.includes("debugLoop"))));
 };
 
+test("a stall right after one of 650 ms is sampled from its start like any other", async () => {
+  await hush.call("debug.stall", { ms: 650, how: "busy" });
+  const stall = await stalled(200, "busy");
+  expect(stall.ms).toBeLessThan(600);
+  expect(stall.samples.length).toBeGreaterThanOrEqual(4);
+  expect(stall.samples[0].after).toBeLessThan(90);
+});
+
+test("a busy block that ends in a sleep in a run loop mode nobody watched is one closed stall as long as the block", async () => {
+  await hush.call("debug.stall", { ms: 1500, how: "loop", mode: "hush.debug.after", busy: 300 }, 20000);
+  const { report } = await hush.call("debug.trace", { window: 5 });
+  const busy = (e: any) => e.kind === "stall" && e.samples.some((s: any) => s.frames.some((f: string) => f.includes("debugStall(ms:wait:)")));
+  const stall = report.entries.filter(busy).at(-1);
+  expect(stall.open).toBeUndefined();
+  expect(stall.phase).toBeDefined();
+  // The stall ends where the watch thread last saw the block running, so it can read up to two looks short and never holds the 1.5 s sleep.
+  expect(stall.ms).toBeGreaterThanOrEqual(200);
+  expect(stall.ms).toBeLessThan(1000);
+  expect(stall.samples.length).toBeGreaterThanOrEqual(4);
+});
+
 test("a sleep in a run loop mode nobody watched is no stall, and from then on the watch covers that mode", async () => {
   await hush.call("debug.stall", { ms: 700, how: "loop", mode: "hush.debug.first" });
   expect(await loopStalls()).toEqual([]);

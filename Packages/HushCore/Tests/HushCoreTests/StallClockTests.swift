@@ -38,6 +38,12 @@ import Testing
         #expect(stall?.phase == .events)
     }
 
+    @Test func exitThenASleepNoObserverSawIsHandlingAnEvent() {
+        var clock = clock([(.exit, 3.0)])
+        let stall = clock.pass(.sleeps, at: 3.2)
+        #expect(stall?.phase == .events)
+    }
+
     @Test(arguments: [
         (Point.sources, Point.entry), (.timers, .sources), (.drawing, .timers), (.exit, .timers),
         (.timers, .sleeps), (.entry, .exit), (.sources, .drawing), (.woke, .timers),

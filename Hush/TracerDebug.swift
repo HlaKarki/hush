@@ -25,9 +25,10 @@ extension Tracer {
     @MainActor private static var stallEvents = 0
 
     @MainActor
-    static func debugStall(ms: Double, how: StallHow, mode: String, in window: NSWindow?) async throws {
+    static func debugStall(ms: Double, how: StallHow, mode: String, busy: Double, in window: NSWindow?) async throws {
         switch how {
         case .loop:
+            debugStall(ms: busy, wait: false)
             debugLoop(ms: ms, mode: mode)
         case .busy, .wait:
             debugStall(ms: ms, wait: how == .wait)

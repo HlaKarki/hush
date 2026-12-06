@@ -33,7 +33,7 @@ public struct StallClock: Sendable {
     private static func phase(from began: Point, to ended: Point) -> TraceEntry.Phase {
         switch (began, ended) {
         case (.drawing, .sleeps): .drawing
-        case (.exit, .entry): .events
+        case (.exit, .entry), (.exit, .sleeps): .events
         default: .work
         }
     }

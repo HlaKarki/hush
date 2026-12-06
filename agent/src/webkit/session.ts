@@ -404,6 +404,7 @@ export class WebKitSession implements Wire {
       await this.unstage();
       await this.stage(entry, ref);
     }
+    const seq = this.feed.seq;
     let reply: any;
     try {
       reply = await this.control.call("task.approve", withRun({ name: this.name, summary, wait_s: waitS }), waitS * 1000 + 5000);
@@ -415,6 +416,7 @@ export class WebKitSession implements Wire {
       throw error;
     }
     await this.unstage();
+    if (reply.answer === "approved") await entry.page.settleNavigation(seq);
     return { answer: reply.answer === "approved" ? "approved" : "rejected", proof: await this.proof(), events: await this.drain() };
   }
 

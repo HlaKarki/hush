@@ -246,7 +246,8 @@ export const definitions = [
     description: "Ask the user to do a step only a person can do: a sign-in, a 2FA code, a push approval, a passkey or a captcha. " +
       "Hush notifies the user and waits until the user presses Done or Cancel in the task's bar, then returns the answer and the " +
       "page as it is now. While it waits, execute, dialog and task_end refuse with paused. Never type or guess the user's " +
-      "credentials. When events say a saved password filled the sign-in, press its sign-in button instead of asking the user.",
+      "credentials. When events say a saved password filled the sign-in, press its sign-in button instead of asking the user. " +
+      "A tab the user lent is the user's own and the user is at it, so handoff refuses there: say in your answer what the user should do.",
     inputSchema: {
       type: "object",
       properties: {

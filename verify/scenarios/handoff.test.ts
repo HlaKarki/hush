@@ -656,6 +656,22 @@ test("a file the user saves in a handoff lands in the user's Downloads and the a
   expect((await mcp.tool("task_end", { task: "codes" })).isError).toBe(false);
 });
 
+test("an approved click that loads a new page answers with that page, not the one the click left", async () => {
+  expect((await mcp.tool("task_start", { name: "file", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "file", code: `await page.goto(${JSON.stringify(fixtures.url("/file-form"))})` })).isError).toBe(false);
+  const ref = (await mcp.tool("snapshot", { task: "file", full: true })).text.match(/button "File" \[ref=(e\d+)\]/)![1]!;
+  const call = mcp.tool("approve", { task: "file", summary: send, ref });
+  await hush.waitFor("the approval", s => task(s, "file")?.reason === "approval");
+  await hush.call("debug.notification", { task: "file" });
+  const shown = await hush.waitFor("the card", s => task(s, "file")?.shownInCard && task(s, "file").pages[0].visibility === "visible");
+  const { x, y, w, h } = task(shown, "file").card.frame;
+  await panel("file").click(x + w / 2, y + h * 0.75);
+  const answered = await call;
+  expect(answered.text).toStartWith(`approved: the user clicked it: ${send}\npage p1: Filed\nurl: ${fixtures.url("/filed")}\n`);
+  expect(answered.text).toContain('heading "Filed"');
+  expect((await mcp.tool("task_end", { task: "file" })).isError).toBe(false);
+});
+
 test("a click the user approves in the card stays on the allow list", async () => {
   expect((await mcp.tool("task_start", { name: "kept", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
   expect((await mcp.tool("execute", { task: "kept", code: `await page.goto(${JSON.stringify(fixtures.url("/oidc"))})` })).isError).toBe(false);

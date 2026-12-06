@@ -123,6 +123,10 @@ extension HushPage: WKNavigationDelegate {
         onChange?(self)
     }
 
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        traceCrossing(webView, navigation)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         traceFinish(webView, navigation)
         applySiteCSS()
@@ -137,13 +141,13 @@ extension HushPage: WKNavigationDelegate {
         Self.tracedLoads += 1
         let place = tracePlace
         let host = traceHost(webView, place)
-        traced = TracedLoad(id: Self.tracedLoads, began: began, host: host, navigation: navigation)
+        traced = TracedLoad(id: Self.tracedLoads, began: began, host: host, origin: webView.url.flatMap(SiteAnswers.origin), navigation: navigation)
         Tracer.note(.load(id: Self.tracedLoads, step: .start(place: place, host: host)), at: began)
     }
 
     private func traceHost(_ webView: WKWebView, _ place: TraceEntry.Place) -> String? {
         let url = webView.url
-        let named = place == .tab && webView.configuration.websiteDataStore.isPersistent && ["http", "https"].contains(url?.scheme ?? "")
+        let named = place == .tab && ["http", "https"].contains(url?.scheme ?? "")
         return named ? url?.host() : nil
     }
 
@@ -155,6 +159,12 @@ extension HushPage: WKNavigationDelegate {
         if inTabs?() == true { return .tab }
         if let browser, !browser.isPopup { return .little }
         return .other
+    }
+
+    // A load that leaves its origin and comes back commits where it started, so each redirect is checked and the commit too.
+    private func traceCrossing(_ webView: WKWebView, _ navigation: WKNavigation?) {
+        guard let load = tracing(navigation), webView.url.flatMap(SiteAnswers.origin) != load.origin else { return }
+        traced?.crossed = true
     }
 
     private func tracing(_ navigation: WKNavigation?) -> TracedLoad? {
@@ -170,6 +180,7 @@ extension HushPage: WKNavigationDelegate {
         }
         guard let load = tracing(navigation) else { return }
         traced?.committed = now
+        traceCrossing(webView, navigation)
         let host = traceHost(webView, tracePlace)
         Tracer.note(.load(id: load.id, step: .commit(ms: (now - load.began) * 1000, pid: pid > 0 ? pid : nil, host: host == load.host ? nil : host)), at: now)
     }
@@ -191,7 +202,7 @@ extension HushPage: WKNavigationDelegate {
             let answered = Tracer.now
             let committed = load.committed ?? load.began
             let reading = PageReading(try? result.get(), age: (answered - load.began) * 1000, waited: (answered - finished) * 1000,
-                                      committed: (committed - load.began) * 1000)
+                                      committed: (committed - load.began) * 1000, crossed: load.crossed)
             if let paint = reading.paint { Tracer.note(.load(id: load.id, step: .paint(ms: paint)), at: max(load.began + paint / 1000, committed)) }
             Tracer.note(.load(id: load.id, step: .finish(ms: (finished - load.began) * 1000, timing: reading.timing)), at: finished)
         }

@@ -266,7 +266,7 @@ import Testing
         ])
         #expect(lines == [
             "127.0.0.1 took 1.21 s to load after a redirect from localhost: 1.20 s until the page committed. "
-                + "The page hides how that time splits after a redirect to another host.",
+                + "The page hides how that time splits after a redirect to another scheme, host or port.",
         ])
     }
 
@@ -276,9 +276,9 @@ import Testing
             ago(7.8, .load(id: 6, step: .commit(ms: 1200, pid: 4312))),
             ago(7.7, .load(id: 6, step: .finish(ms: 1210, timing: .init(dom: 1219, kind: "navigate", hidden: true)))),
         ])
-        #expect(unnamed == ["A page took 1.21 s to load: 1.20 s until the page committed. The page hides how that time splits after a redirect to another host."])
+        #expect(unnamed == ["A page took 1.21 s to load: 1.20 s until the page committed. The page hides how that time splits after a redirect to another scheme, host or port."])
         let uncommitted = summary([ago(7.7, .load(id: 6, step: .finish(ms: 1210, timing: .init(kind: "navigate", hidden: true))))])
-        #expect(uncommitted == ["A page took 1.21 s to load. The page hides how that time splits after a redirect to another host."])
+        #expect(uncommitted == ["A page took 1.21 s to load. The page hides how that time splits after a redirect to another scheme, host or port."])
     }
 
     @Test func aRedirectToAnotherHostThatShowsItsSplitNamesBothHosts() {

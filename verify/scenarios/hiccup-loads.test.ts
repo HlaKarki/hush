@@ -25,6 +25,11 @@ const server = Bun.serve({
       return new Response(null, { status: 302, headers: { location: at(to), "cache-control": "no-store" } });
     }
     if (pathname === "/across-waits") await Bun.sleep(1100);
+    if (pathname === "/away" || pathname === "/and-back") {
+      if (pathname === "/and-back") await Bun.sleep(1100);
+      const to = pathname === "/away" ? at("/and-back") : at("/returned", "localhost");
+      return new Response(null, { status: 302, headers: { location: to, "cache-control": "no-store" } });
+    }
     const picture = pathname === "/painted" ? '<img src="/picture.svg">' : "";
     return new Response(`<!doctype html><title>${pathname.slice(1)}</title><h1 style="font:48px -apple-system">${pathname.slice(1)}</h1>${picture}`,
       { headers: { "content-type": "text/html", "cache-control": "no-store" } });
@@ -137,7 +142,22 @@ test("a redirect to another host notes the landing host at commit, hides the pag
   expect(timing.hidden).toBe(true);
   expect(["before", "server", "redirects"].filter(key => key in timing)).toEqual([]);
   const line = await summaryOf(steps);
-  expect(line).toMatch(/^127\.0\.0\.1 took \d+\.\d\d s to load after a redirect from localhost: \d+\.\d\d s until the page committed\. The page hides how that time splits after a redirect to another host\.$/);
+  expect(line).toMatch(/^127\.0\.0\.1 took \d+\.\d\d s to load after a redirect from localhost: \d+\.\d\d s until the page committed\. The page hides how that time splits after a redirect to another scheme, host or port\.$/);
+  expect(secondsIn(line, "until the page committed")).toBeGreaterThanOrEqual(1.1);
+});
+
+test("a redirect that leaves its host and comes back hides the page's split too, with no host at commit", async () => {
+  await Bun.sleep(1500);
+  const before = await lastLoad();
+  await hush.page().goto(at("/away", "localhost"));
+  const steps = await nextLoad(before, "the page that left its host and came back");
+  expect(step(steps, "start").host).toBe("localhost");
+  expect("host" in step(steps, "commit")).toBe(false);
+  const { timing } = step(steps, "finish");
+  expect(timing.hidden).toBe(true);
+  expect(["before", "server", "redirects"].filter(key => key in timing)).toEqual([]);
+  const line = await summaryOf(steps);
+  expect(line).toMatch(/^localhost took \d+\.\d\d s to load: \d+\.\d\d s until the page committed\. The page hides how that time splits after a redirect to another scheme, host or port\.$/);
   expect(secondsIn(line, "until the page committed")).toBeGreaterThanOrEqual(1.1);
 });
 

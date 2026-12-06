@@ -26,8 +26,10 @@ struct TracedLoad {
     let id: Int
     let began: TimeInterval
     let host: String?
+    let origin: String?
     weak var navigation: WKNavigation?
     var committed: TimeInterval?
+    var crossed = false
 }
 
 // One web page on a WKWebView. The shell and the agent layer see pages only through this type.

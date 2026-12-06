@@ -194,7 +194,7 @@ extension HiccupReport {
             var took = "\(landed[slowest.id] ?? first ?? "A page") took \(seconds(slowest.ms)) to load"
             if let first, landed[slowest.id] != nil { took += " after a redirect from \(first)" }
             var line = split.isEmpty ? "\(took)." : "\(took): \(split.joined(separator: ", "))."
-            if hidden { line += " The page hides how that time splits after a redirect to another host." }
+            if hidden { line += " The page hides how that time splits after a redirect to another scheme, host or port." }
             lines.append(line)
         }
         if fails > 0 { lines.append("\(many(fails, "load")) failed.") }

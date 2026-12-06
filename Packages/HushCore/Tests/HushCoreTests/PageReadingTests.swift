@@ -83,13 +83,18 @@ import Testing
     @Test func aPageThatHidesItsRequestAndResponseMarksReadsAsAHiddenSplit() {
         let answer: [String: Any] = ["now": 1300.0, "redirectStart": 0.0, "redirectEnd": 0.0, "requestStart": 0.0, "responseStart": 0.0,
                                      "responseEnd": 1214.0, "dom": 1219.0, "loaded": 1220.0, "type": "navigate"]
-        let timing = PageReading(answer, age: 1302, waited: 3).timing
+        let timing = PageReading(answer, age: 1302, waited: 3, crossed: true).timing
         #expect(timing == TraceEntry.PageTiming(dom: 1219, loaded: 1220, kind: "navigate", hidden: true))
+    }
+
+    @Test func zeroMarksOnALoadThatNeverCrossedAreNoHiddenSplit() {
+        let answer: [String: Any] = ["now": 1300.0, "requestStart": 0.0, "responseStart": 0.0, "responseEnd": 2.0, "dom": 1219.0, "type": "navigate"]
+        #expect(PageReading(answer, age: 1302, waited: 3).timing == TraceEntry.PageTiming(before: 0, server: 0, dom: 1219, kind: "navigate"))
     }
 
     @Test func aResponseThatHasNotEndedIsNoHiddenSplit() {
         let answer: [String: Any] = ["now": 30.0, "requestStart": 0.0, "responseStart": 0.0, "responseEnd": 0.0, "type": "navigate"]
-        #expect(PageReading(answer, age: 32, waited: 2).timing == TraceEntry.PageTiming(before: 0, server: 0, kind: "navigate"))
+        #expect(PageReading(answer, age: 32, waited: 2, crossed: true).timing == TraceEntry.PageTiming(before: 0, server: 0, kind: "navigate"))
     }
 
     @Test func aReadThatWaitedOverASecondGivesNothing() {

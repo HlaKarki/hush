@@ -89,7 +89,8 @@ final class HushPage: NSObject {
     static var tracedLoads = 0
     // WebKit forgets the pid before it reports the end, so the page keeps the one it last committed in.
     var tracedProcess: Int32 = 0
-    var tracedProcesses: Set<Int32> = []
+    // Pages that share a content process each commit in it and each hear of its end, so the record of noted pids spans the engine.
+    static var tracedProcesses: Set<Int32> = []
     var commitWaiters: [CheckedContinuation<Void, Never>] = []
     weak var permissions: PagePermissionPresenter?
     var appLink: AppLinkAsk?

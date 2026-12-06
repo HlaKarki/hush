@@ -161,7 +161,7 @@ extension HushPage: WKNavigationDelegate {
         let pid = contentProcess
         if pid > 0 {
             tracedProcess = pid
-            if tracedProcesses.insert(pid).inserted { Tracer.note(.process(pid: pid, change: .started), at: now) }
+            if Self.tracedProcesses.insert(pid).inserted { Tracer.note(.process(pid: pid, change: .started), at: now) }
         }
         guard let load = tracing(navigation) else { return }
         traced?.committed = now
@@ -200,10 +200,10 @@ extension HushPage: WKNavigationDelegate {
     }
 
     private func traceProcessEnd(_ reason: String) {
-        guard tracedProcess > 0 else { return }
-        Tracer.note(.process(pid: tracedProcess, change: .ended(reason: reason)))
-        tracedProcesses.remove(tracedProcess)
+        let pid = tracedProcess
         tracedProcess = 0
+        guard pid > 0, Self.tracedProcesses.remove(pid) != nil else { return }
+        Tracer.note(.process(pid: pid, change: .ended(reason: reason)))
     }
 
     // Only tabs are timed, so a private window and a task's page leave no host in the log.

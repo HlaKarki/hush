@@ -31,7 +31,7 @@ final class FileOpener: NSObject, NSDraggingSource {
     func drag(_ path: String, from view: NSView, event: NSEvent) {
         opened.append(Opened(path: path, how: "drag"))
         guard !testing else { return }
-        guard FileManager.default.fileExists(atPath: path) else { return Log.line("a dragged download is gone: \(path)") }
+        guard FileManager.default.fileExists(atPath: path) else { return Log.line("a dragged download is gone") }
         let item = NSDraggingItem(pasteboardWriter: URL(filePath: path) as NSURL)
         let point = view.convert(event.locationInWindow, from: nil)
         item.setDraggingFrame(NSRect(x: point.x - 16, y: point.y - 16, width: 32, height: 32),

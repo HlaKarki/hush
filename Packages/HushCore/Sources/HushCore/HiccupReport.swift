@@ -150,6 +150,8 @@ extension HiccupReport {
         var stalls: [Stall] = []
         var lates: [(event: String, ms: Double)] = []
         var hosts: [Int: String] = [:]
+        var landed: [Int: String] = [:]
+        var commits: [Int: Double] = [:]
         var slowest: (id: Int, ms: Double, timing: TraceEntry.PageTiming?)?
         var fails = 0
         for item in items {
@@ -160,6 +162,9 @@ extension HiccupReport {
                 switch entry.what {
                 case .late(let event, let ms): lates.append((event, ms))
                 case .load(let id, .start(_, let host?)): hosts[id] = host
+                case .load(let id, .commit(let ms, _, let host)):
+                    commits[id] = ms
+                    landed[id] = host
                 case .load(let id, .finish(let ms, let timing)) where ms > 1000 && ms > slowest?.ms ?? 0: slowest = (id, ms, timing)
                 case .load(_, .fail): fails += 1
                 default: break
@@ -179,12 +184,18 @@ extension HiccupReport {
             lines.append("\(many(lates.count, "input")) came late. \(lead) a \(worst.event) handled \(Int(worst.ms.rounded())) ms after it was made.")
         }
         if let slowest {
-            let split = [
+            let hidden = slowest.timing?.hidden == true
+            let split = hidden ? [commits[slowest.id].map { "\(seconds($0)) until the page committed" }].compactMap { $0 } : [
+                slowest.timing?.redirects.map { "\(seconds($0)) in redirects" },
                 slowest.timing?.before.map { "\(seconds($0)) before the request left" },
                 slowest.timing?.server.map { "\(seconds($0)) waiting for the server" },
             ].compactMap { $0 }
-            let took = "\(hosts[slowest.id] ?? "A page") took \(seconds(slowest.ms)) to load"
-            lines.append(split.isEmpty ? "\(took)." : "\(took): \(split.joined(separator: ", ")).")
+            let first = hosts[slowest.id]
+            var took = "\(landed[slowest.id] ?? first ?? "A page") took \(seconds(slowest.ms)) to load"
+            if let first, landed[slowest.id] != nil { took += " after a redirect from \(first)" }
+            var line = split.isEmpty ? "\(took)." : "\(took): \(split.joined(separator: ", "))."
+            if hidden { line += " The page hides how that time splits after a redirect to another host." }
+            lines.append(line)
         }
         if fails > 0 { lines.append("\(many(fails, "load")) failed.") }
         let quiet = lines.isEmpty
@@ -264,14 +275,15 @@ extension HiccupReport {
             case .process(let pid, .ended(let reason)): ["kind": "process", "pid": JSON(Int(pid)), "change": "ended", "reason": .string(reason)]
             case .load(let id, .start(let place, let host)):
                 ["kind": "load", "id": JSON(id), "step": "start", "place": .string(place.rawValue), "host": host.map(JSON.string)]
-            case .load(let id, .commit(let value, let pid)):
-                ["kind": "load", "id": JSON(id), "step": "commit", "ms": ms(value), "pid": pid.map { JSON(Int($0)) }]
+            case .load(let id, .commit(let value, let pid, let host)):
+                ["kind": "load", "id": JSON(id), "step": "commit", "ms": ms(value), "pid": pid.map { JSON(Int($0)) }, "host": host.map(JSON.string)]
             case .load(let id, .paint(let value)): ["kind": "load", "id": JSON(id), "step": "paint", "ms": ms(value)]
             case .load(let id, .finish(let value, let timing)):
                 ["kind": "load", "id": JSON(id), "step": "finish", "ms": ms(value), "timing": timing.map { timing in
                     object([
                         "before": timing.before.map(ms), "server": timing.server.map(ms), "dom": timing.dom.map(ms),
                         "loaded": timing.loaded.map(ms), "kind": timing.kind.map(JSON.string),
+                        "redirects": timing.redirects.map(ms), "hidden": timing.hidden ? true : nil,
                     ])
                 }]
             case .load(let id, .fail(let value, let code)): ["kind": "load", "id": JSON(id), "step": "fail", "ms": ms(value), "code": .string(code)]

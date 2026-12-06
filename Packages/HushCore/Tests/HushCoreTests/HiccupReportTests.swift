@@ -76,6 +76,9 @@ import Testing
             ago(8.7, .load(id: 7, step: .paint(ms: 388))),
             ago(8.0, .load(id: 7, step: .finish(ms: 1104, timing: timing))),
             ago(7.95, .load(id: 9, step: .finish(ms: 500, timing: nil))),
+            ago(7.94, .load(id: 10, step: .commit(ms: 1200, pid: 4312, host: "landed.example"))),
+            ago(7.93, .load(id: 10, step: .finish(ms: 1210, timing: .init(dom: 1219, kind: "navigate", hidden: true)))),
+            ago(7.92, .load(id: 11, step: .finish(ms: 1210, timing: .init(before: 9, server: 1, kind: "navigate", redirects: 1221.04)))),
             ago(7.9, .load(id: 8, step: .fail(ms: 300, code: "NSURLErrorDomain -1003"))),
             ago(7.5, .process(pid: 4312, change: .ended(reason: "it crashed"))),
             ago(7.4, .process(pid: 4400, change: .started)),
@@ -91,6 +94,10 @@ import Testing
             ["at": -8, "kind": "load", "id": 7, "step": "finish", "ms": 1104,
              "timing": ["before": 96.0, "server": 71, "dom": 640.1, "loaded": 990, "kind": "navigate"]],
             ["at": -7.95, "kind": "load", "id": 9, "step": "finish", "ms": 500],
+            ["at": -7.94, "kind": "load", "id": 10, "step": "commit", "ms": 1200, "pid": 4312, "host": "landed.example"],
+            ["at": -7.93, "kind": "load", "id": 10, "step": "finish", "ms": 1210, "timing": ["dom": 1219, "kind": "navigate", "hidden": true]],
+            ["at": -7.92, "kind": "load", "id": 11, "step": "finish", "ms": 1210,
+             "timing": ["redirects": 1221, "before": 9, "server": 1, "kind": "navigate"]],
             ["at": -7.9, "kind": "load", "id": 8, "step": "fail", "ms": 300, "code": "NSURLErrorDomain -1003"],
             ["at": -7.5, "kind": "process", "pid": 4312, "change": "ended", "reason": "it crashed"],
             ["at": -7.4, "kind": "process", "pid": 4400, "change": "started"],
@@ -241,6 +248,48 @@ import Testing
             ago(7, .load(id: 4, step: .finish(ms: 1200, timing: .init(server: 900)))),
         ])
         #expect(partial == ["A page took 1.20 s to load: 0.90 s waiting for the server."])
+    }
+
+    @Test func aRedirectOnOneHostIsNamedAsItsOwnPartBeforeTheRest() {
+        let lines = summary([
+            ago(9, .load(id: 5, step: .start(place: .tab, host: "127.0.0.1"))),
+            ago(7, .load(id: 5, step: .finish(ms: 1210, timing: .init(before: 1, server: 2, dom: 1250, kind: "navigate", redirects: 1200)))),
+        ])
+        #expect(lines == ["127.0.0.1 took 1.21 s to load: 1.20 s in redirects, 0.00 s before the request left, 0.00 s waiting for the server."])
+    }
+
+    @Test func aHiddenSplitNamesTheLandingHostAndTheTimeToTheCommit() {
+        let lines = summary([
+            ago(9, .load(id: 6, step: .start(place: .tab, host: "localhost"))),
+            ago(7.8, .load(id: 6, step: .commit(ms: 1200, pid: 4312, host: "127.0.0.1"))),
+            ago(7.7, .load(id: 6, step: .finish(ms: 1210, timing: .init(dom: 1219, loaded: 1220, kind: "navigate", hidden: true)))),
+        ])
+        #expect(lines == [
+            "127.0.0.1 took 1.21 s to load after a redirect from localhost: 1.20 s until the page committed. "
+                + "The page hides how that time splits after a redirect to another host.",
+        ])
+    }
+
+    @Test func aHiddenSplitWithNoHostOrNoCommitSaysOnlyWhatHushMeasured() {
+        let unnamed = summary([
+            ago(9, .load(id: 6, step: .start(place: .private, host: nil))),
+            ago(7.8, .load(id: 6, step: .commit(ms: 1200, pid: 4312))),
+            ago(7.7, .load(id: 6, step: .finish(ms: 1210, timing: .init(dom: 1219, kind: "navigate", hidden: true)))),
+        ])
+        #expect(unnamed == ["A page took 1.21 s to load: 1.20 s until the page committed. The page hides how that time splits after a redirect to another host."])
+        let uncommitted = summary([ago(7.7, .load(id: 6, step: .finish(ms: 1210, timing: .init(kind: "navigate", hidden: true))))])
+        #expect(uncommitted == ["A page took 1.21 s to load. The page hides how that time splits after a redirect to another host."])
+    }
+
+    @Test func aRedirectToAnotherHostThatShowsItsSplitNamesBothHosts() {
+        let lines = summary([
+            ago(9, .load(id: 6, step: .start(place: .tab, host: "example.com"))),
+            ago(7.8, .load(id: 6, step: .commit(ms: 1200, pid: 4312, host: "www.example.com"))),
+            ago(7.7, .load(id: 6, step: .finish(ms: 1500, timing: .init(before: 5, server: 900, kind: "navigate", redirects: 300)))),
+        ])
+        #expect(lines == [
+            "www.example.com took 1.50 s to load after a redirect from example.com: 0.30 s in redirects, 0.01 s before the request left, 0.90 s waiting for the server.",
+        ])
     }
 
     @Test func failedLoadsGiveTheCount() {

@@ -16,9 +16,19 @@ public struct PageReading: Sendable, Equatable {
         let positive = { (key: String) in Self.number(answer[key]).flatMap { $0 > 0 ? $0 : nil } }
         paint = positive("paint").map { max($0, committed ?? 0) }
         guard let request = Self.number(answer["requestStart"]) else { return }
-        let server = Self.number(answer["responseStart"]).flatMap { $0 >= request ? $0 - request : nil }
+        let response = Self.number(answer["responseStart"])
         let kind = (answer["type"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        timing = TraceEntry.PageTiming(before: request, server: server, dom: positive("dom"), loaded: positive("loaded"), kind: kind)
+        // WebKit zeroes the request and response marks after a redirect to another host, so a response that ended with no start is a hidden split.
+        if request == 0, response == 0, positive("responseEnd") != nil {
+            timing = TraceEntry.PageTiming(dom: positive("dom"), loaded: positive("loaded"), kind: kind, hidden: true)
+            return
+        }
+        let redirects = Self.number(answer["redirectStart"]).flatMap { start in
+            positive("redirectEnd").flatMap { end in start >= 0 && start <= end && end <= request ? end - start : nil }
+        }
+        let server = response.flatMap { $0 >= request ? $0 - request : nil }
+        timing = TraceEntry.PageTiming(before: request - (redirects ?? 0), server: server, dom: positive("dom"), loaded: positive("loaded"), kind: kind,
+                                       redirects: redirects)
     }
 
     private static func number(_ value: Any?) -> Double? {

@@ -34,19 +34,24 @@ public struct TraceEntry: Sendable, Equatable {
     public struct PageTiming: Sendable, Equatable {
         public var before, server, dom, loaded: Double?
         public var kind: String?
+        public var redirects: Double?
+        public var hidden: Bool
 
-        public init(before: Double? = nil, server: Double? = nil, dom: Double? = nil, loaded: Double? = nil, kind: String? = nil) {
+        public init(before: Double? = nil, server: Double? = nil, dom: Double? = nil, loaded: Double? = nil, kind: String? = nil,
+                    redirects: Double? = nil, hidden: Bool = false) {
             self.before = before
             self.server = server
             self.dom = dom
             self.loaded = loaded
             self.kind = kind
+            self.redirects = redirects
+            self.hidden = hidden
         }
     }
 
     public enum LoadStep: Sendable, Equatable {
         case start(place: Place, host: String?)
-        case commit(ms: Double, pid: Int32?)
+        case commit(ms: Double, pid: Int32?, host: String? = nil)
         case paint(ms: Double)
         case finish(ms: Double, timing: PageTiming?)
         case fail(ms: Double, code: String)
@@ -124,6 +129,7 @@ public struct TraceRing: Sendable {
         case .command(let name): return .command(cut(name))
         case .late(let event, let ms): return .late(event: cut(event), ms: ms)
         case .load(let id, .start(let place, let host?)): return .load(id: id, step: .start(place: place, host: TraceText.cut(host, to: TraceLimits.host)))
+        case .load(let id, .commit(let ms, let pid, let host?)): return .load(id: id, step: .commit(ms: ms, pid: pid, host: TraceText.cut(host, to: TraceLimits.host)))
         case .load(let id, .fail(let ms, let code)): return .load(id: id, step: .fail(ms: ms, code: cut(code)))
         case .load(let id, .finish(let ms, var timing?)):
             timing.kind = timing.kind.map(cut)

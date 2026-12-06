@@ -82,7 +82,7 @@ extension HushPage: WKNavigationDelegate {
         network.committed()
         let committed = ProcessInfo.processInfo.systemUptime
         loadCommitted = committed
-        traceCommit(navigation, at: committed)
+        traceCommit(webView, navigation, at: committed)
         shownNavigation = navigation
         documentURL = webView.url
         settleBackdrop(webView, committed: webView.url)
@@ -135,11 +135,16 @@ extension HushPage: WKNavigationDelegate {
 
     private func traceStart(_ webView: WKWebView, _ navigation: WKNavigation?, at began: TimeInterval) {
         Self.tracedLoads += 1
-        traced = TracedLoad(id: Self.tracedLoads, began: began, navigation: navigation)
         let place = tracePlace
+        let host = traceHost(webView, place)
+        traced = TracedLoad(id: Self.tracedLoads, began: began, host: host, navigation: navigation)
+        Tracer.note(.load(id: Self.tracedLoads, step: .start(place: place, host: host)), at: began)
+    }
+
+    private func traceHost(_ webView: WKWebView, _ place: TraceEntry.Place) -> String? {
         let url = webView.url
         let named = place == .tab && webView.configuration.websiteDataStore.isPersistent && ["http", "https"].contains(url?.scheme ?? "")
-        Tracer.note(.load(id: Self.tracedLoads, step: .start(place: place, host: named ? url?.host() : nil)), at: began)
+        return named ? url?.host() : nil
     }
 
     // A lent tab sits in a Space's tabs too, so the lend and the task are told apart before the tab.
@@ -157,7 +162,7 @@ extension HushPage: WKNavigationDelegate {
         return traced
     }
 
-    private func traceCommit(_ navigation: WKNavigation?, at now: TimeInterval) {
+    private func traceCommit(_ webView: WKWebView, _ navigation: WKNavigation?, at now: TimeInterval) {
         let pid = contentProcess
         if pid > 0 {
             tracedProcess = pid
@@ -165,12 +170,14 @@ extension HushPage: WKNavigationDelegate {
         }
         guard let load = tracing(navigation) else { return }
         traced?.committed = now
-        Tracer.note(.load(id: load.id, step: .commit(ms: (now - load.began) * 1000, pid: pid > 0 ? pid : nil)), at: now)
+        let host = traceHost(webView, tracePlace)
+        Tracer.note(.load(id: load.id, step: .commit(ms: (now - load.began) * 1000, pid: pid > 0 ? pid : nil, host: host == load.host ? nil : host)), at: now)
     }
 
     private static let readScript = """
         const n = performance.getEntriesByType("navigation")[0], p = performance.getEntriesByType("paint")[0]
         return { now: performance.now(), paint: p?.startTime, requestStart: n?.requestStart, responseStart: n?.responseStart,
+                 responseEnd: n?.responseEnd, redirectStart: n?.redirectStart, redirectEnd: n?.redirectEnd,
                  dom: n?.domContentLoadedEventEnd, loaded: n?.loadEventEnd, type: n?.type }
         """
 

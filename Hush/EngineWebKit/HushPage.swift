@@ -25,6 +25,7 @@ struct PageState: Codable {
 struct TracedLoad {
     let id: Int
     let began: TimeInterval
+    let host: String?
     weak var navigation: WKNavigation?
     var committed: TimeInterval?
 }

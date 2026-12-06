@@ -51,6 +51,47 @@ import Testing
         #expect(PageReading(answer, age: 1112, waited: 8).timing?.server == nil)
     }
 
+    @Test func aLoadWithNoRedirectHasNoRedirectsPart() {
+        var answer = full
+        answer["redirectStart"] = 0.0
+        answer["redirectEnd"] = 0.0
+        answer["responseEnd"] = 170.0
+        #expect(PageReading(answer, age: 1112, waited: 8).timing == TraceEntry.PageTiming(before: 96, server: 71, dom: 640, loaded: 990, kind: "navigate"))
+    }
+
+    // These numbers are what WebKit gave for a server on the same host that waited 1.2 s and then redirected.
+    @Test func aRedirectOnOneHostIsItsOwnPartAndNeverTimeBeforeTheRequestLeft() {
+        let answer: [String: Any] = ["now": 1300.0, "redirectStart": 9.0, "redirectEnd": 1230.0, "requestStart": 1230.0, "responseStart": 1231.0,
+                                     "responseEnd": 1232.0, "dom": 1257.0, "loaded": 1258.0, "type": "navigate"]
+        let timing = PageReading(answer, age: 1302, waited: 3).timing
+        #expect(timing == TraceEntry.PageTiming(before: 9, server: 1, dom: 1257, loaded: 1258, kind: "navigate", redirects: 1221))
+        #expect((timing?.redirects ?? 0) + (timing?.before ?? 0) + (timing?.server ?? 0) <= 1231)
+    }
+
+    @Test func redirectMarksOutOfOrderGiveNoRedirectsPart() {
+        var answer = full
+        answer["redirectStart"] = 50.0
+        answer["redirectEnd"] = 120.0
+        #expect(PageReading(answer, age: 1112, waited: 8).timing?.redirects == nil)
+        #expect(PageReading(answer, age: 1112, waited: 8).timing?.before == 96)
+        answer["redirectStart"] = 60.0
+        answer["redirectEnd"] = 40.0
+        #expect(PageReading(answer, age: 1112, waited: 8).timing?.redirects == nil)
+    }
+
+    // These numbers are what WebKit gave after a redirect to another host whose server waited 1.2 s.
+    @Test func aPageThatHidesItsRequestAndResponseMarksReadsAsAHiddenSplit() {
+        let answer: [String: Any] = ["now": 1300.0, "redirectStart": 0.0, "redirectEnd": 0.0, "requestStart": 0.0, "responseStart": 0.0,
+                                     "responseEnd": 1214.0, "dom": 1219.0, "loaded": 1220.0, "type": "navigate"]
+        let timing = PageReading(answer, age: 1302, waited: 3).timing
+        #expect(timing == TraceEntry.PageTiming(dom: 1219, loaded: 1220, kind: "navigate", hidden: true))
+    }
+
+    @Test func aResponseThatHasNotEndedIsNoHiddenSplit() {
+        let answer: [String: Any] = ["now": 30.0, "requestStart": 0.0, "responseStart": 0.0, "responseEnd": 0.0, "type": "navigate"]
+        #expect(PageReading(answer, age: 32, waited: 2).timing == TraceEntry.PageTiming(before: 0, server: 0, kind: "navigate"))
+    }
+
     @Test func aReadThatWaitedOverASecondGivesNothing() {
         #expect(PageReading(full, age: 1112, waited: 1000).timing != nil)
         let late = PageReading(full, age: 2200, waited: 1000.5)

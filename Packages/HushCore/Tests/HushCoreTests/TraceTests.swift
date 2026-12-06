@@ -54,9 +54,10 @@ import Testing
         ring.add(TraceEntry(at: 1, what: .load(id: 1, step: .start(place: .tab, host: String(repeating: "a", count: 1_000_000)))))
         ring.add(TraceEntry(at: 2, what: .load(id: 2, step: .start(place: .tab, host: "example.com"))))
         ring.add(TraceEntry(at: 3, what: .load(id: 3, step: .start(place: .private, host: nil))))
+        ring.add(TraceEntry(at: 4, what: .load(id: 2, step: .commit(ms: 9, pid: 4, host: String(repeating: "b", count: 1_000_000)))))
         #expect(ring.since(0).map(\.what) == [
             .load(id: 1, step: .start(place: .tab, host: String(repeating: "a", count: 253))), .load(id: 2, step: .start(place: .tab, host: "example.com")),
-            .load(id: 3, step: .start(place: .private, host: nil)),
+            .load(id: 3, step: .start(place: .private, host: nil)), .load(id: 2, step: .commit(ms: 9, pid: 4, host: String(repeating: "b", count: 253))),
         ])
     }
 

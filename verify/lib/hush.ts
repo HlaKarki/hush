@@ -99,8 +99,8 @@ export class Hush {
     if (!existsSync(app)) throw new Error(`no Hush build at ${app}, run scripts/check or xcodebuild first`);
     for (const old of live) if (old.dir === opts.dir && old.alive()) stop(old.proc);
     const dir = opts.dir ?? join(runDir, `${name}-${Math.random().toString(36).slice(2, 6)}`);
-    // macOS binds a socket path of 103 bytes at most, so a longer folder fails here by name before the wait for the socket times out.
-    if (Buffer.byteLength(join(dir, "control.sock")) > 103) throw new Error(`${dir} is too long a folder for a socket, so set HUSH_RUN_DIR to a short one like /tmp/hush-run`);
+    // Hush binds control.sock.new first, and macOS binds a path of 103 bytes at most, so a longer folder fails here by name before the wait times out.
+    if (Buffer.byteLength(join(dir, "control.sock.new")) > 103) throw new Error(`${dir} is too long a folder for a socket, so set HUSH_RUN_DIR to a short one like /tmp/hush-run`);
     mkdirSync(dir, { recursive: true });
     // A killed Hush leaves its socket behind, so the wait below would find the old file with nobody listening.
     rmSync(join(dir, "control.sock"), { force: true });

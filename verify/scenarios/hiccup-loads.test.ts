@@ -4,14 +4,14 @@ import { Hush, expectQuit } from "../lib/hush";
 // S57 load steps in the trace: each page load notes its start, commit, first paint and finish under one id, with the page's own split of the
 // redirects, the wait before the request, the server and the page itself, so a hiccup report says which step took the time. Only a Space's tab
 // names its host, and its commit names the host it landed on after a redirect to another one. A content process starts and ends once.
+const pictureWaitsMs = 600;
 const server = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
   async fetch(req) {
     const { pathname } = new URL(req.url);
-    // The picture holds the load event back, so the text's first paint lands well before the finish.
     if (pathname === "/picture.svg") {
-      await Bun.sleep(600);
+      await Bun.sleep(pictureWaitsMs);
       return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>', { headers: { "content-type": "image/svg+xml", "cache-control": "no-store" } });
     }
     if (pathname === "/server-waits") await Bun.sleep(300);
@@ -54,7 +54,6 @@ const entries = async (): Promise<any[]> => (await hush.call("debug.trace")).rep
 const loads = (all: any[]) => all.filter(e => e.kind === "load");
 const lastLoad = async () => Math.max(0, ...loads(await entries()).map(e => e.id));
 
-// The finish waits on the page's own timing read, so a check waits until the trace shows what it looks for.
 async function traceShows<T>(what: string, pick: (all: any[]) => T | undefined): Promise<T> {
   const end = performance.now() + 15000;
   for (;;) {
@@ -66,7 +65,6 @@ async function traceShows<T>(what: string, pick: (all: any[]) => T | undefined):
   }
 }
 
-// The steps of the first load after `after` that reached the step that ends it.
 const nextLoad = (after: number, what: string, ends = "finish") => traceShows(`${ends} for ${what}`, all => {
   const fresh = loads(all).filter(e => e.id > after);
   const ended = fresh.find(e => e.step === ends);
@@ -86,9 +84,8 @@ test("a tab's load notes start with its host, commit with its process, first pai
   expect(commit).toBeLessThanOrEqual(paint);
   expect(paint).toBeLessThan(finish);
   expect(steps.map(e => e.at)).toEqual(steps.map(e => e.at).toSorted((a, b) => a - b));
-  // The picture answers 600 ms on, and the load event waits for it.
-  expect(finish).toBeGreaterThanOrEqual(600);
-  expect(step(steps, "finish").timing.loaded).toBeGreaterThanOrEqual(600);
+  expect(finish).toBeGreaterThanOrEqual(pictureWaitsMs);
+  expect(step(steps, "finish").timing.loaded).toBeGreaterThanOrEqual(pictureWaitsMs);
 });
 
 test("a server that waits 300 ms shows as the server's time in the finish", async () => {
@@ -99,12 +96,12 @@ test("a server that waits 300 ms shows as the server's time in the finish", asyn
   expect(finish.ms).toBeGreaterThanOrEqual(300);
   expect(finish.timing.server).toBeGreaterThanOrEqual(300);
   expect(finish.timing.kind).toBe("navigate");
-  // The wait before the request left and the page's own work stay apart from the server's time.
   expect(finish.timing.before).toBeLessThan(300);
   expect(finish.timing.dom).toBeGreaterThanOrEqual(finish.timing.before + finish.timing.server);
 });
 
-// The summary names only the slowest load in its window, so the window starts just before this load's start, after a pause past any earlier finish.
+const pastEveryEarlierLoad = () => Bun.sleep(1500);
+
 async function summaryOf(steps: any[]): Promise<string> {
   const { report } = await hush.call("debug.trace", { window: -step(steps, "start").at + 1 });
   const line = (report.summary as string[]).find(l => l.includes(" to load"));
@@ -115,7 +112,7 @@ async function summaryOf(steps: any[]): Promise<string> {
 const secondsIn = (line: string, words: string) => Number(line.match(new RegExp(`(\\d+\\.\\d\\d) s ${words}`))?.[1]);
 
 test("a server on the same host that waits before it redirects shows as redirect time, never as time before the request left", async () => {
-  await Bun.sleep(1500);
+  await pastEveryEarlierLoad();
   const before = await lastLoad();
   await hush.page().goto(at("/redirect-waits"));
   const steps = await nextLoad(before, "the page that redirects on its host");
@@ -131,7 +128,7 @@ test("a server on the same host that waits before it redirects shows as redirect
 });
 
 test("a redirect to another host notes the landing host at commit, hides the page's split and sums up with the time to the commit", async () => {
-  await Bun.sleep(1500);
+  await pastEveryEarlierLoad();
   const before = await lastLoad();
   await hush.page().goto(at("/across", "localhost"));
   const steps = await nextLoad(before, "the page that redirects to another host");
@@ -147,7 +144,7 @@ test("a redirect to another host notes the landing host at commit, hides the pag
 });
 
 test("a redirect that leaves its host and comes back hides the page's split too, with no host at commit", async () => {
-  await Bun.sleep(1500);
+  await pastEveryEarlierLoad();
   const before = await lastLoad();
   await hush.page().goto(at("/away", "localhost"));
   const steps = await nextLoad(before, "the page that left its host and came back");
@@ -180,7 +177,6 @@ test("a private window's load that redirects to another host has its steps and n
   await hush.little().type(at("/across-quick", "localhost"));
   await hush.little().key("return");
   const steps = await nextLoad(before, "the private page");
-  // A page this small can paint just after its finish reads the page's paint entry, so its paint step may be missing.
   expect(steps.map(e => e.step).filter(name => name !== "paint")).toEqual(["start", "commit", "finish"]);
   expect(step(steps, "start").place).toBe("private");
   expect(steps.some(e => "host" in e)).toBe(false);

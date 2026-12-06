@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Hush, expectQuit } from "../lib/hush";
 
-// S55 a stall: the main thread held past 30 ms between two run loop checkpoints lands in the trace with its length and phase.
+// S59 a stall: the main thread held past 30 ms between two run loop checkpoints lands in the trace with its length and phase.
 let hush: Hush;
 
 beforeAll(async () => {
@@ -15,7 +15,6 @@ afterAll(async () => {
   hush.dropProfile();
 });
 
-// The Mac runs other work, so a stall of its own can land beside the one a test made, and the newest long one is the test's.
 async function stalled(ms: number, how: string) {
   await hush.call("debug.stall", { ms, how });
   const { report } = await hush.call("debug.trace", { window: 5 });
@@ -44,7 +43,6 @@ test("the watch thread samples a busy stall every 30 ms, running on a core insid
     expect(sample.frames.length).toBeGreaterThan(2);
   }
   expect(stall.samples.some((s: any) => s.frames.some((f: string) => /^Hush static Tracer\.debugStall\(ms:wait:\) \+ \d+$/.test(f)))).toBe(true);
-  // Each sample is due 30 ms after the one before it from the stall's start, so a late one leaves the next one less than 30 ms on.
   expect(stall.samples.every((s: any, i: number) => s.after >= 30 * (i + 1))).toBe(true);
   expect((await hush.state()).trace.fired).toBeGreaterThan(before);
 });
@@ -63,7 +61,6 @@ test("a block while AppKit handles an event is a stall while handling an event",
   expect(stall.phase).toBe("events");
 });
 
-// AppKit lays out from a run loop source on macOS 27, so the report tells drawing apart by the display cycle in the samples.
 test("a block in a view's layout is a stall while drawing", async () => {
   const stall = await stalled(200, "draw");
   expect(stall.ms).toBeLessThan(2000);
@@ -78,9 +75,10 @@ test("a stall of 100 ms or more writes one hush.log line naming where it held", 
   expect(lines.some(l => / while drawing$/.test(l))).toBe(true);
 });
 
-// A held menu or a framework's private wait runs the main run loop in a mode of its own, where the thread sleeps as it does when Hush idles.
-const loopStalls = async () => {
-  const { report } = await hush.call("debug.trace", { window: 30 });
+const stallsOfASleepIn = async (mode: string, ms: number) => {
+  const began = performance.now();
+  await hush.call("debug.stall", { ms, how: "loop", mode }, 30000);
+  const { report } = await hush.call("debug.trace", { window: (performance.now() - began) / 1000 });
   return report.entries.filter((e: any) => e.kind === "stall" && e.samples.some((s: any) => s.frames.some((f: string) => f.includes("debugLoop"))));
 };
 
@@ -99,29 +97,24 @@ test("a busy block that ends in a sleep in a run loop mode nobody watched is one
   const stall = report.entries.filter(busy).at(-1);
   expect(stall.open).toBeUndefined();
   expect(stall.phase).toBeDefined();
-  // The stall ends where the watch thread last saw the block running, so it can read up to two looks short and never holds the 1.5 s sleep.
   expect(stall.ms).toBeGreaterThanOrEqual(200);
   expect(stall.ms).toBeLessThan(1000);
   expect(stall.samples.length).toBeGreaterThanOrEqual(4);
 });
 
 test("a sleep in a run loop mode nobody watched is no stall, and from then on the watch covers that mode", async () => {
-  await hush.call("debug.stall", { ms: 700, how: "loop", mode: "hush.debug.first" });
-  expect(await loopStalls()).toEqual([]);
+  expect(await stallsOfASleepIn("hush.debug.first", 700)).toEqual([]);
   const covers = () => hush.log().split("\n").filter(line => line.includes("stall watch: now watches run loop mode hush.debug.first")).length;
   expect(covers()).toBe(1);
-  await hush.call("debug.stall", { ms: 700, how: "loop", mode: "hush.debug.first" });
-  expect(await loopStalls()).toEqual([]);
+  expect(await stallsOfASleepIn("hush.debug.first", 700)).toEqual([]);
   expect(covers()).toBe(1);
 });
 
 test("a 3.5 s sleep in a run loop mode nobody watched saves no hang report, and the watch thread parks for the rest of it", async () => {
   const hangs = (s: any) => s.trace.reports.filter((name: string) => name.endsWith("-hang.json")).length;
   const before = await hush.state();
-  await hush.call("debug.stall", { ms: 3500, how: "loop", mode: "hush.debug.long" }, 30000);
-  expect(await loopStalls()).toEqual([]);
+  expect(await stallsOfASleepIn("hush.debug.long", 3500)).toEqual([]);
   const after = await hush.state();
   expect(hangs(after)).toBe(hangs(before));
-  // A watch thread that kept looking through the sleep would wake 20 times in its first 600 ms and then once a second.
   expect(after.trace.fired - before.trace.fired).toBeLessThan(15);
 });

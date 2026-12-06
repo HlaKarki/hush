@@ -6,7 +6,7 @@ import { serveFixtures } from "../lib/fixtures";
 // S42 private window: Shift+Cmd+N opens a Little window on the Space's incognito profile, dark and marked Private.
 // Its cookies stay out of the Space and are gone once the last private window closes, its pages leave no history,
 // a link it opens in a new tab gets another private window, and the page menu opens a link in one. Its loads, pop-ups,
-// dialogs, downloads and self-closes log with "a private page" where a tab's name the host and the file.
+// dialogs, downloads and self-closes log with "a private page" where a tab's lines name the host and the file.
 const fixtures = serveFixtures();
 const port = new URL(fixtures.url("/")).port;
 const host = `127.0.0.1:${port}`;
@@ -124,7 +124,6 @@ test("a private window's load, alert, pop-up, download and self-close log no hos
   await hush.little().key("w", "cmd");
   await hush.waitFor("no private window", s => s.little.length === 0);
   const privately = lines();
-  // The host map is the harness's own proxy and runs only in a test instance, so its lines are not the page's.
   const pageLines = privately.filter(l => !l.includes(" hostmap: "));
   for (const leak of ["privmark.test", "quillmark-private.txt", "Quillmark Title"]) expect(pageLines.filter(l => l.includes(leak))).toEqual([]);
   for (const line of ["page opened a pop-up window on a private page", "alert on a private page", "page closed itself at a private page",

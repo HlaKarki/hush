@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Hush, expectQuit } from "../lib/hush";
 import { center } from "../lib/sidebar";
 
-// S56 the trace and its report: a log line, a menu command and a late input each land on the one timeline that debug.trace answers,
+// S60 the trace and its report: a log line, a menu command and a late input each land on the one timeline that debug.trace answers,
 // in time order, with no key and no address in it.
 let hush: Hush;
 
@@ -63,9 +63,8 @@ test("Report a Hiccup saves the last 3 minutes, and its toast shows the file in 
 });
 
 const lates = async (count: number) => {
-  let r = await report();
-  // debug.late answers before the app's queue hands the key over, so this reads the report until the key is in it.
-  for (let i = 0; i < 100 && r.counts.late < count; i++) r = await report();
+  await hush.waitFor(`${count} late inputs`, s => s.trace.late >= count);
+  const r = await report();
   expect(r.counts.late).toBe(count);
   return r;
 };
@@ -83,7 +82,6 @@ test("a key handled 200 ms after it was made is one late input, and the report s
 });
 
 test("a backlog of late keys leaves one entry for the key that waited longest, and a later late key starts a new one", async () => {
-  // A fake key made before the last late key was handled would count as part of that key's backlog, so each new one waits past its own age.
   await Bun.sleep(600);
   await hush.call("debug.backlog", { ms: [400, 300, 250] });
   let r = await lates(2);
@@ -110,7 +108,6 @@ test("a key on time and a key over 30 s old are no late input", async () => {
 test("a stall that began before the window's start comes whole, with the samples it took before that start", async () => {
   const mine = (r: any) => r.entries.filter((e: any) => e.kind === "stall" && e.ms >= 1490 && e.samples.some((s: any) => s.frames.some((f: string) => f.includes("debugStall(ms:wait:)")))).at(-1);
   await hush.call("debug.stall", { ms: 1500, how: "busy" }, 30000);
-  // The window starts 200 ms into the stall, so the two calls' own delay has 1.3 s to spare.
   const window = 1.3;
   const cut = mine((await hush.call("debug.trace", { window })).report);
   const whole = mine(await report());

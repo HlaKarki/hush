@@ -233,7 +233,9 @@ extension HiccupReport {
     }
 
     static func place(in frames: [String]) -> String? {
-        guard let frame = frames.first(where: { $0.hasPrefix("Hush ") && !FrameName.made($0) }).map({ String($0.dropFirst(5)) }) ?? frames.first else { return nil }
+        let above = frames.prefix { !FrameName.runLoop($0) }
+        guard let frame = above.first(where: { $0.hasPrefix("Hush ") && !FrameName.made($0) }).map({ String($0.dropFirst(5)) })
+            ?? above.first(where: FrameName.named) ?? frames.first else { return nil }
         return frame.range(of: " + ", options: .backwards).map { String(frame[..<$0.lowerBound]) } ?? frame
     }
 

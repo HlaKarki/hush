@@ -37,6 +37,15 @@ public enum FrameName {
         return makes.contains { name.hasPrefix($0) }
     }
 
+    // Every main thread stack ends in the run loop that boot started, so a stall's place is looked for above the innermost one.
+    static func runLoop(_ frame: String) -> Bool {
+        let symbol = symbol(frame)
+        guard let space = symbol.firstIndex(of: " ") else { return false }
+        return symbol[symbol.index(after: space)...].drop { $0 == "_" }.hasPrefix("CFRunLoopRun")
+    }
+
+    static func named(_ frame: String) -> Bool { symbol(frame).contains(" ") }
+
     static func display(_ frame: String) -> Bool {
         let symbol = symbol(frame)
         return symbol.hasSuffix(" NSDisplayCycleFlush") || symbol.hasSuffix(" CA::Transaction::commit()")

@@ -183,7 +183,7 @@ import Testing
         let lines = summary([
             ago(10.37, .sample(began: began, after: 30, state: .running, cpu: 1, frames: [4, 1])),
             ago(10.34, .sample(began: began, after: 60, state: .running, cpu: 1, frames: [2, 1])),
-            ago(10.31, .sample(began: began, after: 90, state: .running, cpu: 1, frames: [3, 2])),
+            ago(10.31, .sample(began: began, after: 90, state: .running, cpu: 1, frames: [2, 3])),
             ago(10.2, .stall(began: began, ms: 182, phase: .work)),
         ])
         #expect(lines == ["1 stall of 100 ms or more. It held the main thread 182 ms in SessionStore.write(kept:)."])
@@ -215,7 +215,7 @@ import Testing
     @Test func aStallStillRunningSaysSoAndSkipsAnEmptySample() {
         let lines = summary([
             ago(2.47, .sample(began: now - 2.5, after: 30, state: .running, cpu: 1, frames: [])),
-            ago(2.44, .sample(began: now - 2.5, after: 60, state: .running, cpu: 1, frames: [3, 2])),
+            ago(2.44, .sample(began: now - 2.5, after: 60, state: .running, cpu: 1, frames: [2, 3])),
         ])
         #expect(lines == ["1 stall of 100 ms or more. It held the main thread 2500 ms in SessionStore.write(kept:), and still held it when this report was saved."])
     }
@@ -345,6 +345,24 @@ import Testing
         #expect(HiccupReport.line(ms: 135, phase: .work, samples: [frames]) == "stall: the main thread held 135 ms in AppController.init(options:)")
         let made = ["libswiftCore.dylib swift_getTypeByMangledName + 300", "Hush type metadata accessor for HushCore.SessionPage + 12"]
         #expect(HiccupReport.line(ms: 135, phase: .work, samples: [made]) == "stall: the main thread held 135 ms in libswiftCore.dylib swift_getTypeByMangledName")
+    }
+
+    static let runLoop = [
+        "CoreFoundation __CFRunLoopRun + 1048", "CoreFoundation _CFRunLoopRunSpecificWithOptions + 536", "HIToolbox RunCurrentEventLoopInMode + 320",
+        "AppKit -[NSApplication run] + 396", "Hush HushEngine.boot() + 6896", "Hush AppController.start() + 1908", "dyld start + 6652",
+    ]
+
+    @Test func aStallIsPlacedAboveTheInnermostRunLoop() {
+        let committing = ["QuartzCore CA::Transaction::commit() + 332", "CoreFoundation __CFRunLoopDoObservers + 548"] + Self.runLoop
+        #expect(HiccupReport.line(ms: 300, phase: .drawing, samples: [committing, committing])
+            == "stall: the main thread held 300 ms in QuartzCore CA::Transaction::commit(), while drawing")
+        let mine = ["libsystem_kernel.dylib mach_absolute_time + 8", "Hush static Tracer.debugStall(ms:wait:) + 120", "CoreFoundation __CFRunLoopDoSources0 + 332"] + Self.runLoop
+        #expect(HiccupReport.line(ms: 300, phase: .work, samples: [mine]) == "stall: the main thread held 300 ms in static Tracer.debugStall(ms:wait:)")
+        let modal = ["AppKit -[NSView layout] + 12", "CoreFoundation CFRunLoopRunSpecific + 572", "Hush Sheet.runModal() + 40"] + Self.runLoop
+        #expect(HiccupReport.line(ms: 300, phase: .work, samples: [modal]) == "stall: the main thread held 300 ms in AppKit -[NSView layout]")
+        let unnamed = ["WebKit + 4096", "0x10"] + Self.runLoop
+        #expect(HiccupReport.line(ms: 300, phase: .work, samples: [unnamed]) == "stall: the main thread held 300 ms in WebKit")
+        #expect(HiccupReport.line(ms: 300, phase: .work, samples: [Self.runLoop]) == "stall: the main thread held 300 ms in CoreFoundation __CFRunLoopRun")
     }
 
     @Test func theFileNameIsTheLocalTimeAndTheReason() throws {

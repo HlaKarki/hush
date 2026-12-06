@@ -5,9 +5,14 @@ import PackageDescription
 let package = Package(
     name: "HushCore",
     platforms: [.macOS(.v15)],
-    products: [.library(name: "HushCore", targets: ["HushCore"])],
+    products: [
+        .library(name: "HushCore", targets: ["HushCore"]),
+        .library(name: "HushSample", targets: ["HushSample"]),
+    ],
     targets: [
         .target(name: "HushCore", resources: [.copy("Resources/public_suffix_list.dat")]),
+        .target(name: "HushSample"),
         .testTarget(name: "HushCoreTests", dependencies: ["HushCore"]),
+        .testTarget(name: "HushSampleTests", dependencies: ["HushSample"]),
     ]
 )

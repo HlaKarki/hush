@@ -5,13 +5,15 @@ import { serveFixtures } from "../lib/fixtures";
 
 // S42 private window: Shift+Cmd+N opens a Little window on the Space's incognito profile, dark and marked Private.
 // Its cookies stay out of the Space and are gone once the last private window closes, its pages leave no history,
-// a link it opens in a new tab gets another private window, and the page menu opens a link in one.
+// a link it opens in a new tab gets another private window, and the page menu opens a link in one. Its loads, pop-ups,
+// dialogs, downloads and self-closes log with "a private page" where a tab's name the host and the file.
 const fixtures = serveFixtures();
-const host = `127.0.0.1:${new URL(fixtures.url("/")).port}`;
+const port = new URL(fixtures.url("/")).port;
+const host = `127.0.0.1:${port}`;
 let hush: Hush;
 
 beforeAll(async () => {
-  hush = await Hush.launch("private", { args: ["--hush-url", fixtures.url("/jar")] });
+  hush = await Hush.launch("private", { args: ["--hush-url", fixtures.url("/jar"), "--host-resolver-rules=MAP privmark.test 127.0.0.1,MAP tabmark.test 127.0.0.1"] });
   await hush.waitFor("the jar tab", s => s.page?.title === "Jar empty");
 });
 
@@ -96,6 +98,52 @@ test("closing every private window drops its cookies, and history keeps only the
   expect(s.commandBar.rows.filter((r: any) => r.target.url?.endsWith("/bake") || r.title === "Baked")).toEqual([]);
   await hush.key("escape");
   await hush.waitFor("the bar gone", s => !s.commandBar.shown);
+});
+
+async function visit(url: string, file: string, sheet: (s: any) => any, key: (name: string) => Promise<unknown>) {
+  const page = await hush.waitForPage("the marked page", p => p.url() === url, 15000);
+  await page.evaluate(() => { document.title = "Quillmark Title"; });
+  await page.evaluate(() => { setTimeout(() => alert("quill"), 0); });
+  await hush.waitFor("the alert", s => sheet(s)?.message === "quill");
+  await key("escape");
+  await hush.waitFor("the alert answered", s => !sheet(s));
+  const closed = hush.log().split("page closed itself").length;
+  await page.evaluate(() => { window.open("/popped", "_blank", "width=420,height=320"); });
+  await hush.waitFor("the pop-up closed itself", () => hush.log().split("page closed itself").length > closed, 15000);
+  await page.evaluate(path => { location.href = path; }, `/files/${file}`);
+  await hush.waitFor("the download done", s => s.downloads.rows.some((r: any) => r.name === file && r.state === "done"), 15000);
+}
+
+test("a private window's load, alert, pop-up, download and self-close log no host, title or file, where a tab's keep theirs", async () => {
+  const start = hush.log().split("\n").length - 1;
+  const lines = () => hush.log().split("\n").slice(start);
+  const privateURL = `http://privmark.test:${port}/hello`;
+  await newPrivate();
+  await load(privateURL, "Hello");
+  await visit(privateURL, "quillmark-private.txt", s => little(s)?.sheet, name => hush.little().key(name));
+  await hush.little().key("w", "cmd");
+  await hush.waitFor("no private window", s => s.little.length === 0);
+  const privately = lines();
+  // The host map is the harness's own proxy and runs only in a test instance, so its lines are not the page's.
+  const pageLines = privately.filter(l => !l.includes(" hostmap: "));
+  for (const leak of ["privmark.test", "quillmark-private.txt", "Quillmark Title"]) expect(pageLines.filter(l => l.includes(leak))).toEqual([]);
+  for (const line of ["page opened a pop-up window on a private page", "alert on a private page", "page closed itself at a private page",
+    "download started from a private page", "download done: a private page"]) {
+    expect(privately.some(l => l.endsWith(line))).toBe(true);
+  }
+
+  const tabURL = `http://tabmark.test:${port}/hello`;
+  const tabs = open(await hush.state()).length;
+  await hush.newTab(tabURL);
+  await hush.waitFor("the marked tab", s => s.page?.url === tabURL && !s.page.loading);
+  await visit(tabURL, "quillmark-tab.txt", s => s.sheet, name => hush.key(name));
+  const tabbed = lines().slice(privately.length - 1);
+  for (const line of [/ page loaded tabmark\.test: /, / alert on tabmark\.test$/, / page opened a pop-up window on tabmark\.test$/,
+    / page closed itself at tabmark\.test$/, / download started from tabmark\.test$/, / download done: quillmark-tab\.txt$/]) {
+    expect(tabbed.some(l => line.test(l))).toBe(true);
+  }
+  await hush.key("w", "cmd");
+  await hush.waitFor("the marked tab closed", s => open(s).length === tabs);
 });
 
 test("the page menu's Open Link in Private Window opens the link in a private window", async () => {

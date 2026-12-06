@@ -59,9 +59,21 @@ extension AppController {
         return true
     }
 
+    @objc func reportHiccup(_ sender: Any?) {
+        let toast = little?.toast ?? toast
+        Tracer.save(reason: "asked") { [weak self] file in
+            guard let file else {
+                toast?.show("Couldn't save the report", .problem)
+                return
+            }
+            toast?.show("Saved a report of the last \(Int(TraceLimits.window / 60)) minutes", .done, action: "Show in Finder") { self?.opener.reveal(file.path) }
+        }
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(showMainWindow(_:)): return window != nil
+        case #selector(reportHiccup(_:)): return true
         case #selector(undoOrReopen(_:)): return validateUndo(item)
         case #selector(toggleLittleLinks(_:)):
             item.state = littleLinks ? .on : .off

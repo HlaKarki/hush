@@ -10,6 +10,8 @@ enum MainMenu {
             hidden(item("Restart to Update", #selector(AppController.restartToUpdate(_:)))),
             item("Make \(AppController.appName) the Default Browser", #selector(AppController.makeDefaultBrowser(_:))),
             .separator(),
+            item("Report a Hiccup", #selector(AppController.reportHiccup(_:)), "h", [.command, .control]),
+            .separator(),
             item("Hide Hush", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             item("Show All", #selector(NSApplication.unhideAllApplications(_:))),

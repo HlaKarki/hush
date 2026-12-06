@@ -12,7 +12,7 @@ Verify every change yourself with the tools below.
 - `Hush/*.swift`: `Spaces`, `Zaps`, `Boosts`, `SharedExtensions`, `StoreFetch`, `ExtensionUpdates`, `Updater`.
 - `Packages/HushCore/`: pure logic with no engine import, so its tests run in about 2 s.
 - `agent/`: hush-agent, the Bun MCP server Claude talks to. `skills/hush-browser/`: the skill that tells Claude how to use it.
-- `verify/`: hush-verify, the Bun harness that launches a test instance and checks it. `bench` lives there too.
+- `verify/`: hush-verify, the Bun harness that launches a test instance and checks it. `bench` and the capability eval (`eval`) live there too.
 
 A new overlay goes on `Later` (`Hush/Shell/Later.swift`) unless it shows at every launch. A one-line field is a `LineField`. A dim or a pointer-following view sets its layer's color and draws nothing. Nothing polls on a timer. A private WebKit call is an `SPI` entry in `WebKitSPI` (`Hush/EngineWebKit/WebKitSPI.swift`), or for an alloc, a delegate or a swizzle a `responds(to:)` check through `WebKitSPI.check`, so a missing one logs one `webkit:` line and the caller keeps its fallback.
 
@@ -28,6 +28,7 @@ This file loads whole into every agent session, so it holds only what nearly eve
 - Unit tests: `swift test --package-path Packages/HushCore`, and `cd agent && bun test src` plus `./node_modules/.bin/tsc -p .`.
 - Scenarios: `cd verify && bun test --timeout 60000 ./scenarios/x.test.ts`. `HUSH_BUNDLE=<build>` picks the build (Debug by default) and `HUSH_RUN_DIR=<short folder>` the run folder, since a socket path over 103 bytes can't bind. Keep the leading `./`.
 - Bench: `cd verify && bun run bench`. It appends to `bench/results-webkit.jsonl` and fails a number more than 10% over its budget in `bench/budgets-webkit.json`.
+- Eval: `cd verify && bun run eval`. It sends each job in `verify/eval/jobs/` through Ask Claude on a test instance, on pages the job serves on 127.0.0.1, and a judge sorts each answer into right, honest, wrong or failed. It appends to `bench/eval-results.jsonl` and fails when a job's grade drops against the last run on the same model. It needs a Claude Code sign-in and spends real money, so `scripts/check` never runs it. `--calibrate` checks the judge against graded answers, and `--rejudge` regrades stored rows after the judge's prompt changes.
 - Install: `scripts/install-webkit` builds Release, runs the core scenarios against it and installs it at `/Applications/Hush.app`. A running Hush gets the build staged as an update when one team signed both, so never quit a running Hush for an install. For a build with no team, the script says to quit Hush first. Leave the tree alone until it prints `installed` or `staged`.
 - Fresh clone or worktree: `bun install` in `verify/` and `agent/`. Keep the checkout out of `/tmp`: Launch Services hands no link to an app there, and Xcode records the path without `/private`, so the app link and Ask Claude scenarios fail.
 - Bun only. macOS has no `timeout`, so wrap long commands in `perl -e 'alarm 300; exec @ARGV' <cmd>`.
@@ -46,7 +47,7 @@ This file loads whole into every agent session, so it holds only what nearly eve
 Tests protect contracts. They don't pile up.
 
 - Unit tests only for pure logic with real branching: Swift Testing in HushCore and Bun tests in `agent/`. Write them first.
-- One contract scenario file per call stack, numbered S1 to S54 in the files' headers. It checks that stack's output, errors and effects against a real instance. Add a scenario file only for a new call stack.
+- One contract scenario file per call stack, numbered S1 to S56 in the files' headers. It checks that stack's output, errors and effects against a real instance. Add a scenario file only for a new call stack.
 - No test per bug. Fix the bug, and if a contract promise broke without a scenario noticing, extend that stack's scenario.
 - No engine mocks, no pixel-diff assertions, no AppKit layout tests. Screenshots are evidence to read.
 - A flaky check gets fixed or deleted the same day. Never retry in a loop.

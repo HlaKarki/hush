@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "scenarios": "bun test ./scenarios",
-    "bench": "bun bench.ts"
+    "bench": "bun bench.ts",
+    "eval": "bun eval.ts"
   },
   "dependencies": {
     "playwright-core": "1.61.0-alpha-1778188671000"

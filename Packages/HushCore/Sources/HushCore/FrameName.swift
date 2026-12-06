@@ -83,10 +83,16 @@ public enum FrameName {
         if !lead.isEmpty, !rest.isEmpty, rest.allSatisfy(word) { return lead + rest }
 
         guard let split = find(rest, ["(", " : "]) else { return nil }
-        var name = rest[..<split]
-        if let generic = name.firstIndex(of: "<") { name = name[..<generic] }
+        var name = ""
+        var at = rest.startIndex
+        while let open = rest[at..<split].firstIndex(of: "<") {
+            guard let close = closing(rest, from: open), close < split else { return nil }
+            name += rest[at..<open]
+            at = rest.index(after: close)
+        }
+        name += rest[at..<split]
         guard !name.isEmpty, name.allSatisfy({ word($0) || $0 == "$" || $0 == "." }) else { return nil }
-        if name.hasPrefix(own + ".") { name = name.dropFirst(own.count + 1) }
+        if name.hasPrefix(own + ".") { name.removeFirst(own.count + 1) }
         guard rest[split] == "(" else { return lead + name }
 
         guard let close = closing(rest, from: split), effects(rest[rest.index(after: close)...]) else { return nil }

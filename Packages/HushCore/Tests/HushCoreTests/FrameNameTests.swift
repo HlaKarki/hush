@@ -31,6 +31,14 @@ import Testing
         ("Hush.Pick.first<A where A: Swift.Equatable>(A, in: [A], (A) -> Swift.Bool) -> A?", "Pick.first(_:in:_:)"),
         ("(extension in Hush):__C.NSView.hushFlash(for: Swift.Double) -> ()", "NSView.hushFlash(for:)"),
         ("closure #1 () -> Swift.Int32 in closure #26 @Swift.MainActor () -> Swift.Int32 in Hush", "closure #1 in closure #26 in Hush"),
+        ("(extension in Hush):Swift.Dictionary< where A == Swift.String, B == HushCore.JSON>.required(Swift.String) throws -> Swift.String",
+         "Swift.Dictionary.required(_:)"),
+        ("(extension in Hush):Swift.Array<A where A == Hush.AskWaiter>.finish(Swift.Result<HushCore.JSON, Swift.Error>) -> ()", "Swift.Array.finish(_:)"),
+        ("(extension in Swift):Swift.Sequence< where A.Element: Swift.Comparable>.sorted() -> [A.Element]", "Swift.Sequence.sorted()"),
+        ("(extension in Swift):Swift.Result< where A: ~Swift.Copyable, A: ~Swift.Escapable>.get() throws(B) -> A", "Swift.Result.get()"),
+        ("(extension in Swift):Swift.Task< where B == Swift.Never>.value.getter : A", "Swift.Task.value.getter"),
+        ("static (extension in Swift):Swift.Task< where A == Swift.Never, B == Swift.Never>.sleep<A where A1: Swift.Clock>(for: A1.Duration, tolerance: A1.Duration?, clock: A1) async throws -> ()",
+         "static Swift.Task.sleep(for:tolerance:clock:)"),
     ])
     func shortensTheShapesItKnows(full: String, short: String) {
         #expect(FrameName.short(full) == short)

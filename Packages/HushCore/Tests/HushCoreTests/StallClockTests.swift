@@ -10,6 +10,24 @@ import Testing
         return clock
     }
 
+    @Test func anAwakeStretchStartsAtTheFirstPointAfterASleepAndAtEveryWake() {
+        var clock = StallClock()
+        #expect(clock.wakes(at: .timers))
+        #expect(!clock.wakes(at: .sleeps))
+        _ = clock.pass(.timers, at: 1)
+        #expect(!clock.wakes(at: .sources))
+        #expect(clock.wakes(at: .woke))
+        _ = clock.pass(.sleeps, at: 1.01)
+        #expect(clock.wakes(at: .entry))
+    }
+
+    @Test func aStallIsSampledEvery30MsAndPastThe20thSampleOnEachWholeSecondSoOneLandsAtTheHang() {
+        #expect(StallClock.sampleDue(after: 0) == 0.03)
+        #expect(abs(StallClock.sampleDue(after: 19) - 0.6) < 1e-9)
+        #expect(StallClock.sampleDue(after: 20) == 1)
+        #expect(StallClock.sampleDue(after: 22) == TraceLimits.hang)
+    }
+
     @Test func aGapUnderTheLimitIsNoStall() {
         var clock = clock([(.timers, 1.0)])
         let stall = clock.pass(.sources, at: 1.029)

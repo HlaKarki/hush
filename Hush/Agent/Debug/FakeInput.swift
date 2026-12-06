@@ -64,8 +64,7 @@ struct FakeInput {
         return flags
     }
 
-    // The other fake inputs go straight to a window, so this posts keys made `ages` ms ago through the app's queue, where a late input is measured.
-    func late(_ ages: [Double]) throws {
+    func postLateKeys(_ ages: [Double]) throws {
         guard let window else { throw ControlFailure("no_window", "there is no window for key events") }
         let now = ProcessInfo.processInfo.systemUptime
         for age in ages {

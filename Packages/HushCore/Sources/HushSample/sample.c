@@ -36,15 +36,15 @@ int hush_walk(uintptr_t fp, uintptr_t *frames, int max) {
     return count;
 }
 
-static int hush_state(integer_t run_state) {
+static hush_run_state_t hush_state(integer_t run_state) {
     switch (run_state) {
     case TH_STATE_RUNNING:
-        return 1;
+        return HUSH_RUN_RUNNING;
     case TH_STATE_WAITING:
     case TH_STATE_UNINTERRUPTIBLE:
-        return 2;
+        return HUSH_RUN_WAITING;
     default:
-        return 0;
+        return HUSH_RUN_OTHER;
     }
 }
 
@@ -74,7 +74,7 @@ static int hush_read_suspended(thread_act_t thread, uintptr_t *frames, int max, 
 #endif
 
 hush_sample_t hush_sample(thread_act_t thread, uintptr_t *frames, int max, const hush_cell_t *still, uint64_t expect) {
-    hush_sample_t result = {0, 0, 0};
+    hush_sample_t result = {0, HUSH_RUN_OTHER, 0};
     thread_basic_info_data_t info;
     mach_msg_type_number_t info_count = THREAD_BASIC_INFO_COUNT;
     if (thread_info(thread, THREAD_BASIC_INFO, (thread_info_t)&info, &info_count) == KERN_SUCCESS) {
@@ -86,6 +86,7 @@ hush_sample_t hush_sample(thread_act_t thread, uintptr_t *frames, int max, const
     if (frames == NULL || max <= 0 || thread == MACH_PORT_NULL || thread == pthread_mach_thread_np(pthread_self())) {
         return result;
     }
+    // A suspended thread can hold any lock, malloc's too, so only Mach calls run until the resume.
     if (thread_suspend(thread) != KERN_SUCCESS) {
         return result;
     }

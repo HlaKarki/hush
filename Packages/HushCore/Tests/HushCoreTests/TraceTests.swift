@@ -26,7 +26,7 @@ import Testing
     }
 
     @Test func sinceKeepsTheEarlierSamplesOfAStallThatEndsFromTheGivenTimeOn() {
-        let sample = { (at: Double, began: Double) in TraceEntry(at: at, what: .sample(began: began, after: 30, state: .running, cpu: 1, frames: [1])) }
+        let sample = { (at: Double, began: Double) in TraceEntry(at: at, what: .sample(began: began, afterMs: 30, state: .running, cpu: 1, frames: [1])) }
         var ring = TraceRing()
         ring.add(sample(1.0, 0.95))
         ring.add(TraceEntry(at: 1.2, what: .stall(began: 0.95, ms: 250, phase: .work)))
@@ -40,19 +40,26 @@ import Testing
         #expect(ring.since(0).count == 8)
     }
 
+    @Test func aSampleStaysOnlyWithItsStallOrWithTheStretchStillOpen() {
+        let sample = { (at: Double, began: Double) in TraceEntry(at: at, what: .sample(began: began, afterMs: 30, state: .running, cpu: 1, frames: [1])) }
+        let entries = [sample(1.03, 1), sample(2.03, 2), TraceEntry(at: 2.1, what: .stall(began: 2, ms: 100, phase: .work)), sample(3.03, 3), log(3.5)]
+        #expect(entries.withoutStraySamples(open: 3).map(\.at) == [2.03, 2.1, 3.03, 3.5])
+        #expect(entries.withoutStraySamples(open: nil).map(\.at) == [2.03, 2.1, 3.5])
+    }
+
     @Test func theRingKeepsTheNewestMomentItDropped() {
         var ring = TraceRing(capacity: 2)
         ring.add(log(1))
         ring.add(log(2))
-        #expect(ring.lost == nil)
+        #expect(ring.lostUntil == nil)
         ring.add(log(3))
-        #expect(ring.lost == 1)
+        #expect(ring.lostUntil == 1)
         ring.add(log(4))
         ring.add(log(3.5))
-        #expect(ring.lost == 3)
+        #expect(ring.lostUntil == 3)
         ring.add(log(5))
         ring.add(log(6))
-        #expect(ring.lost == 4)
+        #expect(ring.lostUntil == 4)
     }
 
     @Test func everyTextInAnEntryIsCutToTheLimitInCharacters() {
@@ -146,7 +153,7 @@ import Testing
         ring.add(TraceEntry(at: 4, what: .load(id: 1, step: .commit(ms: 200, pid: 4312))))
         ring.add(TraceEntry(at: 5, what: .load(id: 1, step: .finish(ms: 900, timing: nil))))
         ring.add(TraceEntry(at: 6, what: .load(id: 2, step: .fail(ms: 300, code: "NSURLErrorDomain -1003"))))
-        ring.add(TraceEntry(at: 7, what: .sample(began: 6.9, after: 30, state: .running, cpu: 1, frames: [1])))
+        ring.add(TraceEntry(at: 7, what: .sample(began: 6.9, afterMs: 30, state: .running, cpu: 1, frames: [1])))
         ring.add(log(8))
         #expect(ring.counts == TraceCounts(stalls: [0, 0, 0, 0], late: 2, loads: 1))
     }

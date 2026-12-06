@@ -25,11 +25,11 @@ public enum HiccupReport {
 
     public static func json(
         entries: [TraceEntry], now: Double, saved: Date, reason: String, commit: String?,
-        window: Double = TraceLimits.window, lost: Double? = nil, system: System, counts: TraceCounts, awake: Double,
+        window: Double = TraceLimits.window, lostUntil: Double? = nil, system: System, counts: TraceCounts, awake: Double,
         name: (UInt) -> String
     ) -> JSON {
         let items = timeline(entries, now: now, window: window)
-        let covers = covers(now: now, window: window, lost: lost)
+        let covers = covers(now: now, window: window, lostUntil: lostUntil)
         return object([
             "version": 1,
             "saved": .string(saved.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))),
@@ -58,13 +58,12 @@ public enum HiccupReport {
         ])
     }
 
-    public static func summary(entries: [TraceEntry], now: Double, window: Double = TraceLimits.window, lost: Double? = nil, system: System, name: (UInt) -> String) -> [String] {
-        summary(timeline(entries, now: now, window: window), window: window, covers: covers(now: now, window: window, lost: lost), system: system, name: name)
+    public static func summary(entries: [TraceEntry], now: Double, window: Double = TraceLimits.window, lostUntil: Double? = nil, system: System, name: (UInt) -> String) -> [String] {
+        summary(timeline(entries, now: now, window: window), window: window, covers: covers(now: now, window: window, lostUntil: lostUntil), system: system, name: name)
     }
 
-    // The ring drops its oldest entries when it fills, so a report reaches back only to the newest one it dropped.
-    static func covers(now: Double, window: Double, lost: Double?) -> Double {
-        lost.map { min(window, now - $0) } ?? window
+    static func covers(now: Double, window: Double, lostUntil: Double?) -> Double {
+        lostUntil.map { min(window, now - $0) } ?? window
     }
 
     public static func line(ms: Double, phase: TraceEntry.Phase, samples: [[String]]) -> String {
@@ -79,13 +78,12 @@ public enum HiccupReport {
         return "\(format.string(from: saved))-\(reason).json"
     }
 
-    // A name carries local time, which moves back with the clock or a time zone, so the order comes from when each file was saved.
-    // The reports the user asked for have their own keep, so the ones Hush saves by itself can't push them out.
     public static func stale(_ files: [(name: String, saved: Date)], new: String, keep: Int = TraceLimits.kept) -> [String] {
         let asked = { (name: String) in name.hasSuffix("-asked.json") }
         let old = files.filter { $0.name != new && $0.name.wholeMatch(of: /\d{8}-\d{6}-.+\.json/) != nil }
             .sorted { ($0.saved, $0.name) < ($1.saved, $1.name) }.map(\.name)
-        return [true, false].flatMap { group in old.filter { asked($0) == group }.dropLast(max(0, keep - (asked(new) == group ? 1 : 0))) }
+        let room = { (group: Bool) in max(0, keep - (asked(new) == group ? 1 : 0)) }
+        return old.filter(asked).dropLast(room(true)) + old.filter { !asked($0) }.dropLast(room(false))
     }
 
     public static func lateMs(made: Double, handled: Double) -> Double? {
@@ -233,7 +231,6 @@ extension HiccupReport {
         return "\(ms) ms in \(place)\(doing.isEmpty ? "" : ",")\(doing)"
     }
 
-    // A stall's place is where most of its samples were, and the earliest of those on a tie.
     static func place(_ samples: [[String]]) -> String? {
         let places = samples.compactMap(place(in:))
         let counts = Dictionary(places.map { ($0, 1) }, uniquingKeysWith: +)
@@ -242,7 +239,7 @@ extension HiccupReport {
 
     static func place(in frames: [String]) -> String? {
         let above = frames.prefix { !FrameName.runLoop($0) }
-        guard let frame = above.first(where: { $0.hasPrefix("Hush ") && !FrameName.made($0) }).map({ String($0.dropFirst(5)) })
+        guard let frame = above.first(where: { $0.hasPrefix("Hush ") && !FrameName.compilerMade($0) }).map({ String($0.dropFirst(5)) })
             ?? above.first(where: FrameName.named) ?? frames.first else { return nil }
         return frame.range(of: " + ", options: .backwards).map { String(frame[..<$0.lowerBound]) } ?? frame
     }

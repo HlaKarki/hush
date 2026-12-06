@@ -80,7 +80,7 @@ import Testing
         "Hush + 11165000",
     ])
     func aFrameTheCompilerMadeIsNoPlace(frame: String) {
-        #expect(FrameName.made(frame))
+        #expect(FrameName.compilerMade(frame))
     }
 
     @Test(arguments: [
@@ -92,7 +92,7 @@ import Testing
         "Hush main + 12",
     ])
     func aFrameSomeoneWroteIsAPlace(frame: String) {
-        #expect(!FrameName.made(frame))
+        #expect(!FrameName.compilerMade(frame))
     }
 
     @Test func anotherModuleKeepsItsName() {

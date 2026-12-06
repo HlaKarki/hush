@@ -21,7 +21,6 @@ struct PageState: Codable {
     var forms: Data?
 }
 
-// A step names its load by the navigation WebKit hands back, so a late answer for an older load notes nothing.
 struct TracedLoad {
     let id: Int
     let began: TimeInterval
@@ -29,7 +28,7 @@ struct TracedLoad {
     let origin: String?
     weak var navigation: WKNavigation?
     var committed: TimeInterval?
-    var crossed = false
+    var leftOrigin = false
 }
 
 // One web page on a WKWebView. The shell and the agent layer see pages only through this type.

@@ -110,8 +110,8 @@ import Testing
     @Test func samplesJoinTheirStallInAfterOrderWithNamedFrames() {
         let began = now - 12.38
         let json = report([
-            ago(12.3, .sample(began: began, after: 60.04, state: .waiting, cpu: nil, frames: [2])),
-            ago(12.34, .sample(began: began, after: 30.1, state: .running, cpu: 0.968, frames: [1, 2])),
+            ago(12.3, .sample(began: began, afterMs: 60.04, state: .waiting, cpu: nil, frames: [2])),
+            ago(12.34, .sample(began: began, afterMs: 30.1, state: .running, cpu: 0.968, frames: [1, 2])),
             ago(12.198, .stall(began: began, ms: 182, phase: .work)),
             ago(2, .stall(began: now - 2.1, ms: 100, phase: .drawing)),
         ])
@@ -129,8 +129,8 @@ import Testing
     @Test func samplesWithNoStallAreAStallStillRunningAtSaveTime() {
         let began = now - 2.5
         let json = report([
-            ago(2.47, .sample(began: began, after: 30, state: .running, cpu: 1, frames: [2])),
-            ago(2.44, .sample(began: began, after: 60, state: .running, cpu: 1, frames: [2, 3])),
+            ago(2.47, .sample(began: began, afterMs: 30, state: .running, cpu: 1, frames: [2])),
+            ago(2.44, .sample(began: began, afterMs: 60, state: .running, cpu: 1, frames: [2, 3])),
         ])
         let entries: JSON = [
             ["at": -2.5, "kind": "stall", "ms": 2500, "open": true, "samples": [
@@ -172,7 +172,7 @@ import Testing
     @Test func stallsOf100MsOrMoreGiveTheCountTheLongestAndWhereItWas() {
         let lines = summary([
             ago(20, .stall(began: now - 20.2, ms: 120, phase: .events)),
-            ago(10.3, .sample(began: now - 10.4, after: 30, state: .running, cpu: 1, frames: [1, 2, 3])),
+            ago(10.3, .sample(began: now - 10.4, afterMs: 30, state: .running, cpu: 1, frames: [1, 2, 3])),
             ago(10.2, .stall(began: now - 10.4, ms: 182, phase: .work)),
             ago(5, .stall(began: now - 5.05, ms: 50, phase: .work)),
         ])
@@ -182,9 +182,9 @@ import Testing
     @Test func aStallIsNamedByWhereMostOfItsSamplesWere() {
         let began = now - 10.4
         let lines = summary([
-            ago(10.37, .sample(began: began, after: 30, state: .running, cpu: 1, frames: [4, 1])),
-            ago(10.34, .sample(began: began, after: 60, state: .running, cpu: 1, frames: [2, 1])),
-            ago(10.31, .sample(began: began, after: 90, state: .running, cpu: 1, frames: [2, 3])),
+            ago(10.37, .sample(began: began, afterMs: 30, state: .running, cpu: 1, frames: [4, 1])),
+            ago(10.34, .sample(began: began, afterMs: 60, state: .running, cpu: 1, frames: [2, 1])),
+            ago(10.31, .sample(began: began, afterMs: 90, state: .running, cpu: 1, frames: [2, 3])),
             ago(10.2, .stall(began: began, ms: 182, phase: .work)),
         ])
         #expect(lines == ["1 stall of 100 ms or more. It held the main thread 182 ms in SessionStore.write(kept:)."])
@@ -193,8 +193,8 @@ import Testing
     @Test func aTieBetweenPlacesGoesToTheEarliestSample() {
         let began = now - 10.4
         let lines = summary([
-            ago(10.37, .sample(began: began, after: 30, state: .running, cpu: 1, frames: [4, 1])),
-            ago(10.34, .sample(began: began, after: 60, state: .running, cpu: 1, frames: [2, 1])),
+            ago(10.37, .sample(began: began, afterMs: 30, state: .running, cpu: 1, frames: [4, 1])),
+            ago(10.34, .sample(began: began, afterMs: 60, state: .running, cpu: 1, frames: [2, 1])),
             ago(10.2, .stall(began: began, ms: 182, phase: .work)),
         ])
         #expect(lines == ["1 stall of 100 ms or more. It held the main thread 182 ms in AppKit -[NSView layout]."])
@@ -202,7 +202,7 @@ import Testing
 
     @Test func aStallWithNoHushFrameNamesItsFirstFrame() {
         let lines = summary([
-            ago(1.1, .sample(began: now - 1.2, after: 30, state: .running, cpu: nil, frames: [4, 3])),
+            ago(1.1, .sample(began: now - 1.2, afterMs: 30, state: .running, cpu: nil, frames: [4, 3])),
             ago(1, .stall(began: now - 1.2, ms: 150, phase: .drawing)),
         ])
         #expect(lines == ["1 stall of 100 ms or more. It held the main thread 150 ms in AppKit -[NSView layout], while drawing."])
@@ -215,8 +215,8 @@ import Testing
 
     @Test func aStallStillRunningSaysSoAndSkipsAnEmptySample() {
         let lines = summary([
-            ago(2.47, .sample(began: now - 2.5, after: 30, state: .running, cpu: 1, frames: [])),
-            ago(2.44, .sample(began: now - 2.5, after: 60, state: .running, cpu: 1, frames: [2, 3])),
+            ago(2.47, .sample(began: now - 2.5, afterMs: 30, state: .running, cpu: 1, frames: [])),
+            ago(2.44, .sample(began: now - 2.5, afterMs: 60, state: .running, cpu: 1, frames: [2, 3])),
         ])
         #expect(lines == ["1 stall of 100 ms or more. It held the main thread 2500 ms in SessionStore.write(kept:), and still held it when this report was saved."])
     }
@@ -368,16 +368,16 @@ import Testing
 
     @Test func aRingThatDroppedEntriesInsideTheWindowSaysHowFarBackTheReportReaches() {
         let filled = "The trace filled up, so this report reaches back only 65 s."
-        let json = HiccupReport.json(entries: [], now: now, saved: saved, reason: "asked", commit: nil, lost: now - 65.43, system: quiet,
+        let json = HiccupReport.json(entries: [], now: now, saved: saved, reason: "asked", commit: nil, lostUntil: now - 65.43, system: quiet,
                                      counts: TraceCounts(stalls: [0, 0, 0, 1]), awake: 1, name: name)
         #expect(json["covers"] == .number(65.4))
         #expect(json["summary"] == [
             "Nothing in the last 65 s went over the limits: no stall of 100 ms or more, no late input, no load over 1 s and no failed load.", .string(filled),
         ])
         let stall = [ago(10, .stall(began: now - 10.2, ms: 182, phase: .work))]
-        #expect(HiccupReport.summary(entries: stall, now: now, lost: now - 65.43, system: quiet, name: name)
+        #expect(HiccupReport.summary(entries: stall, now: now, lostUntil: now - 65.43, system: quiet, name: name)
             == ["1 stall of 100 ms or more. It held the main thread 182 ms, and no stack was taken.", filled])
-        let older = HiccupReport.json(entries: [], now: now, saved: saved, reason: "asked", commit: nil, lost: now - 180.5, system: quiet,
+        let older = HiccupReport.json(entries: [], now: now, saved: saved, reason: "asked", commit: nil, lostUntil: now - 180.5, system: quiet,
                                       counts: TraceCounts(), awake: 1, name: name)
         #expect(older["covers"] == .number(180))
         #expect(older["summary"] == [.string(nothing)])
@@ -386,11 +386,11 @@ import Testing
     @Test func aStallThatEndsInsideTheWindowKeepsTheSamplesTakenBeforeItsStart() {
         let began = now - 180.2
         let entries = [
-            ago(181.1, .sample(began: now - 181.2, after: 30, state: .running, cpu: 1, frames: [2])),
+            ago(181.1, .sample(began: now - 181.2, afterMs: 30, state: .running, cpu: 1, frames: [2])),
             ago(180.9, .stall(began: now - 181.2, ms: 300, phase: .work)),
-            ago(180.17, .sample(began: began, after: 30, state: .running, cpu: 1, frames: [4])),
-            ago(180.14, .sample(began: began, after: 60, state: .running, cpu: 1, frames: [4])),
-            ago(179.9, .sample(began: began, after: 300, state: .running, cpu: 1, frames: [2])),
+            ago(180.17, .sample(began: began, afterMs: 30, state: .running, cpu: 1, frames: [4])),
+            ago(180.14, .sample(began: began, afterMs: 60, state: .running, cpu: 1, frames: [4])),
+            ago(179.9, .sample(began: began, afterMs: 300, state: .running, cpu: 1, frames: [2])),
             ago(179.8, .stall(began: began, ms: 400, phase: .work)),
         ]
         let stall: JSON = [

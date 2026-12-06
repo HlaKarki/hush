@@ -8,12 +8,12 @@ import Testing
     @Test func aParkedThreadAnswersItsStackAsWaiting() throws {
         let worker = Worker.start(parkInSemaphoreWait)
         defer { #expect(worker.finish()) }
-        #expect(settles { sample(worker.port).result.state == 2 })
+        #expect(settles { sample(worker.port).result.state == HUSH_RUN_WAITING })
 
         let (result, frames) = sample(worker.port)
 
         #expect(result.count >= 3)
-        #expect(result.state == 2)
+        #expect(result.state == HUSH_RUN_WAITING)
         #expect(frames.allSatisfy { $0 != 0 && $0 <= userAddressMax })
         #expect(symbols(frames).contains { $0.contains("parkInSemaphoreWait") })
     }
@@ -29,7 +29,7 @@ import Testing
         let (second, _) = sample(worker.port)
         let elapsed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - startedAt
 
-        #expect(first.state == 1)
+        #expect(first.state == HUSH_RUN_RUNNING)
         #expect(first.count >= 2)
         #expect(symbols(frames).contains { $0.contains("spinUntilStopped") })
         #expect(first.cpu_ns > 0)
@@ -112,14 +112,14 @@ import Testing
             #expect(result.count == 0)
             #expect(frames.isEmpty)
         }
-        #expect(sample(dead).result.state == 0)
+        #expect(sample(dead).result.state == HUSH_RUN_OTHER)
         #expect(sample(dead).result.cpu_ns == 0)
     }
 
     @Test func maxBoundsTheFramesWritten() {
         let worker = Worker.start(parkInSemaphoreWait)
         defer { #expect(worker.finish()) }
-        #expect(settles { sample(worker.port).result.state == 2 })
+        #expect(settles { sample(worker.port).result.state == HUSH_RUN_WAITING })
 
         for limit in [0, 1, 2] {
             var frames = [UInt](repeating: 0xAAAA, count: 8)

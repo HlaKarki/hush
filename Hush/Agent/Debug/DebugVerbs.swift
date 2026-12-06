@@ -110,13 +110,13 @@ extension AppController {
                 result = try input.key(try request.args.required("key"), modifiers: request.args.strings("modifiers"), in: try debugOwnWindow(request.args))
             case "debug.late":
                 guard let ms = request.args["ms"]?.number, ms >= 0 else { throw ControlFailure("bad_args", "args.ms must be a number of 0 or more") }
-                try input.late([ms])
+                try input.postLateKeys([ms])
                 result = [:]
             case "debug.backlog":
                 guard let ages = request.args["ms"]?.array?.compactMap(\.number), !ages.isEmpty else {
                     throw ControlFailure("bad_args", "args.ms must be a list of numbers")
                 }
-                try input.late(ages)
+                try input.postLateKeys(ages)
                 result = [:]
             case "debug.flags":
                 result = try input.flags(request.args.strings("modifiers"))

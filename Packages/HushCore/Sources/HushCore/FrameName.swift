@@ -24,20 +24,18 @@ public enum FrameName {
         shortened(symbol, own: module) ?? symbol
     }
 
-    private static let makes = [
+    private static let compilerMadePrefixes = [
         "type metadata ", "__swift_", "outlined ", "reabstraction thunk helper ", "partial apply forwarder for reabstraction thunk helper ",
         "lazy protocol witness table ",
     ]
 
-    // A frame with no symbol or one the compiler made names nothing a reader knows, so a stall's place skips it.
-    public static func made(_ frame: String) -> Bool {
+    public static func compilerMade(_ frame: String) -> Bool {
         let symbol = symbol(frame)
         guard let space = symbol.firstIndex(of: " ") else { return true }
         let name = symbol[symbol.index(after: space)...]
-        return makes.contains { name.hasPrefix($0) }
+        return compilerMadePrefixes.contains { name.hasPrefix($0) }
     }
 
-    // Every main thread stack ends in the run loop that boot started, so a stall's place is looked for above the innermost one.
     static func runLoop(_ frame: String) -> Bool {
         let symbol = symbol(frame)
         guard let space = symbol.firstIndex(of: " ") else { return false }
@@ -72,8 +70,8 @@ public enum FrameName {
                 let end = rest.index(digits.endIndex, offsetBy: tail.count)
                 lead += rest[..<end]
                 rest = rest[end...]
-            } else if let after = closure(rest) {
-                guard let end = find(rest[after...], [" in "]) else { return nil }
+            } else if let after = closureEnd(rest) {
+                guard let end = firstOutsideBrackets(rest[after...], [" in "]) else { return nil }
                 lead += rest[..<after] + "in "
                 rest = rest[rest.index(end, offsetBy: 4)...]
             } else if rest.hasPrefix("generic specialization <") || rest.hasPrefix("function signature specialization <") {
@@ -88,10 +86,10 @@ public enum FrameName {
             rest = rest[rest.index(close, offsetBy: 2)...]
         }
         if rest.hasPrefix("__C.") { rest = rest.dropFirst(4) }
-        // A closure in main.swift's top-level code sits in the module itself.
+        // A closure in main.swift's top-level code demangles as "closure #N in Hush", so a bare module name after the closures ends the symbol.
         if !lead.isEmpty, !rest.isEmpty, rest.allSatisfy(word) { return lead + rest }
 
-        guard let split = find(rest, ["(", " : "]) else { return nil }
+        guard let split = firstOutsideBrackets(rest, ["(", " : "]) else { return nil }
         var name = ""
         var at = rest.startIndex
         while let open = rest[at..<split].firstIndex(of: "<") {
@@ -108,7 +106,7 @@ public enum FrameName {
         var labels = ""
         var params = rest[rest.index(after: split)..<close]
         while !params.isEmpty {
-            let end = find(params, [", "]) ?? params.endIndex
+            let end = firstOutsideBrackets(params, [", "]) ?? params.endIndex
             let label = params.prefix(while: word)
             labels += (!label.isEmpty && params[label.endIndex...].hasPrefix(": ") ? String(label) : "_") + ":"
             params = end == params.endIndex ? params[end...] : params[params.index(end, offsetBy: 2)...]
@@ -136,8 +134,7 @@ public enum FrameName {
         return out + rest
     }
 
-    // The end of a leading "closure #N " or "implicit closure #N ", where its signature starts.
-    private static func closure(_ text: Substring) -> Substring.Index? {
+    private static func closureEnd(_ text: Substring) -> Substring.Index? {
         let body = text.hasPrefix("implicit ") ? text.dropFirst(9) : text
         guard body.hasPrefix("closure #") else { return nil }
         let digits = body.dropFirst(9).prefix(while: \.isNumber)
@@ -145,7 +142,6 @@ public enum FrameName {
         return body.index(after: digits.endIndex)
     }
 
-    // What may follow a parameter list: async, throws with an optional type, rethrows, then a return type.
     private static func effects(_ text: Substring) -> Bool {
         var tail = text
         if tail.hasPrefix(" async") { tail = tail.dropFirst(6) }
@@ -161,8 +157,7 @@ public enum FrameName {
         return tail.isEmpty || (tail.hasPrefix(" -> ") && tail.count > 4)
     }
 
-    // The first needle outside brackets, reading "->" as an arrow rather than a closing bracket.
-    private static func find(_ text: Substring, _ needles: [String]) -> Substring.Index? {
+    private static func firstOutsideBrackets(_ text: Substring, _ needles: [String]) -> Substring.Index? {
         var depth = 0
         var at = text.startIndex
         while at < text.endIndex {

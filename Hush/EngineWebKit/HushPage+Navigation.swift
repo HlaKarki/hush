@@ -124,7 +124,7 @@ extension HushPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
-        traceCrossing(webView, navigation)
+        traceOriginLeft(webView, navigation)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -151,7 +151,6 @@ extension HushPage: WKNavigationDelegate {
         return named ? url?.host() : nil
     }
 
-    // A lent tab sits in a Space's tabs too, so the lend and the task are told apart before the tab.
     private var tracePlace: TraceEntry.Place {
         if lent { return .lent }
         if keepsPopupsInside { return .task }
@@ -161,10 +160,9 @@ extension HushPage: WKNavigationDelegate {
         return .other
     }
 
-    // A load that leaves its origin and comes back commits where it started, so each redirect is checked and the commit too.
-    private func traceCrossing(_ webView: WKWebView, _ navigation: WKNavigation?) {
+    private func traceOriginLeft(_ webView: WKWebView, _ navigation: WKNavigation?) {
         guard let load = tracing(navigation), webView.url.flatMap(SiteAnswers.origin) != load.origin else { return }
-        traced?.crossed = true
+        traced?.leftOrigin = true
     }
 
     private func tracing(_ navigation: WKNavigation?) -> TracedLoad? {
@@ -180,7 +178,7 @@ extension HushPage: WKNavigationDelegate {
         }
         guard let load = tracing(navigation) else { return }
         traced?.committed = now
-        traceCrossing(webView, navigation)
+        traceOriginLeft(webView, navigation)
         let host = traceHost(webView, tracePlace)
         Tracer.note(.load(id: load.id, step: .commit(ms: (now - load.began) * 1000, pid: pid > 0 ? pid : nil, host: host == load.host ? nil : host)), at: now)
     }
@@ -201,8 +199,8 @@ extension HushPage: WKNavigationDelegate {
         webView.callQuietly(Self.readScript, in: nil, in: .defaultClient) { result in
             let answered = Tracer.now
             let committed = load.committed ?? load.began
-            let reading = PageReading(try? result.get(), age: (answered - load.began) * 1000, waited: (answered - finished) * 1000,
-                                      committed: (committed - load.began) * 1000, crossed: load.crossed)
+            let reading = PageReading(try? result.get(), ageMs: (answered - load.began) * 1000, waitedMs: (answered - finished) * 1000,
+                                      committedMs: (committed - load.began) * 1000, leftOrigin: load.leftOrigin)
             if let paint = reading.paint { Tracer.note(.load(id: load.id, step: .paint(ms: paint)), at: max(load.began + paint / 1000, committed)) }
             Tracer.note(.load(id: load.id, step: .finish(ms: (finished - load.began) * 1000, timing: reading.timing)), at: finished)
         }

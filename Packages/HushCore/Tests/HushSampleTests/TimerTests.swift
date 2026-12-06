@@ -74,7 +74,7 @@ import Testing
 
     @Test func closingTheDescriptorReleasesAWaiter() throws {
         let timer = try #require(KernelTimer.make())
-        #expect(settles { sample(timer.waiter.port).result.state == 2 })
+        #expect(settles { sample(timer.waiter.port).result.state == HUSH_RUN_WAITING })
 
         Darwin.close(timer.descriptor)
 
@@ -89,7 +89,7 @@ import Testing
         sigaction(SIGUSR1, &action, nil)
         let timer = try #require(KernelTimer.make(unblocking: SIGUSR1))
         defer { timer.close() }
-        #expect(settles { sample(timer.waiter.port).result.state == 2 })
+        #expect(settles { sample(timer.waiter.port).result.state == HUSH_RUN_WAITING })
 
         pthread_kill(try #require(pthread_from_mach_thread_np(timer.waiter.port)), SIGUSR1)
         #expect(settles { signalsHandled.load(ordering: .relaxed) > 0 })

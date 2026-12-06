@@ -1,4 +1,3 @@
-// Seconds, except the counts entries, text, frames, samples and kept.
 public enum TraceLimits {
     public static let stall = 0.030
     public static let late = 0.050
@@ -30,7 +29,6 @@ public struct TraceEntry: Sendable, Equatable {
     public enum RunState: String, Sendable { case running, waiting, other }
     public enum Place: String, Sendable { case tab, `private`, task, lent, little, other }
 
-    // Milliseconds from the page's own navigation timing.
     public struct PageTiming: Sendable, Equatable {
         public var before, server, dom, loaded: Double?
         public var kind: String?
@@ -62,8 +60,7 @@ public struct TraceEntry: Sendable, Equatable {
     public enum What: Sendable, Equatable {
         case log(String)
         case stall(began: Double, ms: Double, phase: Phase)
-        // after is in ms, and cpu is the share 0...1 of the time since the watch last looked.
-        case sample(began: Double, after: Double, state: RunState, cpu: Double?, frames: [UInt])
+        case sample(began: Double, afterMs: Double, state: RunState, cpu: Double?, frames: [UInt])
         case late(event: String, ms: Double)
         case command(String)
         case load(id: Int, step: LoadStep)
@@ -97,7 +94,7 @@ public struct TraceCounts: Sendable, Equatable {
 
 public struct TraceRing: Sendable {
     public private(set) var counts = TraceCounts()
-    public private(set) var lost: Double?
+    public private(set) var lostUntil: Double?
     private var entries: [TraceEntry] = []
     private var next = 0
     private let capacity: Int
@@ -120,13 +117,12 @@ public struct TraceRing: Sendable {
         if entries.count < capacity {
             entries.append(entry)
         } else {
-            lost = Swift.max(lost ?? -.infinity, entries[next].at)
+            lostUntil = Swift.max(lostUntil ?? -.infinity, entries[next].at)
             entries[next] = entry
         }
         next = (next + 1) % capacity
     }
 
-    // A page chooses some of this text, so every string an entry holds has a limit and the ring's size has one too.
     private func fitted(_ what: TraceEntry.What) -> TraceEntry.What {
         let cut = { TraceText.cut($0, to: text) }
         switch what {
@@ -151,7 +147,6 @@ public struct TraceRing: Sendable {
 }
 
 extension [TraceEntry] {
-    // A stall's entry lands when it ends, so the samples it took before `at` come along and a report holds the whole stall.
     public func since(_ at: Double) -> [TraceEntry] {
         var stalls = Set<Double>()
         for entry in self where entry.at >= at {
@@ -161,6 +156,15 @@ extension [TraceEntry] {
             guard entry.at < at else { return true }
             guard case .sample(let began, _, _, _, _) = entry.what else { return false }
             return stalls.contains(began)
+        }
+    }
+
+    public func withoutStraySamples(open: Double?) -> [TraceEntry] {
+        var stretches: Set<Double> = open.map { [$0] } ?? []
+        for case .stall(let began, _, _) in map(\.what) { stretches.insert(began) }
+        return filter { entry in
+            guard case .sample(let began, _, _, _, _) = entry.what else { return true }
+            return stretches.contains(began)
         }
     }
 }

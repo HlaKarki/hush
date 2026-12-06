@@ -4,7 +4,6 @@ public enum TraceText {
     private static let opaque = ["data:", "javascript:", "mailto:", "tel:", "sms:"]
     private static let closers: Set<Character> = [",", ";", ")", "."]
 
-    // A log line can hold a page's whole address, so a report keeps its scheme and host only, and the home folder reads as ~.
     public static func safe(_ line: String, home: String? = nil) -> String {
         var line = line
         if let home, !home.isEmpty, line.contains(home + "/") { line = line.replacingOccurrences(of: home + "/", with: "~/") }

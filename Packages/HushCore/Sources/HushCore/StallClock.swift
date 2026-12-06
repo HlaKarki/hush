@@ -8,12 +8,17 @@ public struct StallClock: Sendable {
 
     public var last: Double { run?.at ?? 0 }
 
+    public func wakes(at point: Point) -> Bool { point != .sleeps && (run == nil || point == .woke) }
+
+    public static func sampleDue(after taken: Int) -> Double {
+        taken < TraceLimits.samples ? Double(taken + 1) * TraceLimits.sampleEvery : Double(taken - TraceLimits.samples + 1)
+    }
+
     public mutating func pass(_ point: Point, at now: Double) -> (began: Double, ms: Double, phase: TraceEntry.Phase)? {
         guard let run else {
             if point != .sleeps { self.run = (now, now, point) }
             return nil
         }
-        // A wake with no sleep seen means the thread slept in a run loop mode nobody watched, so only the time up to the last point counts as awake.
         if point == .woke {
             awake += run.at - run.since
             self.run = (now, now, point)

@@ -1,7 +1,7 @@
 import AppKit
 import HushCore
 
-StallWatch.start()
+MainActor.assumeIsolated { StallWatch.start() }
 
 // macOS's AutoFill popup joins the window as a child and AppKit then moves a test instance's task windows onto a screen, so a test instance turns it off.
 // AppKit draws a layer over 768 by 768 px on its GPU path, which takes 30 ms or more a redraw in a window on no screen, so a test instance turns that off too.

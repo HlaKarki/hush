@@ -12,7 +12,7 @@ extension Tracer {
         }
     }
 
-    // A run loop in a mode of its own, the way a held menu or a framework's private wait runs one. The far timer keeps the mode from ending at once.
+    // A run loop mode with no source or timer returns at once, so the far timer keeps this one running.
     @inline(never)
     static func debugLoop(ms: Double, mode name: String) {
         let mode = CFRunLoopMode(name as CFString)

@@ -63,15 +63,8 @@ final class StackNames {
 }
 
 extension Tracer {
-    // HiccupReport names a frame from a UInt, so each sample's frames become indexes into one table of folded names.
-    // Samples of a stretch that ended with no stall, like a sleep in a run loop mode nobody watched, would read as a stall still open, so they go.
     static func named(_ entries: [TraceEntry], open: Double?) -> (entries: [TraceEntry], names: [String]) {
-        var stalls: Set<Double> = open.map { [$0] } ?? []
-        for case .stall(let began, _, _) in entries.map(\.what) { stalls.insert(began) }
-        let entries = entries.filter { entry in
-            guard case .sample(let began, _, _, _, _) = entry.what else { return true }
-            return stalls.contains(began)
-        }
+        let entries = entries.withoutStraySamples(open: open)
         let names = StackNames()
         var table: [String] = []
         var index: [String: UInt] = [:]
@@ -86,7 +79,7 @@ extension Tracer {
                 index[name] = UInt(table.count - 1)
                 return UInt(table.count - 1)
             }
-            return TraceEntry(at: entry.at, what: .sample(began: began, after: after, state: state, cpu: cpu, frames: tokens))
+            return TraceEntry(at: entry.at, what: .sample(began: began, afterMs: after, state: state, cpu: cpu, frames: tokens))
         }
         for at in named.indices {
             if case .stall(let began, let ms, .work) = named[at].what, FrameName.drawing(stacks[began] ?? []) {

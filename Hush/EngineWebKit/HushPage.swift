@@ -21,6 +21,14 @@ struct PageState: Codable {
     var forms: Data?
 }
 
+// A step names its load by the navigation WebKit hands back, so a late answer for an older load notes nothing.
+struct TracedLoad {
+    let id: Int
+    let began: TimeInterval
+    weak var navigation: WKNavigation?
+    var committed: TimeInterval?
+}
+
 // One web page on a WKWebView. The shell and the agent layer see pages only through this type.
 // A sleeping page has no web view, only the state it had, and showing it builds a new one from that state.
 @MainActor
@@ -77,6 +85,11 @@ final class HushPage: NSObject {
     var pendingCommit = false
     var loadBegan: TimeInterval?
     var loadCommitted: TimeInterval?
+    var traced: TracedLoad?
+    static var tracedLoads = 0
+    // WebKit forgets the pid before it reports the end, so the page keeps the one it last committed in.
+    var tracedProcess: Int32 = 0
+    var tracedProcesses: Set<Int32> = []
     var commitWaiters: [CheckedContinuation<Void, Never>] = []
     weak var permissions: PagePermissionPresenter?
     var appLink: AppLinkAsk?

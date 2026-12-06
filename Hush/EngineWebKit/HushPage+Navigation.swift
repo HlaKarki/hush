@@ -69,8 +69,10 @@ extension HushPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         stayedFor = nil
         pendingCommit = true
-        loadBegan = ProcessInfo.processInfo.systemUptime
+        let began = ProcessInfo.processInfo.systemUptime
+        loadBegan = began
         loadCommitted = nil
+        traceStart(webView, navigation, at: began)
         onLoadStart?()
         onNavigation?("start", nil)
     }
@@ -78,7 +80,9 @@ extension HushPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         commits += 1
         network.committed()
-        loadCommitted = ProcessInfo.processInfo.systemUptime
+        let committed = ProcessInfo.processInfo.systemUptime
+        loadCommitted = committed
+        traceCommit(navigation, at: committed)
         shownNavigation = navigation
         documentURL = webView.url
         settleBackdrop(webView, committed: webView.url)
@@ -120,12 +124,86 @@ extension HushPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        traceFinish(webView, navigation)
         applySiteCSS()
         runSiteScript()
         readIcons()
         logLoad()
         onNavigation?("finish", nil)
         onChange?(self)
+    }
+
+    private func traceStart(_ webView: WKWebView, _ navigation: WKNavigation?, at began: TimeInterval) {
+        Self.tracedLoads += 1
+        traced = TracedLoad(id: Self.tracedLoads, began: began, navigation: navigation)
+        let place = tracePlace
+        let url = webView.url
+        let named = place == .tab && webView.configuration.websiteDataStore.isPersistent && ["http", "https"].contains(url?.scheme ?? "")
+        Tracer.note(.load(id: Self.tracedLoads, step: .start(place: place, host: named ? url?.host() : nil)), at: began)
+    }
+
+    // A lent tab sits in a Space's tabs too, so the lend and the task are told apart before the tab.
+    private var tracePlace: TraceEntry.Place {
+        if lent { return .lent }
+        if keepsPopupsInside { return .task }
+        if profile.dir == nil { return .private }
+        if inTabs?() == true { return .tab }
+        if let browser, !browser.isPopup { return .little }
+        return .other
+    }
+
+    private func tracing(_ navigation: WKNavigation?) -> TracedLoad? {
+        guard let traced, traced.navigation === navigation else { return nil }
+        return traced
+    }
+
+    private func traceCommit(_ navigation: WKNavigation?, at now: TimeInterval) {
+        let pid = contentProcess
+        if pid > 0 {
+            tracedProcess = pid
+            if tracedProcesses.insert(pid).inserted { Tracer.note(.process(pid: pid, change: .started), at: now) }
+        }
+        guard let load = tracing(navigation) else { return }
+        traced?.committed = now
+        Tracer.note(.load(id: load.id, step: .commit(ms: (now - load.began) * 1000, pid: pid > 0 ? pid : nil)), at: now)
+    }
+
+    private static let readScript = """
+        const n = performance.getEntriesByType("navigation")[0], p = performance.getEntriesByType("paint")[0]
+        return { now: performance.now(), paint: p?.startTime, requestStart: n?.requestStart, responseStart: n?.responseStart,
+                 dom: n?.domContentLoadedEventEnd, loaded: n?.loadEventEnd, type: n?.type }
+        """
+
+    // WebKit's first paint progress event never fires in a window on no screen, so the paint comes from the page's own entry in the same read.
+    private func traceFinish(_ webView: WKWebView, _ navigation: WKNavigation?) {
+        guard let load = tracing(navigation) else { return }
+        traced = nil
+        let finished = Tracer.now
+        // A page's own script can replace performance's methods, so the read runs in Hush's world.
+        webView.callQuietly(Self.readScript, in: nil, in: .defaultClient) { result in
+            let answered = Tracer.now
+            let committed = load.committed ?? load.began
+            let reading = PageReading(try? result.get(), age: (answered - load.began) * 1000, waited: (answered - finished) * 1000,
+                                      committed: (committed - load.began) * 1000)
+            if let paint = reading.paint { Tracer.note(.load(id: load.id, step: .paint(ms: paint)), at: max(load.began + paint / 1000, committed)) }
+            Tracer.note(.load(id: load.id, step: .finish(ms: (finished - load.began) * 1000, timing: reading.timing)), at: finished)
+        }
+    }
+
+    private func traceFail(_ navigation: WKNavigation?, _ error: Error) {
+        guard let load = tracing(navigation) else { return }
+        traced = nil
+        let error = error as NSError
+        guard error.code != NSURLErrorCancelled, !Self.becameDownload(error) else { return }
+        let now = Tracer.now
+        Tracer.note(.load(id: load.id, step: .fail(ms: (now - load.began) * 1000, code: "\(error.domain) \(error.code)")), at: now)
+    }
+
+    private func traceProcessEnd(_ reason: String) {
+        guard tracedProcess > 0 else { return }
+        Tracer.note(.process(pid: tracedProcess, change: .ended(reason: reason)))
+        tracedProcesses.remove(tracedProcess)
+        tracedProcess = 0
     }
 
     // Only tabs are timed, so a private window and a task's page leave no host in the log.
@@ -173,6 +251,7 @@ extension HushPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        traceFail(navigation, error)
         leaveGranted = false
         commitSettled()
         let code = (error as NSError).code
@@ -273,6 +352,7 @@ extension HushPage: WKNavigationDelegate {
 
     // A stopped load never reaches its end, so its pick ends with no icon, unless a newer load already has the page.
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        traceFail(navigation, error)
         onNavigation?("fail", error)
         if navigation === shownNavigation, !pendingCommit, !iconPicked { return iconsNamedNone() }
         onChange?(self)
@@ -324,16 +404,17 @@ extension HushPage: WKNavigationDelegate {
     @objc(_webView:webContentProcessDidTerminateWithReason:)
     func processTerminated(_ webView: WKWebView, reason: Int) {
         let names = ["it went over its memory limit", "it went over its CPU limit", "the client asked", "it crashed"]
+        let words = names.indices.contains(reason) ? names[reason] : "unknown"
         // Reason 0 is WebKit's memory limit kill, which Chromium reports as out of memory, so the cover and the task say so too.
-        processGone("WebKit's content process ended, reason \(reason): \(names.indices.contains(reason) ? names[reason] : "unknown")",
-                    reason == 0 ? .outOfMemory : .crashed)
+        processGone("WebKit's content process ended, reason \(reason): \(words)", reason == 0 ? .outOfMemory : .crashed, reason: words)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         processGone("WebKit's content process ended")
     }
 
-    private func processGone(_ why: String, _ gone: PageCrash = .crashed) {
+    private func processGone(_ why: String, _ gone: PageCrash = .crashed, reason: String = "unknown") {
+        traceProcessEnd(reason)
         hung = false
         // A page with no process has no handler left to run, so a close that waited on it goes ahead.
         if closeAsk != nil { settleClose(true) }

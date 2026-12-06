@@ -1,0 +1,111 @@
+import Foundation
+import Testing
+import HushCore
+
+@Suite struct HistoryRankTests {
+    private let now = Date(timeIntervalSince1970: 2_000_000_000)
+
+    private func page(_ url: String, _ title: String = "", visits: Int = 1, typed: Int = 0, days: Double = 0) -> VisitedPage {
+        VisitedPage(url: url, title: title, visits: visits, typed: typed, last: now.addingTimeInterval(-days * 86_400))
+    }
+
+    private func urls(_ text: String, _ pages: [VisitedPage]) -> [String] {
+        HistoryRank.matches(text, in: pages, now: now).map(\.url)
+    }
+
+    private let garden = "https://example.com/garden/plans"
+    private let second = "https://example.com/second"
+
+    @Test func eachWordMatchesAtAWordStartInTheAddressOrTheTitle() {
+        let pages = [page(garden, "Garden plans"), page(second, "Second")]
+        #expect(urls("plan", pages) == [garden])
+        #expect(urls("secon", pages) == [second])
+        #expect(urls("lans", pages) == [])
+        #expect(urls("cond", pages) == [])
+        #expect(urls("GARDEN Exam", pages) == [garden])
+        #expect(urls("garden second", pages) == [])
+    }
+
+    @Test func aWordThatStartsWithPunctuationOrATypedSchemeStillMatches() {
+        let local = "http://127.0.0.1:8080/second"
+        let pages = [page(local, "Second"), page("https://www.github.com/", "GitHub")]
+        #expect(urls("/sec", pages) == [local])
+        #expect(urls("127.0.0.1:8080/se", pages) == [local])
+        #expect(urls("http://127.0.0.1:8080/se", pages) == [local])
+        #expect(urls("www.git", pages) == ["https://www.github.com/"])
+        #expect(urls("https://git", pages) == ["https://www.github.com/"])
+        #expect(urls("ithub", pages) == [])
+    }
+
+    @Test func aPageTypedOftenComesBeforeOneVisitedOnceWithTheSameMatch() {
+        let often = "https://b.example/planner"
+        let pages = [page(garden, "Garden plans", days: 60), page(often, "Greenhouse planner", visits: 3, typed: 3, days: 60)]
+        #expect(urls("plan", pages) == [often, garden])
+    }
+
+    // Chromium counts a typed visit as one and a half, so a typed page wins on equal visits and loses to one visited more often.
+    @Test func aTypedVisitCountsHalfAgainSoMoreVisitsStillWin() {
+        let typed = "https://b.example/planner"
+        let equal = [page(garden, "Garden plans", visits: 2, days: 59), page(typed, "Greenhouse planner", visits: 2, typed: 2, days: 60)]
+        #expect(urls("plan", equal) == [typed, garden])
+        let more = [page(garden, "Garden plans", visits: 3, days: 30), page(typed, "Greenhouse planner", visits: 2, typed: 2, days: 30)]
+        #expect(urls("plan", more) == [garden, typed])
+    }
+
+    // Chromium weighs each visit by its age and multiplies by the visit count, so many old visits can outweigh a few new ones.
+    @Test func aRecentPageOutranksAnOldOneUntilTheOldOneHasMoreThanTwiceTheVisits() {
+        let old = "https://example.com/recipes/soup"
+        let new = "https://example.com/recipes/bread"
+        let recent = page(new, "Bread recipes", visits: 2, days: 0.04)
+        #expect(urls("recipes", [page(old, "Soup recipes", visits: 2, days: 90), recent]) == [new, old])
+        #expect(urls("recipes", [page(old, "Soup recipes", visits: 3, days: 90), recent]) == [new, old])
+        #expect(urls("recipes", [page(old, "Soup recipes", visits: 4, days: 90), recent]) == [old, new])
+    }
+
+    @Test func aPageSeenInTheLastFourDaysCountsAsNew() {
+        let pages = [page("https://example.com/notes/a", "Notes", days: 0), page("https://example.com/notes/b", "Notes", days: 4)]
+        let found = HistoryRank.matches("notes", in: pages, now: now)
+        #expect(found.map(\.relevance) == [found[0].relevance, found[0].relevance])
+        #expect(found.map(\.url) == ["https://example.com/notes/a", "https://example.com/notes/b"])
+    }
+
+    @Test func aMatchAtTheHostStartBeatsOneInThePath() {
+        let host = "https://notes.example/"
+        let path = "https://example.com/notes"
+        #expect(urls("notes", [page(path, "Home"), page(host, "Home")]) == [host, path])
+    }
+
+    @Test func aWeakOldMatchSitsUnderSearchSuggestionsAndAStrongOneOverThem() {
+        let weak = HistoryRank.matches("plan", in: [page(garden, "Garden plans", days: 90)], now: now)
+        let strong = HistoryRank.matches("plan", in: [page("https://plants.example/", "Plants", visits: 3, typed: 3)], now: now)
+        #expect(weak.count == 1 && strong.count == 1)
+        #expect(weak[0].relevance < SearchSuggest.relevance(SearchSuggest.limit - 1))
+        #expect(strong[0].relevance > SearchSuggest.relevance(0))
+        #expect(strong[0].relevance <= 1399)
+    }
+
+    @Test func atMostSixRowsComeBackAndBlankTextMatchesNothing() {
+        let pages = (1...9).map { page("https://example.com/notes/\($0)", "Notes \($0)", visits: $0) }
+        #expect(HistoryRank.matches("notes", in: pages, now: now).map(\.title) == (4...9).reversed().map { "Notes \($0)" })
+        #expect(urls("  ", pages) == [])
+        #expect(urls("", pages) == [])
+    }
+
+    @Test func aBareHostFillsAfterOneTypedVisitAndAPathOnlyAfterTwo() {
+        let pages = [page("https://www.github.com/", "GitHub", typed: 1), page("http://127.0.0.1:8080/second", "Second", visits: 2, typed: 1)]
+        #expect(HistoryRank.fill("git", in: pages) == HistoryRank.Fill(url: "https://www.github.com/", title: "GitHub", rest: "hub.com"))
+        #expect(HistoryRank.fill("127.0.0.1:8080/se", in: pages) == nil)
+        let twice = [page("http://127.0.0.1:8080/second", "Second", visits: 2, typed: 2)]
+        #expect(HistoryRank.fill("127.0.0.1:8080/se", in: twice)?.rest == "cond")
+    }
+
+    @Test func aFillNeedsTheTypedTextAtTheStartWithNoSpaceAndPicksTheMostTyped() {
+        let pages = [page("https://github.com/", "GitHub", typed: 1), page("https://gist.github.com/", "Gist", visits: 5, typed: 4),
+                     page("https://example.com/", "Example")]
+        #expect(HistoryRank.fill("gi", in: pages)?.url == "https://gist.github.com/")
+        #expect(HistoryRank.fill("ithub", in: pages) == nil)
+        #expect(HistoryRank.fill("git hub", in: pages) == nil)
+        #expect(HistoryRank.fill("exa", in: pages) == nil)
+        #expect(HistoryRank.fill("github.com", in: pages) == nil)
+    }
+}

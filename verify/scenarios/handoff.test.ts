@@ -1,0 +1,675 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Hush, expectQuit } from "../lib/hush";
+import { serveFixtures } from "../lib/fixtures";
+import { Mcp } from "../lib/mcp";
+import { center } from "../lib/sidebar";
+
+// S7 handoff: an agent at a step only the user can do calls handoff, Hush notifies the user without showing a window and refuses
+// the agent's actions, and the user's Done or Cancel in the task's bar answers the waiting call, or reaches the agent as an
+// event once every call gave up. Hush keeps the notification center's delegate after the engine's startup sets its own,
+// so a click on an ask still reaches Hush.
+// S21 staged approval: an agent that filled in a send calls approve with the Send button's ref, and the user's own click on
+// the outlined button is the OK and the send at once, while Reject says no. Both ride the same waiter as a handoff.
+const fixtures = serveFixtures();
+let hush: Hush;
+let mcp: Mcp;
+
+beforeAll(async () => {
+  hush = await Hush.launch("handoff", { args: ["--host-resolver-rules=MAP pay.test 127.0.0.1, MAP wrap.test 127.0.0.1, MAP shop.dyndns.org 127.0.0.1, MAP pay.dyndns.org 127.0.0.1", "--hush-working-for", "0"] });
+  mcp = await Mcp.start(join(hush.dir, "control.sock"));
+});
+
+afterAll(async () => {
+  fixtures.stop();
+  expect(await mcp.close()).toBe(0);
+  expect(mcp.stderr).toBe("");
+  const quit = await hush.quit();
+  expectQuit(quit);
+  hush.dropProfile();
+});
+
+const task = (s: any, name = "signin") => s.tasks.find((t: any) => t.name === name);
+// The rows live in the Ask Claude panel, which the first test opens for the rest of the file.
+const row = (s: any, name = "signin") => s.answerCard.historyMenu?.groups.flatMap((g: any) => g.rows).find((a: any) => a.name === name);
+const panel = (name = "signin") => hush.panel(name);
+const logged = (name = "signin") => readFileSync(join(hush.dir, "tasks", name, "log.jsonl"), "utf8").trim().split("\n")
+  .map(l => JSON.parse(l).event).filter((e: string) => /^(handoff|approval|paused|resumed)/.test(e));
+
+const signIn = "Sign in to the portal.";
+const duo = "Approve the sign-in on your phone.";
+const send = "Send the message to the team.";
+
+const compose = (text: string) =>
+  `await page.goto(${JSON.stringify(fixtures.url("/compose"))}); await page.locator('textarea').fill(${JSON.stringify(text)})`;
+const sendRef = async () => (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Send" \[ref=(e\d+)\]/)![1]!;
+const outline = "return await page.evaluate(() => { const b = document.querySelector('button'); return b.style.outline + '|' + b.style.outlineOffset })";
+
+test("a handoff waits with a notification and no window, the user's click on it peeks, and Done answers the call", async () => {
+  await hush.key("e", "cmd");
+  await hush.waitFor("the Ask Claude panel", s => s.answerCard.open && s.answerCard.shown);
+  expect((await mcp.tool("task_start", { name: "signin", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "signin", code: `await page.goto(${JSON.stringify(fixtures.url("/signin"))})` })).isError).toBe(false);
+
+  const call = mcp.tool("handoff", { task: "signin", message: `  ${signIn}  ` });
+  const waiting = await hush.waitFor("the handoff", s => task(s)?.reason === "handoff");
+  expect(task(waiting)).toMatchObject({ state: "paused", handoff: signIn, shownInCard: false, card: null });
+  // The sidebar names the task that needs the user, and its row opens the page.
+  expect(waiting.sidebar.claude.rows).toMatchObject([{ task: "signin", title: "signin", needsYou: true, shown: false }]);
+  expect(waiting.notifications).toEqual([{ task: "signin", title: "Claude needs you", subtitle: "signin in General", body: signIn }]);
+  const listed = await hush.chatList();
+  expect(row(listed)).toMatchObject({ needsYou: true, mark: "needsYou", title: "signin" });
+  await hush.key("escape");
+  await hush.waitFor("the dropdown closed", s => s.answerCard.historyMenu === null);
+  expect(waiting.toolbar.ask).toMatchObject({ spins: false, dot: "orange", label: "Ask Claude ⌘E\nsignin needs you" });
+  expect(waiting.app.active).toBe(false);
+
+  const refused = await mcp.tool("execute", { task: "signin", code: "await page.evaluate(() => { document.title = 'ran' })" });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toStartWith(`paused: Task signin waits on the user for the handoff "${signIn}", so nothing ran.`);
+  expect((await mcp.tool("task_list", {})).text).toStartWith(`signin (general) paused, held here, waiting on the user: ${signIn}`);
+
+  await hush.call("debug.notification", { task: "signin" });
+  const shown = await hush.waitFor("the card", s => task(s)?.shownInCard && task(s).card && task(s).pages[0].visibility === "visible");
+  expect(task(shown)).toMatchObject({ key: false, shownInCard: true });
+  expect(task(shown).card.bar).toMatchObject({ needsYou: true, message: signIn, button: null });
+  expect(task(shown).card.bar.done).not.toBeNull();
+  // The strip's orange line runs along its bottom 2 pt, so the ask's buttons stop 8 pt above it or the line cuts them.
+  const strip = task(shown).card.bar;
+  for (const button of [strip.done, strip.cancel]) expect(button.y + button.h).toBeLessThanOrEqual(strip.frame.y + strip.frame.h - 10);
+  expect(task(shown).card.bar.doneFill).toBe("systemOrangeColor");
+  expect(task(shown).card.bar.cancel).not.toBeNull();
+  // A task with no chat carries its ask on the strip, and the sidebar row marks the page it shows.
+  expect(shown.sidebar.claude.rows).toMatchObject([{ task: "signin", needsYou: true, shown: true }]);
+  expect(shown.app.active).toBe(false);
+  await panel().capture("handoff");
+
+  // The user's clicks in the page are the handoff's whole point, so they don't turn it into a takeover.
+  await panel().click(...center(task(shown).card.frame));
+  const signed = await hush.waitFor("the user's sign-in", s => task(s).pages[0].title === "Signed in");
+  expect(task(signed)).toMatchObject({ reason: "handoff", shownInCard: true, card: { bar: { needsYou: true, message: signIn } } });
+
+  await panel().click(...center(task(signed).card.bar.done));
+  const answered = await Promise.race([call, Bun.sleep(10_000).then(() => { throw new Error("Done never answered the handoff call") })]);
+  expect(answered.isError).toBe(false);
+  expect(answered.text).toStartWith(`done: the user finished: ${signIn}\npage p1: Signed in`);
+  // Done answers the call and takes the user back to their tab.
+  const after = await hush.waitFor("the task running and back on the tab", s => task(s)?.state === "running" && !task(s)?.shownInCard);
+  expect(task(after)).toMatchObject({ handoff: null, shownInCard: false, card: null });
+  expect(after.sidebar.claude.rows.find((r: any) => r.task === "signin")).toMatchObject({ needsYou: false, shown: false });
+  const tab = after.tabs.general.active;
+  const back = after;
+  // The shown tab comes back exactly as it was, its own page in the card and its own row raised.
+  expect(back.page?.url).toBe(waiting.page?.url);
+  expect(back.panes).toEqual(waiting.panes);
+  expect(back.pages.find((p: any) => p.tab === tab)?.visibility).toBe("visible");
+  expect(back.sidebar.rows.find((r: any) => r.id === tab)?.raised).toBe(true);
+  await hush.capture("s4-back");
+  expect(after.notifications).toEqual([]);
+  const running = await hush.chatList();
+  expect(row(running)).toMatchObject({ needsYou: false, mark: "task", spins: false });
+  await hush.key("escape");
+  await hush.waitFor("the dropdown closed", s => s.answerCard.historyMenu === null);
+  expect(after.toolbar.ask).toMatchObject({ dot: null, label: "Ask Claude ⌘E" });
+
+  // The answer already told the agent, so no resumed event follows it.
+  const ran = await mcp.tool("execute", { task: "signin", code: "return await page.title()" });
+  expect(ran.text).toStartWith("value: Signed in");
+  expect(ran.text).not.toContain("events:");
+  expect(logged()).toEqual(["handoff", "handoff_done"]);
+
+  // The user finished a handoff on 127.0.0.1 in General, so a task in another Space hears the sign-in may be there.
+  const other = await mcp.tool("task_start", { name: "elsewhere", space: "campus", allow: ["127.0.0.1"] });
+  expect(other.text).toStartWith("task elsewhere in campus, started\nnote: the user used 127.0.0.1 in the General Space (today), so a sign-in " +
+    "it needs may be in General. If a page lands signed out, start the job there rather than asking the user to sign in\npages:\n");
+  expect((await mcp.tool("task_end", { task: "elsewhere" })).text).toBe("ended elsewhere");
+});
+
+test("a handoff that runs out comes back pending, asking again doesn't notify twice, and a later Cancel arrives as an event", async () => {
+  const first = await mcp.tool("handoff", { task: "signin", message: duo, wait_s: 1 });
+  expect(first.isError).toBe(true);
+  expect(first.text).toStartWith("handoff_pending: the user hasn't answered in 1 s. The task keeps waiting in Hush");
+  expect((await mcp.tool("handoff", { task: "signin", message: duo, wait_s: 1 })).text).toStartWith("handoff_pending:");
+  const waiting = await hush.state();
+  expect(task(waiting)).toMatchObject({ state: "paused", handoff: duo });
+  expect(waiting.notifications.map((n: any) => n.body)).toEqual([duo]);
+  expect(logged()).toEqual(["handoff", "handoff_done", "handoff"]);
+
+  await hush.click(...center(waiting.sidebar.claude.rows.find((r: any) => r.task === "signin").frame));
+  let shown = await hush.waitFor("the card from the sidebar row", s => task(s)?.shownInCard);
+  // A click on the sidebar's own tab row goes back to it without changing the page.
+  const tab = shown.tabs.general.active;
+  await hush.click(...center(shown.sidebar.rows.find((r: any) => r.id === tab).frame));
+  const left = await hush.waitFor("back on the tab row", s => !task(s)?.shownInCard);
+  expect(left.page?.url).toBe(shown.pages.find((p: any) => p.tab === tab)?.url ?? left.page?.url);
+  expect(left.panes.map((pane: any) => pane.tab)).toEqual(shown.panes.map((pane: any) => pane.tab));
+  await hush.click(...center(waiting.sidebar.claude.rows.find((r: any) => r.task === "signin").frame));
+  shown = await hush.waitFor("the card again", s => task(s)?.shownInCard);
+  await panel().click(...center(task(shown).card.bar.cancel));
+  const after = await hush.waitFor("the task running and back on the tab", s => task(s)?.state === "running" && !task(s)?.shownInCard);
+  expect(after.notifications).toEqual([]);
+
+  const ran = await mcp.tool("execute", { task: "signin", code: "return 1" });
+  expect(ran.isError).toBe(false);
+  expect(ran.text).toContain("events:\n  the user cancelled the handoff, so stop that step and tell the user what you needed");
+  expect(logged()).toEqual(["handoff", "handoff_done", "handoff", "handoff_cancelled"]);
+});
+
+test("an approval outlines the control, the user's click on it is the OK and the send, and the peek stays to show it", async () => {
+  expect((await mcp.tool("task_start", { name: "mail", space: "general", allow: ["127.0.0.1", "shop.dyndns.org", "pay.test"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "mail", code: compose("See you at 3") })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "mail", code: "await page.setViewportSize({ width: 900, height: 700 })" })).isError).toBe(false);
+
+  // The rows wait while the panel is closed, so the panel opens on the row's new state with no swap.
+  await hush.key("e", "cmd");
+  await hush.waitFor("the panel closed", s => !s.answerCard.open && !s.answerCard.shown);
+  const call = mcp.tool("approve", { task: "mail", summary: `  ${send}  `, ref: await sendRef() });
+  await hush.waitFor("the approval", s => task(s, "mail")?.reason === "approval");
+  await hush.key("e", "cmd");
+  await hush.waitFor("the panel open", s => s.answerCard.open && s.answerCard.shown);
+  const waiting = await hush.chatList();
+  expect(row(waiting, "mail")).toMatchObject({ needsYou: true, mark: "needsYou" });
+  expect(task(waiting, "mail")).toMatchObject({ state: "paused", approval: send, handoff: null, shownInCard: false, card: null });
+  expect(waiting.notifications).toEqual([{ task: "mail", title: "Claude wants your OK", subtitle: "mail in General", body: send }]);
+  expect((await mcp.tool("execute", { task: "mail", code: "return 1" })).text)
+    .toStartWith(`paused: Task mail waits on the user's OK for "${send}", so nothing ran.`);
+  expect((await mcp.tool("task_list", {})).text).toContain(`mail (general) paused, held here, waiting on the user's OK: ${send}`);
+
+  await hush.call("debug.notification", { task: "mail" });
+  const shown = await hush.waitFor("the card", s => task(s, "mail")?.shownInCard && task(s, "mail").pages[0].visibility === "visible");
+  expect(task(shown, "mail").card.bar).toMatchObject({ needsYou: true, message: send, button: null });
+  expect(task(shown, "mail").card.bar.reject).not.toBeNull();
+  expect(task(shown, "mail").card.bar.done).toBeNull();
+  await panel("mail").capture("approval");
+  const area = task(shown, "mail").card.frame;
+  await panel("mail").click(area.x + area.w / 2, area.y + area.h * 0.75);
+
+  const answered = await Promise.race([call, Bun.sleep(10_000).then(() => { throw new Error("The user's click never answered the approve call") })]);
+  expect(answered.text).toStartWith(`approved: the user clicked it: ${send}\npage p1: Sent: See you at 3`);
+  const after = await hush.waitFor("the task running", s => task(s, "mail")?.state === "running");
+  expect(task(after, "mail")).toMatchObject({ approval: null, shownInCard: true, card: { bar: { needsYou: false, button: "Pause" } } });
+  expect(after.notifications).toEqual([]);
+  expect(row(await hush.chatList(), "mail")).toMatchObject({ needsYou: false, mark: "task", spins: false });
+
+  // The answer already told the agent, and the outline went with the stage.
+  const ran = await mcp.tool("execute", { task: "mail", code: outline });
+  expect(ran.text).toStartWith("value: |\n");
+  expect(ran.text).not.toContain("events:");
+  expect(logged("mail")).toEqual(["approval", "approval_done"]);
+
+  // The card sizes the page it shows.
+  const held = await mcp.tool("execute", { task: "mail", code: "return await page.evaluate(() => [innerWidth, innerHeight].join('x'))" });
+  expect(held.text).toStartWith(`value: ${task(after, "mail").card.frame.w}x${task(after, "mail").card.frame.h}\n`);
+  expect((await mcp.tool("execute", { task: "mail", code: "await page.setViewportSize({ width: 800, height: 600 })" })).text)
+    .toStartWith("size_refused: the page shows in Hush's card, which sets its size");
+});
+
+test("an approval that runs out comes back pending, and Reject arrives as an event with nothing sent", async () => {
+  expect((await mcp.tool("execute", { task: "mail", code: compose("Never mind") })).isError).toBe(false);
+  const ref = await sendRef();
+  const first = await mcp.tool("approve", { task: "mail", summary: send, ref, wait_s: 1 });
+  expect(first.isError).toBe(true);
+  expect(first.text).toStartWith("approval_pending: the user hasn't answered in 1 s. The task keeps waiting in Hush, so call approve again with the same summary and ref");
+  expect((await mcp.tool("approve", { task: "mail", summary: send, ref, wait_s: 1 })).text).toStartWith("approval_pending:");
+  const waiting = await hush.state();
+  expect(task(waiting, "mail")).toMatchObject({ state: "paused", approval: send, shownInCard: true });
+  expect(waiting.notifications.map((n: any) => n.body)).toEqual([send]);
+
+  await panel("mail").click(...center(task(waiting, "mail").card.bar.reject));
+  // Reject takes the user back to their tab.
+  const after = await hush.waitFor("the task running and back", s => task(s, "mail")?.state === "running" && !task(s, "mail")?.shownInCard);
+  expect(after.notifications).toEqual([]);
+
+  const ran = await mcp.tool("execute", { task: "mail", code: "return await page.title()" });
+  expect(ran.text).toStartWith("value: Compose");
+  expect(ran.text).toContain("events:\n  the user rejected the step you staged, so don't do it and tell the user");
+  expect((await mcp.tool("execute", { task: "mail", code: outline })).text).toStartWith("value: |\n");
+  // Off the card, the page takes back the size the agent gave it.
+  const size = await mcp.tool("execute", { task: "mail", code: `await page.waitForFunction(() => innerWidth === 900 && innerHeight === 700, null, { timeout: 5000 });
+    await page.setViewportSize({ width: 1280, height: 800 }); return await page.evaluate(() => [innerWidth, innerHeight].join("x"))` });
+  expect(size.text).toStartWith("value: 1280x800\n");
+  expect(logged("mail")).toEqual(["approval", "approval_done", "approval", "approval_rejected"]);
+});
+
+// A frame from another site can be a payment form, so the bar names the site of the frame that holds the control, where
+// a private suffix like dyndns.org splits sites and an opaque frame is always another's. The outline goes inside a
+// control that a frame or a clipping card leaves no room around, unless the control is too small to show it there.
+const shop = (path: string) => fixtures.url(path).replace("127.0.0.1", "shop.dyndns.org");
+const button = (depth: number) => "page" + '.frameLocator("#f")'.repeat(depth) + '.getByRole("button", { name: "Pay" })';
+for (const [where, url, depth, line, offset, spot] of [
+  ["its page's own site", fixtures.url("/checkout"), 1, "", "-5px", "fill"],
+  ["another site", fixtures.url("/checkout?pay.test"), 1, "\nIn a frame from pay.test", "-5px", "fill"],
+  ["a third site, inside a frame from another", fixtures.url("/checkout?wrap.test,pay.test"), 2, "\nIn a frame from pay.test", "-5px", "fill"],
+  ["another site under a private suffix", shop("/checkout?pay.dyndns.org"), 1, "\nIn a frame from pay.dyndns.org", "-5px", "fill"],
+  ["a data: URL", fixtures.url("/checkout?data"), 1, "\nIn a frame from another site", "-5px", "fill"],
+  ["its page's own site, in a clipping card", fixtures.url("/checkout?clip"), 1, "", "-5px", "clip"],
+  ["its page's own site, 8 px wide", fixtures.url("/checkout?tiny"), 1, "", "2px", "tiny"],
+] as const) {
+  test(`an approval on a control in a frame from ${where} takes the user's real click, names the frame's site, and the frame's own script clicks approve nothing`, async () => {
+    const pay = `Pay the fee in a frame from ${where}.`;
+    const read = `const b = ${button(depth)}; return [await b.getAttribute("style"), await b.getAttribute("data-hush-stage")]`;
+    const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(url)}); await ${button(depth)}.waitFor()` });
+    expect(opened.isError).toBe(false);
+    const before = (await mcp.tool("execute", { task: "mail", code: read })).text.split("\n")[0];
+    expect(before).toEndWith(",null]");
+    const ref = (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+    expect(ref).toBeDefined();
+
+    const call = mcp.tool("approve", { task: "mail", summary: pay, ref: ref! });
+    let answer: any = null;
+    call.then(result => { answer = result });
+    const waiting = await hush.waitFor("the approval", s => task(s, "mail")?.reason === "approval");
+    // The frame saw its button marked and clicked it from its own script twenty times with the stage armed, and its title
+    // says where the outline went.
+    await hush.waitFor("the frame's script clicks", s => task(s, "mail")?.pages[0]?.title === `Checkout, script clicked, outline at ${offset}`);
+    await Bun.sleep(300);
+    expect(answer).toBeNull();
+    expect(task(await hush.state(), "mail")).toMatchObject({ state: "paused", reason: "approval", approval: pay });
+
+    await hush.call("debug.notification", { task: "mail" });
+    const shown = await hush.waitFor("the card", s => task(s, "mail")?.shownInCard);
+    expect(task(shown, "mail").card.bar.message).toBe(pay);
+    expect(task(shown, "mail").card.bar.instruction).toBe("Click the outlined control on Claude's page to do it.");
+    expect(task(shown, "mail").card.bar.askFrame).toBe(line ? line.trim() : null);
+    await panel("mail").capture(`approval-frame-${url.split("?")[1]?.replace(",", "-") ?? "own"}`);
+    const area = task(shown, "mail").card.frame;
+    const frame = { x: area.x + area.w * 0.1, y: area.y + area.h * 0.55 };
+    const [x, y] = spot === "fill" ? [area.x + area.w / 2, area.y + area.h * 0.75] : spot === "clip" ? [frame.x + 80, frame.y + 40] : [frame.x + 4, frame.y + 4];
+    await panel("mail").click(x, y);
+    const answered = await Promise.race([call, Bun.sleep(10_000).then(() => { throw new Error("The user's click never answered the approve call") })]);
+    expect(answered.text).toStartWith(`approved: the user clicked it: ${pay}\npage p1: Paid, Checkout, script clicked, outline at ${offset}`);
+    await hush.waitFor("the task running", s => task(s, "mail")?.state === "running");
+    expect((await mcp.tool("execute", { task: "mail", code: read })).text.split("\n")[0]).toBe(before);
+  });
+}
+
+// A web component keeps its button in an open shadow root, which a selector on the document never reaches.
+// WebKit writes a style attribute out again once a script edits it, so the check reads the style the button has.
+const inShadow = `return await page.evaluate(() => { const b = document.querySelector("#open").shadowRoot.querySelector("button"); return [b.style.cssText, b.getAttribute("data-hush-stage")].join("|") })`;
+test("an approval on a control in an open shadow root outlines it, and the user's real click on it is the OK and the send", async () => {
+  const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/shadow"))}); await page.getByRole("button", { name: "Send" }).waitFor()` });
+  expect(opened.isError).toBe(false);
+  const before = (await mcp.tool("execute", { task: "mail", code: inShadow })).text.split("\n")[0];
+  const call = mcp.tool("approve", { task: "mail", summary: send, ref: await sendRef(), wait_s: 30 });
+  let answer: any = null;
+  call.then(result => { answer = result });
+  await hush.waitFor("the approval", s => task(s, "mail")?.reason === "approval" || answer !== null);
+  expect(answer).toBeNull();
+  await hush.call("debug.notification", { task: "mail" });
+  const shown = await hush.waitFor("the card", s => task(s, "mail")?.shownInCard);
+  await panel("mail").capture("approval-shadow");
+  const area = task(shown, "mail").card.frame;
+  await panel("mail").click(area.x + area.w / 2, area.y + area.h * 0.75);
+  const answered = await Promise.race([call, Bun.sleep(10_000).then(() => { throw new Error("The user's click never answered the approve call") })]);
+  expect(answered.text).toStartWith(`approved: the user clicked it: ${send}\npage p1: Sent from the shadow`);
+  await hush.waitFor("the task running", s => task(s, "mail")?.state === "running");
+  expect((await mcp.tool("execute", { task: "mail", code: inShadow })).text.split("\n")[0]).toBe(before);
+});
+
+// The page moves its marked button into a closed shadow root, which no script of Hush's can reach but the agent's ref still holds.
+test("an approval on a control the page hides where the arm can't reach answers bad_ref and leaves no mark", async () => {
+  const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/shadow?hide"))}); await page.getByRole("button", { name: "Send" }).waitFor()` });
+  expect(opened.isError).toBe(false);
+  const ref = await sendRef();
+  const missed = await mcp.tool("approve", { task: "mail", summary: send, ref, wait_s: 30 });
+  expect(missed.isError).toBe(true);
+  expect(missed.text).toStartWith(`bad_ref: ${ref} sits where approve can't outline it, so take a new snapshot`);
+  const after = await hush.waitFor("the page's word on its mark", s => task(s, "mail")?.pages[0]?.title.startsWith("Hidden"));
+  expect(task(after, "mail")).toMatchObject({ state: "running", approval: null, reason: null });
+  expect(task(after, "mail").pages[0].title).toBe("Hidden, clear");
+});
+
+// The agent stages the control on the page it picked, which needn't be the one the task's window shows.
+test("an approval on a page the task doesn't show names a frame from another site against that page's own site", async () => {
+  const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/checkout?pay.test"))});
+    await ${button(1)}.waitFor();
+    const other = await context.newPage(); await other.goto(${JSON.stringify(fixtures.url("/hello").replace("127.0.0.1", "pay.test"))}); use("p1")` });
+  expect(opened.isError).toBe(false);
+  const ref = (await mcp.tool("snapshot", { task: "mail", page: "p1", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+  expect(ref).toBeDefined();
+  const pay = "Pay the fee on the first page.";
+  const call = mcp.tool("approve", { task: "mail", summary: pay, ref: ref! });
+  const waiting = await hush.waitFor("the approval", s => task(s, "mail")?.reason === "approval");
+  expect(task(waiting, "mail").pages.map((p: any) => p.url.replace(/:\d+/, ""))).toEqual(["http://127.0.0.1/checkout?pay.test", "http://pay.test/hello"]);
+  await hush.call("debug.notification", { task: "mail" });
+  const shown = await hush.waitFor("the card", s => task(s, "mail")?.shownInCard);
+  expect(task(shown, "mail").card.bar).toMatchObject({ message: pay, instruction: "Click the outlined control on Claude's page to do it.",
+                                                      askFrame: "In a frame from pay.test" });
+  await panel("mail").click(...center(task(shown, "mail").card.bar.reject));
+  expect((await call).text).toStartWith(`rejected: the user said no to: ${pay}`);
+  await hush.waitFor("the task running", s => task(s, "mail")?.state === "running");
+  expect((await mcp.tool("execute", { task: "mail", code: `await use("p2").close(); use("p1"); return pages().length` })).text).toStartWith("value: 1\n");
+});
+
+// The user's click can't land on a control whose frame left, so approve answers at once and the bar drops the ask.
+test("an approval whose frame leaves its page once outlined comes back lost at once, and the bar drops the ask", async () => {
+  const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/checkout?pay.test,flee"))}); await ${button(2)}.waitFor()` });
+  expect(opened.isError).toBe(false);
+  const ref = (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+  expect(ref).toBeDefined();
+  const call = mcp.tool("approve", { task: "mail", summary: "Pay the fee in a frame that leaves.", ref: ref!, wait_s: 30 });
+  await hush.waitFor("the approval", s => task(s, "mail")?.reason === "approval");
+  const asked = Date.now();
+  const lost = await Promise.race([call, Bun.sleep(5_000).then(() => { throw new Error("approve kept waiting after its frame left") })]);
+  // The frame leaves 0.6 s after its outline shows, which came before the ask.
+  expect(Date.now() - asked).toBeLessThan(2_000);
+  expect(lost.isError).toBe(true);
+  expect(lost.text).toStartWith("approval_lost: the control you staged is no longer on its page, so take a new snapshot");
+  const after = await hush.waitFor("the task running", s => task(s, "mail")?.state === "running");
+  expect(task(after, "mail")).toMatchObject({ approval: null, reason: null });
+  expect(after.notifications).toEqual([]);
+  expect(logged("mail").slice(-2)).toEqual(["approval", "approval_lost"]);
+  expect((await mcp.tool("execute", { task: "mail", code: "return 1" })).text).not.toContain("events:");
+});
+
+// The frame goes while approve builds the stage, before its watchers listen, so only the failed step says it went.
+test("an approval whose frame goes the moment it is outlined comes back lost at once, and nothing waits on the user", async () => {
+  const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/checkout?vanish"))}); await ${button(1)}.waitFor()` });
+  expect(opened.isError).toBe(false);
+  const ref = (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+  expect(ref).toBeDefined();
+  const asked = Date.now();
+  const call = mcp.tool("approve", { task: "mail", summary: "Pay the fee in a frame that goes.", ref: ref!, wait_s: 30 });
+  const lost = await Promise.race([call, Bun.sleep(5_000).then(() => { throw new Error("approve kept waiting after its frame went") })]);
+  expect(Date.now() - asked).toBeLessThan(2_000);
+  expect(lost.isError).toBe(true);
+  expect(lost.text).toStartWith("approval_lost: the control you staged is no longer on its page, so take a new snapshot");
+  expect(task(await hush.state(), "mail")).toMatchObject({ state: "running", approval: null, reason: null });
+  expect((await mcp.tool("execute", { task: "mail", code: `return await page.evaluate(() => document.querySelectorAll("iframe").length)` })).text).toStartWith("value: 0\n");
+});
+
+// The frame goes as soon as the mark lands on its control, before the arm can put a listener in it, so nothing in the frame says it went.
+test("an approval whose frame goes the moment its control is marked comes back lost at once", async () => {
+  const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/checkout?drop"))}); await ${button(1)}.waitFor()` });
+  expect(opened.isError).toBe(false);
+  const ref = (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+  expect(ref).toBeDefined();
+  const asked = Date.now();
+  const call = mcp.tool("approve", { task: "mail", summary: "Pay the fee in a frame that goes.", ref: ref!, wait_s: 30 });
+  const lost = await Promise.race([call, Bun.sleep(5_000).then(() => { throw new Error("approve kept waiting after its frame went") })]);
+  expect(Date.now() - asked).toBeLessThan(2_000);
+  expect(lost.text).toStartWith("approval_lost: the control you staged is no longer on its page, so take a new snapshot");
+  expect(lost.isError).toBe(true);
+  expect(task(await hush.state(), "mail")).toMatchObject({ state: "running", approval: null, reason: null });
+  expect((await mcp.tool("execute", { task: "mail", code: `return await page.evaluate(() => document.querySelectorAll("iframe").length)` })).text).toStartWith("value: 0\n");
+});
+
+// The mark sends the page to a new document, and a test hold keeps WebKit's arm back until that document commits.
+test("an approval whose page loads a new document the moment its control is marked comes back lost at once", async () => {
+  const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/checkout?top"))}); await ${button(1)}.waitFor()` });
+  expect(opened.isError).toBe(false);
+  const ref = (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+  expect(ref).toBeDefined();
+  await hush.call("debug.holdArm", { ms: 600 });
+  try {
+    const asked = Date.now();
+    const call = mcp.tool("approve", { task: "mail", summary: "Pay the fee on a page that moves on.", ref: ref!, wait_s: 30 });
+    const lost = await Promise.race([call, Bun.sleep(5_000).then(() => { throw new Error("approve kept waiting after its page moved on") })]);
+    expect(Date.now() - asked).toBeLessThan(2_500);
+    expect(lost.text).toStartWith("approval_lost: the control you staged is no longer on its page, so take a new snapshot");
+    expect(lost.isError).toBe(true);
+  } finally {
+    await hush.call("debug.holdArm", { ms: 0 });
+  }
+  expect(task(await hush.state(), "mail")).toMatchObject({ state: "running", approval: null, reason: null });
+  expect((await mcp.tool("execute", { task: "mail", code: "return page.url()" })).text.split("\n")[0]).toContain(fixtures.url("/hello"));
+
+  // The page can also leave while a call runs in its frame, which WebKit can leave unanswered, so the commit ends the call.
+  await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/checkout"))}); await ${button(1)}.waitFor()` });
+  const began = Date.now();
+  const ended = await mcp.tool("execute", { task: "mail", timeout_ms: 8000, code: `return await ${button(1)}.evaluate(() => { top.location.href = "/hello"; return new Promise(() => {}) })` });
+  expect(ended.text).toContain("the frame went with its page");
+  expect(Date.now() - began).toBeLessThan(2_000);
+});
+
+const topRef = async (name: string) => (await mcp.tool("snapshot", { task: name, full: true })).text.match(/button "Pay" \[ref=(e\d+)\]/)?.[1];
+// Each of these tasks stages Pay on a page of its own, and the page leaves 0.6 s after its outline shows, which came before the ask.
+const stagedThenLost = async (name: string, open: string, leave?: () => Promise<unknown>) => {
+  expect((await mcp.tool("task_start", { name, space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: name, code: open })).isError).toBe(false);
+  const ref = await topRef(name);
+  expect(ref).toBeDefined();
+  const call = mcp.tool("approve", { task: name, summary: "Pay the fee on a page that goes.", ref: ref!, wait_s: 30 });
+  await hush.waitFor("the approval", s => task(s, name)?.reason === "approval");
+  await leave?.();
+  const asked = Date.now();
+  const lost = await Promise.race([call, Bun.sleep(5_000).then(() => { throw new Error("approve kept waiting after its page went") })]);
+  expect(Date.now() - asked).toBeLessThan(2_000);
+  expect(lost.isError).toBe(true);
+  expect(lost.text).toStartWith("approval_lost: the control you staged is no longer on its page, so take a new snapshot");
+  const after = await hush.waitFor("the task running", s => task(s, name)?.state === "running");
+  expect(task(after, name)).toMatchObject({ approval: null, reason: null });
+  expect(after.notifications).toEqual([]);
+  return lost;
+};
+
+const goto = (path: string) => `await page.goto(${JSON.stringify(fixtures.url(path))})`;
+
+// Only a page a script opened may close itself, so the task's first page opens the one that stages.
+test("an approval whose page closes itself once outlined comes back lost at once", async () => {
+  await stagedThenLost("shut", `${goto("/popup")}; await Promise.all([context.waitForEvent("page"), page.click("#pay")])`);
+  expect(task(await hush.state(), "shut").pages.map((p: any) => p.url)).toEqual([fixtures.url("/popup")]);
+  expect((await mcp.tool("task_end", { task: "shut" })).isError).toBe(false);
+});
+
+// A test has no chrome://kill on WebKit, so debug.kill ends the task page's web process the way a crash would.
+test("an approval whose page's web process ends comes back lost at once", async () => {
+  const lost = await stagedThenLost("gone", goto("/pay"), () => hush.call("debug.kill", { task: "gone" }));
+  expect(lost.text).toContain("crashed");
+  expect(task(await hush.state(), "gone").pages).toEqual([]);
+  expect((await mcp.tool("task_end", { task: "gone" })).isError).toBe(false);
+});
+
+// A crash closes the page while a test hold keeps the arm back, so the arm finds the stage's page gone.
+test("an approval whose page closes while its stage is built comes back lost at once", async () => {
+  expect((await mcp.tool("task_start", { name: "built", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "built", code: goto("/pay") })).isError).toBe(false);
+  const ref = await topRef("built");
+  expect(ref).toBeDefined();
+  const log = join(hush.dir, "hush.log");
+  const holds = () => readFileSync(log, "utf8").split("\n").filter(l => l.includes("stage: a test holds the arm")).length;
+  const was = holds();
+  await hush.call("debug.holdArm", { ms: 1500 });
+  try {
+    const call = mcp.tool("approve", { task: "built", summary: "Pay the fee on a page that closes.", ref: ref!, wait_s: 30 });
+    for (const start = Date.now(); holds() === was && Date.now() - start < 5_000;) await Bun.sleep(50);
+    expect(holds()).toBe(was + 1);
+    await hush.call("debug.kill", { task: "built" });
+    const lost = await Promise.race([call, Bun.sleep(5_000).then(() => { throw new Error("approve kept waiting after its page closed") })]);
+    expect(lost.text).toStartWith("approval_lost: the control you staged is no longer on its page, so take a new snapshot");
+    expect(lost.isError).toBe(true);
+  } finally {
+    await hush.call("debug.holdArm", { ms: 0 });
+  }
+  expect(task(await hush.state(), "built")).toMatchObject({ state: "running", approval: null, reason: null, pages: [] });
+  expect((await mcp.tool("task_end", { task: "built" })).isError).toBe(false);
+});
+
+// The mark sends the page itself to a new document, and a test hold keeps WebKit's arm back until that document commits.
+test("an approval whose control's own page loads a new document the moment it is marked comes back lost at once", async () => {
+  expect((await mcp.tool("task_start", { name: "moved", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "moved", code: goto("/pay?top") })).isError).toBe(false);
+  const ref = await topRef("moved");
+  expect(ref).toBeDefined();
+  await hush.call("debug.holdArm", { ms: 600 });
+  try {
+    const asked = Date.now();
+    const lost = await mcp.tool("approve", { task: "moved", summary: "Pay the fee on a page that moves on.", ref: ref!, wait_s: 30 });
+    expect(Date.now() - asked).toBeLessThan(2_500);
+    expect(lost.text).toStartWith("approval_lost: the control you staged is no longer on its page, so take a new snapshot");
+    expect(lost.isError).toBe(true);
+  } finally {
+    await hush.call("debug.holdArm", { ms: 0 });
+  }
+  expect(task(await hush.state(), "moved")).toMatchObject({ state: "running", approval: null, reason: null });
+  expect((await mcp.tool("execute", { task: "moved", code: "return page.url()" })).text.split("\n")[0]).toContain(fixtures.url("/hello"));
+  expect((await mcp.tool("task_end", { task: "moved" })).isError).toBe(false);
+});
+
+// A test hold keeps WebKit's arm call open, and the page leaves 0.6 s after its outline shows, so WebKit never answers the call and only its 3 s timeout ends it.
+test("an approval whose page leaves while the arm's call is in flight comes back lost when the call times out", async () => {
+  expect((await mcp.tool("task_start", { name: "inflight", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "inflight", code: goto("/pay?flee") })).isError).toBe(false);
+  const ref = await topRef("inflight");
+  expect(ref).toBeDefined();
+  const holds = () => hush.log().split("stage: a test holds the arm inside its call").length - 1;
+  const was = holds();
+  await hush.call("debug.holdArm", { ms: 1500, inside: true });
+  try {
+    const asked = Date.now();
+    const call = mcp.tool("approve", { task: "inflight", summary: "Pay the fee on a page that leaves mid-arm.", ref: ref!, wait_s: 30 });
+    const lost = await Promise.race([call, Bun.sleep(8_000).then(() => { throw new Error("approve kept waiting after its page left") })]);
+    expect(holds()).toBe(was + 1);
+    expect(lost.text).toStartWith("approval_lost: the control you staged is no longer on its page, so take a new snapshot");
+    expect(lost.isError).toBe(true);
+    const took = Date.now() - asked;
+    expect(took).toBeGreaterThan(2_900);
+    expect(took).toBeLessThan(5_000);
+  } finally {
+    await hush.call("debug.holdArm", { ms: 0 });
+  }
+  expect(task(await hush.state(), "inflight")).toMatchObject({ state: "running", approval: null, reason: null });
+  expect((await mcp.tool("execute", { task: "inflight", code: "return page.url()" })).text.split("\n")[0]).toContain(fixtures.url("/hello"));
+  expect((await mcp.tool("task_end", { task: "inflight" })).isError).toBe(false);
+});
+
+const lookups = () => readFileSync(join(hush.dir, "hush.log"), "utf8").split("\n").filter(l => l.includes("stage: a test holds the page lookup")).length;
+// A test hold keeps the stage's page lookup back while the page's web process ends, so the stage finds no page to drive.
+const closedAtLookup = async (name: string, open: string, refOf: () => Promise<string | undefined>) => {
+  expect((await mcp.tool("task_start", { name, space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: name, code: open })).isError).toBe(false);
+  const ref = await refOf();
+  expect(ref).toBeDefined();
+  const was = lookups();
+  await hush.call("debug.holdArm", { ms: 1500, lookup: true });
+  try {
+    const call = mcp.tool("approve", { task: name, summary: "Pay the fee on a page that closes.", ref: ref!, wait_s: 30 });
+    for (const start = Date.now(); lookups() === was && Date.now() - start < 5_000;) await Bun.sleep(50);
+    expect(lookups()).toBe(was + 1);
+    await hush.call("debug.kill", { task: name });
+    const lost = await Promise.race([call, Bun.sleep(5_000).then(() => { throw new Error("approve kept waiting after its page closed") })]);
+    expect(lost.text).toStartWith("approval_lost: the control you staged is no longer on its page, so take a new snapshot");
+    expect(lost.isError).toBe(true);
+  } finally {
+    await hush.call("debug.holdArm", { ms: 0 });
+  }
+  expect(task(await hush.state(), name)).toMatchObject({ state: "running", approval: null, reason: null, pages: [] });
+  expect((await mcp.tool("task_end", { task: name })).isError).toBe(false);
+};
+
+test("an approval whose page closes between the mark and the arm comes back lost at once", async () => {
+  await closedAtLookup("shut2", goto("/pay"), () => topRef("shut2"));
+});
+
+const framedRef = async (name: string) => (await mcp.tool("snapshot", { task: name, full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+// The button sits left of its frame's view, so the stage asks Hush whether the frame still exists, and the page is gone by then.
+test("an approval whose framed control can't show and whose page closes before the frame check comes back lost at once", async () => {
+  await closedAtLookup("shut3", `${goto("/checkout?away")}; await ${button(1)}.waitFor()`, () => framedRef("shut3"));
+});
+
+// The button sits left of its frame's view and its page loads a new document 150 ms after the mark, inside the hold before the frame check.
+test("an approval whose framed control can't show and whose page moves on before the frame check comes back lost at once", async () => {
+  expect((await mcp.tool("task_start", { name: "awaytop", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "awaytop", code: `${goto("/checkout?awaytop")}; await ${button(1)}.waitFor()` })).isError).toBe(false);
+  const ref = await framedRef("awaytop");
+  expect(ref).toBeDefined();
+  const was = lookups();
+  await hush.call("debug.holdArm", { ms: 600, lookup: true });
+  try {
+    const lost = await mcp.tool("approve", { task: "awaytop", summary: "Pay the fee in a frame on a page that moves on.", ref: ref!, wait_s: 30 });
+    expect(lookups()).toBe(was + 1);
+    expect(lost.text).toStartWith("approval_lost: the control you staged is no longer on its page, so take a new snapshot");
+    expect(lost.isError).toBe(true);
+  } finally {
+    await hush.call("debug.holdArm", { ms: 0 });
+  }
+  expect((await mcp.tool("execute", { task: "awaytop", code: "return page.url()" })).text.split("\n")[0]).toContain(fixtures.url("/hello"));
+  expect((await mcp.tool("task_end", { task: "awaytop" })).isError).toBe(false);
+});
+
+// WebKit can keep a page that leaves in its back-forward cache, and the stage has to be off it before it goes there.
+test("a staged page that leaves and comes back shows no outline and holds no stage", async () => {
+  await stagedThenLost("back", goto("/pay?flee"));
+  const back = await mcp.tool("execute", { task: "back", code: `await page.goBack(); await page.getByRole("button", { name: "Pay" }).waitFor(); return await page.evaluate(() => { const b = document.querySelector("button");
+    return [document.body.dataset.shown, b.style.outline || "none", b.hasAttribute("data-hush-stage")].join(" ") })` });
+  expect(back.text).toStartWith("value: fr none false\n");
+  expect((await mcp.tool("task_end", { task: "back" })).isError).toBe(false);
+});
+
+// The user's own click in a handoff starts on an allowed page, and the card shows whatever it opens.
+const inCard = async (name: string, path: string) => {
+  expect((await mcp.tool("task_start", { name, space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: name, code: `await page.goto(${JSON.stringify(fixtures.url(path))})` })).isError).toBe(false);
+  const call = mcp.tool("handoff", { task: name, message: signIn });
+  await hush.waitFor("the handoff", s => task(s, name)?.reason === "handoff");
+  await hush.call("debug.notification", { task: name });
+  const shown = await hush.waitFor("the card", s => task(s, name)?.shownInCard && task(s, name).pages[0].visibility === "visible");
+  const { x, y, w, h } = task(shown, name).card.frame;
+  return {
+    call, top: () => panel(name).click(x + w / 2, y + h / 4), bottom: () => panel(name).click(x + w / 2, y + h * 3 / 4),
+    done: async () => {
+      await panel(name).click(...center(task(await hush.state(), name).card.bar.done));
+      return await Promise.race([call, Bun.sleep(10_000).then(() => { throw new Error("Done never answered the handoff call") })]);
+    },
+  };
+};
+const refusals = (name: string) => readFileSync(join(hush.dir, "tasks", name, "log.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(l => l.event === "blocked").length;
+
+test("the user's sign-in in a handoff goes through a host the allow list leaves out, and the list holds again after Done", async () => {
+  const card = await inCard("away", "/oidc");
+  await card.top();
+  await hush.waitFor("the consent page", s => task(s, "away").pages[0].title === "Consent");
+  await card.top();
+  await hush.waitFor("the sign-in back", s => task(s, "away").pages[0].title === "In by tab");
+  expect(refusals("away")).toBe(0);
+  expect((await card.done()).text).toStartWith(`done: the user finished: ${signIn}\npage p1: In by tab`);
+  const refused = await mcp.tool("execute", { task: "away", code: `await page.goto("http://pay.test:${new URL(fixtures.url("/")).port}/consent")` });
+  expect(refused.text).toStartWith("blocked_origin: ");
+  expect((await mcp.tool("task_end", { task: "away" })).isError).toBe(false);
+});
+
+test("a sign-in window the user opens in a handoff shows in the card and its close brings the opener back", async () => {
+  const card = await inCard("window", "/oidc");
+  await card.bottom();
+  const opened = await hush.waitFor("the window", s => task(s, "window").pages.some((p: any) => p.title === "Consent" && p.visibility === "visible"));
+  expect(task(opened, "window").card.bar.pickerTitle).toBe("Page 2 of 2");
+  await card.bottom();
+  const back = await hush.waitFor("the opener", s => task(s, "window").pages.length === 1 && task(s, "window").pages[0].title === "In by window");
+  expect(task(back, "window")).toMatchObject({ shownInCard: true, pages: [{ visibility: "visible" }] });
+  expect(refusals("window")).toBe(0);
+  expect((await card.done()).isError).toBe(false);
+  expect((await mcp.tool("task_end", { task: "window" })).isError).toBe(false);
+});
+
+test("a file the user saves in a handoff lands in the user's Downloads and the agent hears its path", async () => {
+  const card = await inCard("codes", "/codes");
+  await card.top();
+  await hush.waitFor("the blob's file", s => s.downloads.rows.some((r: any) => r.name === "codes.txt"));
+  await card.bottom();
+  await hush.waitFor("the attachment", s => s.downloads.rows.some((r: any) => r.name === "handed.txt"));
+  const saved = join(hush.dir, "Downloads", "codes.txt");
+  expect(readFileSync(saved, "utf8")).toBe("one two\n");
+  const answer = await card.done();
+  expect(answer.text).toContain(`downloaded ${saved} from `);
+  expect(existsSync(join(hush.dir, "tasks", "codes", "downloads"))).toBe(false);
+  expect((await mcp.tool("task_end", { task: "codes" })).isError).toBe(false);
+});
+
+test("a click the user approves in the card stays on the allow list", async () => {
+  expect((await mcp.tool("task_start", { name: "kept", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "kept", code: `await page.goto(${JSON.stringify(fixtures.url("/oidc"))})` })).isError).toBe(false);
+  const ref = (await mcp.tool("snapshot", { task: "kept", full: true })).text.match(/button "same tab" \[ref=(e\d+)\]/)![1]!;
+  const call = mcp.tool("approve", { task: "kept", summary: send, ref });
+  await hush.waitFor("the approval", s => task(s, "kept")?.reason === "approval");
+  await hush.call("debug.notification", { task: "kept" });
+  const shown = await hush.waitFor("the card", s => task(s, "kept")?.shownInCard && task(s, "kept").pages[0].visibility === "visible");
+  const { x, y, w, h } = task(shown, "kept").card.frame;
+  await panel("kept").click(x + w / 2, y + h / 4);
+  expect((await call).text).toStartWith("approved: ");
+  const deadline = performance.now() + 5000;
+  while (refusals("kept") === 0 && performance.now() < deadline) await Bun.sleep(50);
+  expect(refusals("kept")).toBe(1);
+  expect(task(await hush.state(), "kept").pages[0].title).toBe("Oidc");
+  expect((await mcp.tool("task_end", { task: "kept" })).isError).toBe(false);
+});

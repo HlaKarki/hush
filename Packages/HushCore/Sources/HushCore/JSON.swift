@@ -1,0 +1,101 @@
+import Foundation
+
+public enum JSON: Sendable, Equatable {
+    case null
+    case bool(Bool)
+    case number(Double)
+    case string(String)
+    case array([JSON])
+    case object([String: JSON])
+
+    public subscript(key: String) -> JSON? {
+        if case .object(let o) = self { o[key] } else { nil }
+    }
+
+    public var string: String? {
+        if case .string(let s) = self { s } else { nil }
+    }
+
+    public var number: Double? {
+        if case .number(let n) = self { n } else { nil }
+    }
+
+    public var bool: Bool? {
+        if case .bool(let b) = self { b } else { nil }
+    }
+
+    public var array: [JSON]? {
+        if case .array(let a) = self { a } else { nil }
+    }
+}
+
+extension JSON: Codable {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { self = .null }
+        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
+        else if let n = try? c.decode(Double.self) { self = .number(n) }
+        else if let s = try? c.decode(String.self) { self = .string(s) }
+        else if let a = try? c.decode([JSON].self) { self = .array(a) }
+        else { self = .object(try c.decode([String: JSON].self)) }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .null: try c.encodeNil()
+        case .bool(let b): try c.encode(b)
+        case .number(let n): try c.encode(n)
+        case .string(let s): try c.encode(s)
+        case .array(let a): try c.encode(a)
+        case .object(let o): try c.encode(o)
+        }
+    }
+}
+
+extension JSON: ExpressibleByNilLiteral, ExpressibleByBooleanLiteral, ExpressibleByIntegerLiteral,
+    ExpressibleByFloatLiteral, ExpressibleByStringLiteral, ExpressibleByArrayLiteral, ExpressibleByDictionaryLiteral {
+    public init(nilLiteral: ()) { self = .null }
+    public init(booleanLiteral value: Bool) { self = .bool(value) }
+    public init(integerLiteral value: Int) { self = .number(Double(value)) }
+    public init(floatLiteral value: Double) { self = .number(value) }
+    public init(stringLiteral value: String) { self = .string(value) }
+    public init(arrayLiteral elements: JSON...) { self = .array(elements) }
+    public init(dictionaryLiteral elements: (String, JSON)...) {
+        self = .object(Dictionary(elements, uniquingKeysWith: { _, last in last }))
+    }
+}
+
+extension JSON {
+    private nonisolated(unsafe) static let dates = ISO8601DateFormatter()
+
+    // What a script's answer holds once WebKit has turned it into Foundation values. A kind it can't read goes to `other`, then to its description.
+    public init(any value: Any?, other: (Any) -> JSON? = { _ in nil }) {
+        switch value {
+        case nil, is NSNull: self = .null
+        case let number as NSNumber:
+            self = CFGetTypeID(number) == CFBooleanGetTypeID() ? .bool(number.boolValue) : .number(number.doubleValue)
+        case let string as String: self = .string(string)
+        case let date as Date: self = .string(Self.dates.string(from: date))
+        case let array as [Any]: self = .array(array.map { JSON(any: $0, other: other) })
+        case let object as [String: Any]: self = .object(object.mapValues { JSON(any: $0, other: other) })
+        default: self = other(value!) ?? .string(String(describing: value!))
+        }
+    }
+
+    public var foundation: Any {
+        switch self {
+        case .null: NSNull()
+        case .bool(let bool): bool
+        case .number(let number): number
+        case .string(let string): string
+        case .array(let array): array.map(\.foundation)
+        case .object(let object): object.mapValues(\.foundation)
+        }
+    }
+
+    public init(_ value: String?) { self = value.map(JSON.string) ?? .null }
+    public init(_ value: Double) { self = .number(value) }
+    public init(_ value: Int) { self = .number(Double(value)) }
+    public init(_ value: Bool) { self = .bool(value) }
+}

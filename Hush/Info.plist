@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>HushUpdateLayout</key>
+	<integer>2</integer>
+	<key>HushAgentDir</key>
+	<string>$(PROJECT_DIR)/agent</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Websites can use Bluetooth, for example to sign in with a passkey on your phone.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Websites can use your camera when you allow it, for example for video calls.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Websites can use your microphone when you allow it, for example for video calls.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Websites can use your location when you allow it, for example for maps.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Websites can use your location when you allow it, for example for maps.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Websites can use your location when you allow it, for example for maps.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Websites can reach devices on your local network, like a router page or a printer.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Hush saves the files you download to your Downloads folder.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Websites can open or save files on your Desktop when you choose them.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Websites can open or save files in Documents when you choose them.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Web site URL</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>http</string>
+				<string>https</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>NSUserActivityTypeBrowsingWeb</string>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>HTML document</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Default</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.html</string>
+				<string>public.xhtml</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

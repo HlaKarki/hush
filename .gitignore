@@ -1,0 +1,12 @@
+build/
+Hush.xcodeproj/
+DerivedData/
+.DS_Store
+verify/.build/
+verify/runs
+verify/runs.noindex/
+verify/node_modules/
+Packages/HushCore/.build/
+agent/node_modules/
+build-release-webkit/
+Config/Local.xcconfig

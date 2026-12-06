@@ -1,0 +1,125 @@
+#!/bin/zsh
+# Builds Hush in Release, runs the core scenarios against it, and installs it at /Applications/Hush.app. A running Hush gets
+# the build in its own update folder. --to <folder> takes the place of /Applications.
+set -euo pipefail
+cd "${0:A:h}/.."
+limit() { perl -e 'alarm shift; exec @ARGV' "$@" }
+lsr=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+to=/Applications
+case $# in
+  0) ;;
+  2) [[ $1 == --to ]] || { print "usage: scripts/install-webkit [--to <folder>]"; exit 2 }; to=$2 ;;
+  *) print "usage: scripts/install-webkit [--to <folder>]"; exit 2 ;;
+esac
+[[ -d $to ]] || { print "$to is not a folder"; exit 2 }
+
+# A link or a missing folder on the way would hide where a write lands, so a path resolves through its deepest folder that exists.
+resolve() {
+  local at=${1:a} rest=
+  while [[ ! -e $at ]]; do
+    [[ ! -L $at ]] || { print -u2 "$at is a link to nothing, so where a write through it lands is unknown"; return 1 }
+    rest=/$at:t$rest at=$at:h
+  done
+  at=${at:A}
+  print -r -- ${at%/}$rest
+}
+target=$(resolve $to/Hush.app)
+# Only the copy in /Applications may stage a build or reach Launch Services, so a copy elsewhere touches neither.
+own=$(resolve /Applications/Hush.app)
+# The support folder keeps its first name, Hush WebKit, so an install finds the data that is already there.
+update=$(resolve "$HOME/Library/Application Support/Hush WebKit/update")
+# An earlier Chromium build, Hush ArcCore, kept its app and data at these two, so nothing this script writes or removes may be one of
+# them, sit inside one or hold one.
+for kept in "$(resolve "/Applications/Hush ArcCore.app")" "$(resolve "$HOME/Library/Application Support/Hush")"; do
+  for dest in $target $update; do
+    # The disk ignores case, so the match does too.
+    if [[ ${(L)dest} == "${(L)kept}" || ${(L)dest} == "${(L)kept}"/* || ${(L)kept} == "${(L)dest}"/* ]]; then
+      print "$dest would touch $kept, which belongs to Hush ArcCore, so nothing was built or copied"; exit 1
+    fi
+  done
+done
+# Another app at the target is not this build, so the target is replaced only while it holds this build's id.
+refuse_if_taken() {
+  [[ -e $target ]] || return 0
+  local id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $target/Contents/Info.plist 2>/dev/null)
+  [[ $id == dev.hla.hush.webkit ]] && return 0
+  print "$target holds ${id:-no app}, not Hush, so nothing was copied"
+  exit 1
+}
+refuse_if_taken
+
+built=$PWD/build-release-webkit/Build/Products/Release/Hush.app
+logs=verify/.build/install-webkit
+mkdir -p $logs
+# The build and each scenario launch register the build copy under the same bundle id, so a link could open it instead.
+trap '$lsr -u $built 2>/dev/null' EXIT
+
+running() { scripts/hush-running $target }
+team() { codesign -dv $1 2>&1 | sed -n 's/^TeamIdentifier=//p' }
+# Replacing the bundle under a running Hush would crash the user's session, so only one that reads update/next.noindex stays open.
+refuse_if_stuck() {
+  if running && [[ $(/usr/libexec/PlistBuddy -c 'Print :HushUpdateLayout' $target/Contents/Info.plist 2>/dev/null) != 2 ]]; then
+    print "Hush is running from $target and is too old to update itself, quit it and run this again"; exit 1
+  fi
+}
+refuse_if_stuck
+
+print "== release build"
+xcodegen generate -q --use-cache
+if ! limit 900 xcodebuild -project Hush.xcodeproj -scheme HushWebKit -configuration Release -derivedDataPath build-release-webkit build -quiet >$logs/build.log 2>&1; then
+  grep -E 'error:' $logs/build.log | head -40
+  print "release build failed, full log at $logs/build.log"; exit 1
+fi
+grep -E 'warning:' $logs/build.log | sort -u | head -20 || true
+
+print "== scenarios against the release build"
+[[ -d verify/node_modules ]] || (cd verify && bun install --silent)
+# The installed app runs hush-agent from this checkout, so its packages must be here too.
+[[ -d agent/node_modules ]] || (cd agent && bun install --silent)
+(cd verify && HUSH_BUNDLE=$built limit 300 bun test --timeout 60000 \
+  ./scenarios/boot.test.ts ./scenarios/agent.test.ts ./scenarios/peek.test.ts ./scenarios/tabs.test.ts)
+
+print "== install"
+rev=$(git rev-parse --short HEAD)
+git diff --quiet HEAD || rev+="+dirty"
+# The build and scenarios take minutes, and the user may reopen or move a Hush in that time.
+refuse_if_taken
+refuse_if_stuck
+if running; then
+  [[ $target == $own ]] || { print "a Hush runs from $target, quit it and run this again"; exit 1 }
+  # hush-update takes a build only from the team that signed the running Hush, and a build signed ad hoc has no team.
+  if [[ $(team $built) == "not set" || $(team $built) != $(team $target) ]]; then
+    print "the Hush running from $target takes an update only from its own signing team, so quit it and run this again"; exit 1
+  fi
+  # Spotlight calls an app by its staging folder's name for about 2 s after the swap, so the build waits under the bundle's own
+  # name in a folder Spotlight skips.
+  staging=$update/staging.noindex next=$update/next.noindex copy=$update/staging.noindex/$target:t
+  rm -rf $staging $update/failed.noindex
+  mkdir -p $copy:h
+  ditto $built $copy
+  codesign --verify --deep --strict $copy
+  # Hush takes a build by moving next away, so an older build still waiting goes first.
+  rm -rf $next
+  mv $staging $next
+  print "staged $rev at $next, Hush restarts into it when the user is away"
+  print "Hush writes what it waits for to $update/status.json and the swap's result to $update/last.json"
+  exit 0
+fi
+# A build left waiting or refused would replace this one at the next quit or only take space, and a folder that was never made stays unmade.
+[[ $target != $own ]] || rm -rf $update/staging.noindex $update/failed.noindex $update/next.noindex
+rm -rf $target
+ditto $built $target
+# Icon Services keeps its drawings of a bundle until the bundle's date changes, so the build's old date would keep an old icon.
+touch $target
+codesign --verify --deep --strict $target
+# The harness unregisters the build copy after each scenario, so it may be gone already.
+$lsr -u $built 2>/dev/null || true
+if [[ $target != $own ]]; then
+  # A copy outside /Applications is only checked, so a link must never open it.
+  $lsr -u $target 2>/dev/null || true
+  print "checked $rev at $target"; exit 0
+fi
+$lsr -f $target
+copies=$($lsr -dump | awk '/^path:/ { sub(/^path: +/, ""); sub(/ \(0x[0-9a-f]+\)$/, ""); p = $0 } /^identifier:/ && $2 == "dev.hla.hush.webkit" { print p }' | sort -u)
+if [[ $copies != $target ]]; then print "Launch Services knows other copies of dev.hla.hush.webkit:\n$copies"; exit 1; fi
+print "installed $rev at $target"

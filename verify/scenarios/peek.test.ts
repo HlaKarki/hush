@@ -1,0 +1,286 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Hush, expectQuit } from "../lib/hush";
+import { serveFixtures } from "../lib/fixtures";
+import { Mcp } from "../lib/mcp";
+import { center } from "../lib/sidebar";
+
+// S18 Claude's page and pause: a running task shows in the Ask Claude panel's history dropdown, a click shows its page in
+// the card without taking focus, the user's click or keystroke in the page takes the task over until Hand back, and a task the user
+// holds never sleeps.
+const fixtures = serveFixtures();
+let hush: Hush;
+let mcp: Mcp;
+
+// Two idle intervals, so a task that should sleep would have.
+const idleMs = 1500;
+const twoIntervals = 2 * idleMs + 500;
+
+beforeAll(async () => {
+  hush = await Hush.launch("peek", { args: ["--hush-working-for", "0.8"] });
+  mcp = await Mcp.start(join(hush.dir, "control.sock"), { HUSH_AGENT_IDLE_MS: String(idleMs) });
+});
+
+afterAll(async () => {
+  fixtures.stop();
+  expect(await mcp.close()).toBe(0);
+  expect(mcp.stderr).toBe("");
+  const quit = await hush.quit();
+  expectQuit(quit);
+  hush.dropProfile();
+});
+
+const task = (s: any) => s.tasks.find((t: any) => t.name === "peek");
+const rows = (s: any) => s.answerCard.historyMenu?.groups.flatMap((g: any) => g.rows) ?? [];
+const panel = () => hush.panel("peek");
+const logged = () => readFileSync(join(hush.dir, "tasks", "peek", "log.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+
+async function peek() {
+  await panel().open();
+  return hush.waitFor("the card", s => task(s)?.shownInCard && task(s).card && task(s).pages.some((p: any) => p.shown && p.visibility === "visible"));
+}
+
+// The agent's idle clock runs on while the user holds a task, so a task could sleep the moment the user lets go. A call just
+// before Hand back restarts the clock, so the task stays awake for the next step. Hush refuses it while the user holds it.
+async function handBack() {
+  const s = await hush.state();
+  expect(task(s).card.bar.button).toBe("Hand back");
+  await mcp.tool("execute", { task: "peek", code: "return 1" });
+  await panel().click(...center(task(s).card.bar.buttonFrame));
+  await hush.waitFor("the task running", s => task(s)?.state === "running");
+  const bar = task(await hush.state()).card.bar;
+  await hush.click(...center(bar.backFrame));
+  return hush.waitFor("the task running and back in its tab", s => !task(s)?.shownInCard);
+}
+
+test("a started task is listed, a click shows its page without focus, and a shown task still runs and stays awake", async () => {
+  expect((await mcp.tool("task_start", { name: "peek", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "peek", doing: "Opening the form.",
+                                      code: `await page.goto(${JSON.stringify(fixtures.url("/form"))})` })).isError).toBe(false);
+  // Claude's row spins beside the Ask Claude icon and shows what the agent does while it calls, then both rest and the row stays.
+  const busy = await hush.waitFor("the line on the row", s => s.sidebar.claude?.rows[0]?.doing === "Opening the form");
+  expect(busy.sidebar.claude.rows).toMatchObject([{ task: "peek", title: "peek", working: true, spins: true, needsYou: false, shown: false }]);
+  expect(busy.toolbar.ask.spins).toBe(true);
+  expect(busy.toolbar.ask.label).toContain("peek is working");
+  await Bun.sleep(350);
+  await hush.capture("peek-working");
+  const rested = await hush.waitFor("the row at rest", s => s.sidebar.claude?.rows[0]?.working === false && !s.toolbar.ask.spins);
+  expect(rested.sidebar.claude.rows).toMatchObject([{ task: "peek", spins: false, doing: null }]);
+  // The rows live in the title's dropdown, and the panel stays open for the rest of the file.
+  await hush.key("e", "cmd");
+  await hush.waitFor("the panel open", s => s.answerCard.open);
+  const listed = await hush.chatList();
+  expect(rows(listed)).toHaveLength(1);
+  // A resting task keeps a still dot instead of a spinner.
+  expect(rows(listed)[0]).toMatchObject({ name: "peek", mark: "task", needsYou: false, spins: false });
+
+  const shown = await peek();
+  expect(task(shown)).toMatchObject({ key: false, claims: false, state: "running", shownInCard: true, card: { bar: { button: "Pause" } } });
+  expect(task(shown).card.frame.w).toBeGreaterThan(400);
+  // The page starts under the strip, and the toolbar and sidebar read Claude's page rather than the user's tab.
+  expect(task(shown).card.frame.y).toBe(task(shown).card.bar.frame.y + task(shown).card.bar.frame.h);
+  expect(shown.address).toContain("127.0.0.1");
+  expect(shown.addressEditable).toBe(false);
+  expect(shown.devBar.shown).toBe(false);
+  expect(shown.toolbar.back.enabled).toBe(true);
+  const tab = shown.tabs.general.active;
+  expect(shown.sidebar.rows.find((r: any) => r.id === tab)?.raised).toBe(false);
+  expect(shown.sidebar.claude.rows).toMatchObject([{ task: "peek", shown: true }]);
+  await panel().capture("peek");
+  expect(task(shown).card.bar.title).toBe("Claude's page");
+  const ran = await mcp.tool("execute", { task: "peek", doing: "Reading the form's title", code: "return await page.title()" });
+  expect(ran.text).toStartWith("value: Form");
+  // The strip over the task's page says what Claude does there while it works.
+  await hush.waitFor("the line on the strip", s => task(s)?.card.bar.title === "Reading the form's title");
+  await panel().capture("peek-doing");
+
+  await Bun.sleep(twoIntervals);
+  expect(task(await hush.state())).toMatchObject({ shownInCard: true, state: "running", card: { bar: { title: "Claude's page" } } });
+  // Only Claude's line gives way to the address, so the plain title stays whole in the narrowest window with the panel open.
+  const wide = (await hush.state()).window.frame;
+  await hush.call("debug.windowSize", { width: 640, height: wide.h });
+  // The panel holds the window wider than 640, so the window stops at its own least width.
+  const narrow = await hush.waitFor("the narrowest window", s => s.window.frame.w < wide.w);
+  expect(task(narrow).card.bar).toMatchObject({ title: "Claude's page", titleCut: false });
+  await hush.call("debug.windowSize", { width: wide.w, height: wide.h });
+  await hush.waitFor("the window back", s => s.window.frame.w === wide.w);
+  expect(logged().map(e => e.event)).not.toContain("suspended");
+});
+
+test("a click in the page takes the task over, the agent is refused until Hand back, and a held task stays awake", async () => {
+  const s = await hush.state();
+  await panel().click(...center(task(s).card.frame));
+  const paused = await hush.waitFor("the touch pause", s => task(s)?.state === "paused");
+  // The card is in the main window, so no panel or window can take the keyboard from the user.
+  expect(task(paused)).toMatchObject({ reason: "touched", key: false, card: { bar: { button: "Hand back" } } });
+  expect(paused.app.active).toBe(false);
+
+  const refused = await mcp.tool("execute", { task: "peek", code: "await page.evaluate(() => { document.title = 'ran' })" });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toStartWith("paused: the user took over task peek in Hush, so nothing ran.");
+  expect(refused.text).toContain("the user took over the task in Hush, so execute, dialog and task_end refuse");
+  const end = await mcp.tool("task_end", { task: "peek" });
+  expect(end.isError).toBe(true);
+  expect(end.text).toStartWith("paused:");
+  expect((await mcp.tool("task_list", {})).text).toStartWith("peek (general) paused, held here");
+
+  await Bun.sleep(twoIntervals);
+  expect(task(await hush.state()).pages[0].title).toBe("Form");
+
+  await handBack();
+  // The page goes back into the task's own window, where the agent's next read keeps it drawing.
+  await hush.waitFor("the page back in its window", s => task(s).pages.every((p: any) => p.host === "task"));
+  const after = await mcp.tool("execute", { task: "peek", code: "return 7" });
+  expect(after.text).toStartWith("value: 7");
+  expect(after.text).toContain("the user handed the task back");
+  expect(logged().map(e => e.event).filter(e => e === "paused" || e === "resumed")).toEqual(["paused", "resumed"]);
+});
+
+test("on Claude's page, Cmd+F is off, Cmd+R reloads the page and takes the task over, and Cmd+L goes back to the user's tab", async () => {
+  expect((await mcp.tool("execute", { task: "peek", code: "await page.evaluate(() => { document.title = 'marked' })" })).isError).toBe(false);
+  await peek();
+  await hush.waitFor("the agent's title", s => task(s).pages[0].title === "marked");
+
+  await panel().key("f", "cmd");
+  await panel().key("r", "cmd");
+  const reloaded = await hush.waitFor("the page reloaded", s => task(s).pages[0].title === "Form" && task(s).state === "paused");
+  expect(task(reloaded).reason).toBe("touched");
+  // Chromium hands a key the page didn't use back to the menu later, so the find bar is checked after the reload.
+  expect(reloaded.find.shown).toBe(false);
+
+  await panel().key("l", "cmd");
+  await hush.waitFor("the card gone and the address field focused", s => !task(s).shownInCard && s.responder.inAddress);
+  await hush.key("escape");
+  await peek();
+  await handBack();
+});
+
+test("a task with two pages gets a page picker in the strip, and picking a page shows it without taking the task over", async () => {
+  const opened = await mcp.tool("execute", { task: "peek", code: `const p = await context.newPage(); await p.goto(${JSON.stringify(fixtures.url("/second"))})` });
+  expect(opened.isError).toBe(false);
+  const shown = await peek();
+  expect(task(shown).pages.map((p: any) => [p.title, p.shown])).toEqual([["Form", false], ["Second", true]]);
+  expect(task(shown).card.bar).toMatchObject({ pickerTitle: "Page 2 of 2" });
+  await panel().capture("peek-picker");
+
+  await panel().menu(...center(task(shown).card.bar.pickerFrame), "Form");
+  const picked = await hush.waitFor("the first page in the card", s => task(s).pages[0].shown && task(s).pages[0].visibility === "visible");
+  expect(task(picked)).toMatchObject({ state: "running", card: { bar: { pickerTitle: "Page 1 of 2" } } });
+  // Going back to the tab lets go of the task too, so this call keeps it awake for the next test.
+  await mcp.tool("execute", { task: "peek", code: "return 1" });
+  await panel().key("w", "cmd");
+  const back = await hush.waitFor("the card gone", s => !task(s).shownInCard);
+  // Both pages are back in the task window, hidden, so a keep of the picker leaves nothing behind in the card.
+  expect(task(back).pages.map((p: any) => p.host)).toEqual(["task", "task"]);
+});
+
+test("a task's navigation follows in the strip and toolbar, and a second task replaces the first without losing the card", async () => {
+  expect((await mcp.tool("task_start", { name: "switch-a", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "switch-a", code: `await page.goto(${JSON.stringify(fixtures.url("/form"))})` })).isError).toBe(false);
+  expect((await mcp.tool("task_start", { name: "switch-b", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "switch-b", code: `await page.goto(${JSON.stringify(fixtures.url("/second"))})` })).isError).toBe(false);
+  const before = await hush.state();
+  const tabs = before.tabs.general.open.length;
+  const tabURL = before.page?.url;
+
+  await hush.call("debug.claudePage", { task: "switch-a" });
+  await hush.waitFor("task A in the card", s => s.tasks.find((t: any) => t.name === "switch-a")?.shownInCard === true);
+  await hush.call("debug.claudePage", { task: "switch-b" });
+  const b = await hush.waitFor("task B in the card", s => s.tasks.find((t: any) => t.name === "switch-b")?.shownInCard === true);
+  expect(b.tasks.find((t: any) => t.name === "switch-a")).toMatchObject({ shownInCard: false, card: null });
+  // A link followed under the user moves the strip's address and the toolbar with it.
+  expect((await mcp.tool("execute", { task: "switch-b", code: `await page.goto(${JSON.stringify(fixtures.url("/hello"))})` })).isError).toBe(false);
+  const nav = await hush.waitFor("the strip's new address", s => s.tasks.find((t: any) => t.name === "switch-b")?.card?.bar.address.endsWith("/hello"));
+  expect(nav.address).toContain("127.0.0.1");
+  // Cmd+W leaves B's page rather than closing the user's tab.
+  await hush.key("w", "cmd");
+  const out = await hush.waitFor("B's page gone", s => s.tasks.find((t: any) => t.name === "switch-b")?.shownInCard === false);
+  expect(out.tabs.general.open).toHaveLength(tabs);
+  expect(out.page?.url).toBe(tabURL);
+
+  // The hidden task window refuses no menu, and the user's own right click on the card page shows the page menu.
+  await hush.call("debug.claudePage", { task: "switch-b" });
+  const shown = await hush.waitFor("B back in the card", s => s.tasks.find((t: any) => t.name === "switch-b")?.shownInCard === true);
+  await hush.click(...center(shown.tasks.find((t: any) => t.name === "switch-b").card.frame), "right");
+  const menu = await hush.waitFor("the page menu", s => s.pageMenu != null && s.pageMenu.items.length > 0);
+  expect(menu.pageMenu.items).toContain("Reload");
+  expect(menu.pageMenu.items).not.toContain("Inspect");
+  // The user's right click took B over, so Hand back before the task ends.
+  await hush.click(...center(menu.tasks.find((t: any) => t.name === "switch-b").card.bar.buttonFrame));
+  await hush.waitFor("B running again", s => s.tasks.find((t: any) => t.name === "switch-b")?.state === "running");
+  expect((await mcp.tool("task_end", { task: "switch-a" })).text).toBe("ended switch-a");
+  expect((await mcp.tool("task_end", { task: "switch-b" })).text).toBe("ended switch-b");
+});
+
+test("a task's last page closing leaves the card and restores the user's tab", async () => {
+  expect((await mcp.tool("task_start", { name: "closing", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "closing", code: `await page.goto(${JSON.stringify(fixtures.url("/form"))})` })).isError).toBe(false);
+  await hush.call("debug.claudePage", { task: "closing" });
+  await hush.waitFor("the last page in the card", s => s.tasks.find((t: any) => t.name === "closing")?.shownInCard === true);
+  await hush.call("debug.kill", { task: "closing" });
+  const gone = await hush.waitFor("the card gone with its last page", s => s.tasks.find((t: any) => t.name === "closing")?.shownInCard === false
+    && s.tasks.find((t: any) => t.name === "closing")?.pages.length === 0);
+  expect(gone.page?.url).not.toBe(fixtures.url("/form"));
+  expect((await mcp.tool("task_end", { task: "closing" })).text).toBe("ended closing");
+});
+
+test("Pause in the strip isn't a touch, a keystroke in the page is, and after Hand back the task sleeps", async () => {
+  await peek();
+  const bar = task(await hush.state()).card.bar;
+  await panel().click(...center(bar.buttonFrame));
+  expect(task(await hush.waitFor("the strip pause", s => task(s)?.state === "paused"))).toMatchObject({ reason: "user", shownInCard: true });
+  const paused = await hush.chatList();
+  expect(rows(paused)[0]).toMatchObject({ name: "peek", mark: "paused", spins: false });
+  await hush.capture("peek-paused-row");
+  await hush.key("escape");
+  await hush.waitFor("the dropdown closed", s => s.answerCard.historyMenu === null);
+  await handBack();
+
+  await peek();
+  await panel().key("a");
+  expect(task(await hush.waitFor("the key pause", s => task(s)?.state === "paused")).reason).toBe("touched");
+  await handBack();
+
+  const gone = await hush.waitFor("the task asleep", s => !task(s), twoIntervals + 3000);
+  expect(logged().at(-1)).toMatchObject({ event: "suspended", reason: "idle" });
+});
+
+// WebKit has no browser session, but each page Hush makes takes the next number, so a marker page before and after shows any made between.
+async function numbered() {
+  const loose = (s: any): number[] => s.pages.filter((p: any) => p.tab === null).map((p: any) => p.id);
+  const mark = async () => {
+    const had = loose(await hush.state());
+    await hush.call("task.start", { name: "mark", space: "general", allow: ["127.0.0.1"] });
+    const made = (s: any) => loose(s).filter(id => !had.includes(id));
+    const [id] = made(await hush.waitFor("the marker's page", s => made(s).length === 1));
+    await hush.call("task.end", { name: "mark" });
+    await hush.waitFor("the marker's page gone", s => !loose(s).includes(id!));
+    return id!;
+  };
+  const before = await mark();
+  return async () => Array.from({ length: await mark() - before - 1 }, (_, i) => `page ${before + 1 + i}`);
+}
+
+test("task_end ends the sleeping task without loading its pages, and a later task_start starts it fresh", async () => {
+  const taskFile = () => JSON.parse(readFileSync(join(hush.dir, "tasks", "peek", "task.json"), "utf8"));
+  expect(taskFile()).toMatchObject({ state: "suspended", pages: [fixtures.url("/form"), fixtures.url("/second")] });
+  const pages = (await hush.state()).counts.pages;
+  // A woken task's pages can open and close inside the call, so this counts every page made meanwhile.
+  const made = await numbered();
+  const ended = await mcp.tool("task_end", { task: "peek" });
+  expect(ended).toMatchObject({ isError: false, text: "ended peek" });
+  expect(await made()).toEqual([]);
+  expect((await hush.state()).counts.pages).toBe(pages);
+  expect(taskFile()).toMatchObject({ state: "ended", pages: [] });
+  expect(logged().slice(-2).map(e => e.event)).toEqual(["suspended", "ended"]);
+  const listed = (await mcp.tool("task_list", {})).text.split("\n");
+  // The card checks' own tasks and WebKit's marker task leave records, so their lines drop out here.
+  expect(listed.filter(l => !/^(mark|switch-|closing)/.test(l))).toEqual(["peek (general) ended"]);
+
+  const fresh = await mcp.tool("task_start", { name: "peek", space: "general", allow: ["127.0.0.1"] });
+  expect(fresh.text).toStartWith("task peek in general, started");
+  expect(fresh.text).toContain("about:blank");
+  expect(fresh.text).not.toContain("/form");
+  expect((await mcp.tool("task_end", { task: "peek" })).text).toBe("ended peek");
+});

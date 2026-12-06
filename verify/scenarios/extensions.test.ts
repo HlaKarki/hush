@@ -1,0 +1,1884 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Page } from "playwright";
+import { chromeID, crx2, crx3, packKey, zipFolder } from "../lib/crx";
+import { Hush, expectQuit, macprobe, runDir } from "../lib/hush";
+import { serveFixtures } from "../lib/fixtures";
+import { center, row } from "../lib/sidebar";
+
+// S33 extensions: an extension's icon shows under the address field, its popup opens under the icon and closes the
+// way Chrome's does, Unpin moves it into the puzzle menu, an optional permission asks on the shown tab, and removing
+// it asks the user first. Its key opens its popup once Hush's menu and the page pass the key on. An Add or Remove ask has an All Spaces switch, and a shared extension reaches each Space when
+// the user shares it or when the Space's profile loads. The Web Store's Add button
+// needs the network, so the fixture goes in unpacked. The extension
+// reaches a desktop app's helper through the manifest the app left in Chrome's folder.
+const fixtures = serveFixtures();
+// WebKit has no extension page of its own, so Hush serves its list at its own address.
+const listPage = "hush://extensions";
+const folder = join(import.meta.dir, "../lib/extension");
+// The engine reads helper manifests from Chrome's folder in the home folder, so the instance gets a home of its own.
+const home = join(runDir, "home");
+const hosts = join(home, "Library/Application Support/Google/Chrome/NativeMessagingHosts");
+let hush: Hush;
+let id = "";
+let manager: Page;
+
+// A test instance never reaches the Chrome Web Store, so this server answers in its place: a redirect to a packed file
+// the way Google answers, or whatever a test sets for an id.
+type StoreAnswer = { file: string } | { status: number } | { body: string } | { redirect: string };
+const storeAnswers = new Map<string, StoreAnswer>();
+const storeAsks: { query: URLSearchParams; agent: string | null; cookie: string | null }[] = [];
+// The update check, answered the way Google answers it: a newer version by its number, no update, or an id it doesn't know.
+const storeVersions = new Map<string, string>();
+const updateAsks: { asked: string[]; agent: string | null; cookie: string | null }[] = [];
+let updateStatus = 200;
+const updateAnswer = (asked: string[]) => {
+  const apps = asked.map(x => {
+    const [, id, held] = /^id=([a-p]{32})&v=([0-9.]+)&uc$/.exec(x) ?? [];
+    const version = storeVersions.get(id ?? "");
+    if (!version) return `<app appid="${id}" status="error-unknownApplication"/>`;
+    const check = version === held ? `status="noupdate"`
+      : `codebase="https://example.invalid/never/${id}.crx" hash_sha256="0" protected="0" size="1" status="ok" version="${version}"`;
+    return `<app appid="${id}" cohort="1::" cohortname="" status="ok"><updatecheck _esbAllowlist="true" ${check}/></app>`;
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?><gupdate xmlns="http://www.google.com/update2/response" protocol="2.0" server="prod">`
+    + `<daystart elapsed_days="7264" elapsed_seconds="100"/>${apps.join("")}</gupdate>`;
+};
+// The page names every key it hears in its title and keeps the first Cmd+Shift+Y for itself, so a test reads who got each key.
+const keysPage = `<!doctype html><title>Keys</title><p>keys<script>
+let kept = false;
+const heard = [];
+addEventListener("keydown", e => {
+  if (["Shift", "Alt", "Meta", "Control"].includes(e.key)) return;
+  const name = (e.metaKey ? "cmd+" : "") + (e.altKey ? "opt+" : "") + (e.shiftKey ? "shift+" : "") + e.code;
+  if (name === "cmd+shift+KeyY" && !kept) { kept = true; e.preventDefault(); heard.push(name + " kept"); } else heard.push(name);
+  document.title = "Keys " + heard.join(",");
+});
+requestAnimationFrame(() => requestAnimationFrame(() => { document.title = "Keys ready"; }));
+</script>`;
+// The fixture's content script puts a frame of the extension's own page here, and the page's title says what the frame told it.
+const framedPage = `<!doctype html><title>Framed</title><p>framed<script>addEventListener("message", e => { document.title = "Framed " + e.data; });</script>`;
+const store = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith("/files/")) return new Response(Bun.file(decodeURIComponent(url.pathname.slice(7))), { headers: { "content-type": "application/x-chrome-extension" } });
+    // The store's item pages, which a test instance takes for the real ones under its own store's address.
+    if (url.pathname.startsWith("/store/detail/")) {
+      return new Response(`<!doctype html><title>${url.pathname.split("/")[3]}, a stand-in store page</title><h1>A stand-in store page</h1>`,
+        { headers: { "content-type": "text/html" } });
+    }
+    if (url.pathname === "/keys") return new Response(keysPage, { headers: { "content-type": "text/html" } });
+    if (url.pathname === "/framed") return new Response(framedPage, { headers: { "content-type": "text/html" } });
+    if (url.pathname !== "/store/crx") return new Response("no such page", { status: 500 });
+    if (url.searchParams.get("response") === "updatecheck") {
+      const asked = url.searchParams.getAll("x");
+      updateAsks.push({ asked, agent: request.headers.get("user-agent"), cookie: request.headers.get("cookie") });
+      if (updateStatus !== 200) return new Response(null, { status: updateStatus });
+      return new Response(updateAnswer(asked), { headers: { "content-type": "text/xml" } });
+    }
+    storeAsks.push({ query: url.searchParams, agent: request.headers.get("user-agent"), cookie: request.headers.get("cookie") });
+    const answer = storeAnswers.get(/^id=([a-p]{32})&uc$/.exec(url.searchParams.get("x") ?? "")?.[1] ?? "");
+    if (!answer) return new Response("<html>no such extension</html>", { status: 404, headers: { "content-type": "text/html" } });
+    if ("status" in answer) return new Response(null, { status: answer.status });
+    if ("body" in answer) return new Response(answer.body, { headers: { "content-type": "text/html" } });
+    return Response.redirect("redirect" in answer ? answer.redirect : `${url.origin}/files/${encodeURIComponent(answer.file)}`, 302);
+  },
+});
+// One mapped host keeps every other host off WebKit's local proxy, so only an extension page's ask for that host reaches it.
+const launchArgs = ["--hush-url", fixtures.url("/hello"), "--hush-store", `http://127.0.0.1:${store.port}/store/`,
+  "--host-resolver-rules=MAP ext-map.test 127.0.0.1"];
+
+beforeAll(async () => {
+  // Every run on one run folder shares this home, so an earlier build's extension data there can't pass for this run's.
+  rmSync(join(home, "Library/WebKit"), { recursive: true, force: true });
+  mkdirSync(hosts, { recursive: true });
+  hush = await Hush.launch("extensions", { args: launchArgs, env: { CFFIXED_USER_HOME: home } });
+  await hush.waitFor("the start page", s => s.page?.title === "Hello" && !s.page.loading);
+});
+
+afterAll(async () => {
+  fixtures.stop();
+  void store.stop(true);
+  const quit = await hush.quit();
+  expectQuit(quit);
+  hush.dropProfile();
+});
+
+const action = (s: any) => s.extensions.actions.find((a: any) => a.id === id);
+const closes = () => hush.log().match(/extension popup closed: [a-z ]+/g) ?? [];
+
+// WebKit has no chrome.management or Developer mode, so Hush's own extension list answers what Chromium's page does.
+const list = (verb: string) => manager.evaluate(([verb, id]) =>
+  (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb, id }), [verb, id]);
+// The uninstall call waits for the user's answer, so a test doesn't wait on it.
+const remove = () => void list("remove");
+const granted = (): Promise<string[]> => list("permissions");
+// WebKit knows no bookmarks or topSites permission, so the popup's c key and the pop-up window ask for ones it has.
+const optional = {
+  key: "c", popup: "clipboardWrite", popupLine: "Modify data you copy and paste",
+  window: "webNavigation", windowLine: "Read your browsing history",
+};
+const askToAdd = () => hush.call("debug.extensionAsk", { path: folder, name: "Hush Verify" });
+const shares = () => JSON.parse(readFileSync(join(hush.dir, "extensions.json"), "utf8"));
+const until = async (what: string, test: () => boolean | Promise<boolean>) => {
+  for (let i = 0; i < 80; i++) {
+    if (await test()) return;
+    await Bun.sleep(100);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+};
+// Reading a Space's extensions loads its profile, the way opening the Space does.
+const has = async (space: string) => (await hush.call("debug.extensions", { space })).list.some((e: any) => e.id === id);
+// WebKit keeps a profile's data for an extension in a folder named by its id beside the profile's store.
+const dataOf = (space: string) => join(hush.dir, "User Data", JSON.parse(readFileSync(join(hush.dir, "spaces.json"), "utf8")).spaces.find((s: any) => s.id === space).profile, "WebExtensions", id);
+const spaceHas = (space: string, want: boolean) => until(`${space} ${want ? "to get" : "to lose"} the extension`, async () => await has(space) === want);
+
+// The popup's field takes focus a moment after the popup shows, so this waits for the title the fixture sets then.
+const openPopup = async (click: () => Promise<unknown>) => {
+  await click();
+  return hush.waitFor("the popup", s => s.extensions.popup?.id === id && s.extensions.popup.size.w === 220 && s.extensions.popup.focused
+    && s.extensions.popup.title === "Ready");
+};
+
+test("an unpacked extension shows its icon in the row, and its content script runs in the user's tabs", async () => {
+  await hush.newTab(listPage);
+  manager = await hush.waitForPage(listPage, p => p.url().includes("://extensions"), 8000);
+  await manager.waitForLoadState();
+  await hush.waitFor("the list at its own address", s => s.page?.url === listPage && s.address === listPage);
+  // The engine trapped on a folder named through a link, so the fixture goes in through one.
+  const linked = join(runDir, "extension-link");
+  rmSync(linked, { force: true });
+  symlinkSync(folder, linked);
+  const installed = await hush.call("debug.extension", { path: linked });
+  expect(installed.ok).toBe(true);
+  id = installed.id;
+  expect(await has("general")).toBe(true);
+  const shown = await hush.waitFor("the icon", s => action(s)?.shown);
+  expect(action(shown)).toMatchObject({ name: "Hush Verify Action", tooltip: "Hush Verify Action", pinned: 0, enabled: true, icon: true });
+  // The icons sit in the toolbar between the address and Ask Claude.
+  const bar = shown.extensions.bar, tools = shown.toolbar;
+  expect(bar).toEqual({ x: tools.ask.frame.x - 6 - 28, y: 7, w: 28, h: 32 });
+  expect(tools.pill.x + tools.pill.w).toBe(bar.x - 6);
+  expect(action(shown).frame).toEqual({ x: bar.x, y: 9, w: 28, h: 28 });
+  expect(shown.extensions.more).toBeNull();
+
+  await hush.newTab(fixtures.url("/second"));
+  const second = await hush.waitForPage("the second page", p => p.url().endsWith("/second"));
+  await second.waitForFunction(() => document.documentElement.dataset.hushExt === "ran");
+  await hush.capture("extension-row");
+});
+
+test("an extension's own page in a frame over a site loads, draws, takes a click and reaches the worker", async () => {
+  await hush.newTab(`http://127.0.0.1:${store.port}/framed`);
+  const s = await hush.waitFor("the frame drawn", s => s.page?.title?.startsWith("Framed ") && !s.page.loading, 8000);
+  expect(s.page.title).toBe("Framed drawn");
+  const shot = await hush.capture("extension-frame");
+  const k = readFileSync(shot).readUInt32BE(16) / s.window.frame.w, pane = s.panes[0].frame;
+  const at = (x: number, y: number): number[] => macprobe("pixel", shot, String(Math.round((pane.x + x) * k)), String(Math.round((pane.y + y) * k))).rgb;
+  // The capture's color profile moves the frame's rgb(0, 170, 110) to about 0, 181, 129, so the check reads a green over a white page.
+  const green = ([r, g, b]: number[]) => r < 60 && g > 140 && g - b > 30;
+  // The frame sits 40 pt in from the page's top left, 200 by 120, so its middle is 140, 100 and the page shows at 300, 100.
+  const inside = at(140, 100), outside = at(300, 100);
+  expect({ inside, green: green(inside) }).toMatchObject({ green: true });
+  expect({ outside, green: green(outside) }).toMatchObject({ green: false });
+  await hush.click(pane.x + 140, pane.y + 100);
+  await hush.waitFor("the worker's answer", s => s.page?.title === "Framed clicked pong" || s.page?.title?.startsWith("Framed failed"), 8000)
+    .catch(() => {});
+  expect((await hush.state()).page.title).toBe("Framed clicked pong");
+  await hush.key("w", "cmd");
+});
+
+test("the popup opens under its icon with focus, and its icon, a page click and its own close each close it", async () => {
+  const icon = () => hush.state().then(s => center(action(s).frame));
+  const opened = await openPopup(async () => hush.click(...(await icon())));
+  const frame = action(opened).frame;
+  expect(opened.extensions.popup).toMatchObject({ url: `chrome-extension://${id}/popup.html`, size: { w: 220, h: 120 } });
+  // The icon is near the window's right edge, so the popup hangs from the icon's right edge.
+  expect(opened.extensions.popup.frame).toMatchObject({ x: frame.x + frame.w - 220, w: 220, h: 120 });
+  expect(opened.extensions.popup.frame.y).toBeGreaterThan(frame.y + frame.h);
+  expect(action(opened).lit).toBe(true);
+  await hush.type("hi");
+  await hush.waitFor("typed keys in the popup", s => s.extensions.popup?.title === "hi");
+  const read = await hush.call("debug.eval", { popup: true, js: "return [location.href, document.title]" });
+  await hush.capture("extension-popup");
+
+  await hush.click(...(await icon()));
+  await hush.waitFor("the popup gone", s => s.extensions.popup === null && !action(s).lit);
+  await openPopup(async () => hush.click(...(await icon())));
+  await Bun.sleep(2000);
+  expect((await hush.state()).extensions.popup?.id).toBe(id);
+
+  const card = (await hush.state()).sidebar.card;
+  await hush.click(card.x + card.w / 2, card.y + card.h / 2);
+  const clicked = await hush.waitFor("the popup gone", s => s.extensions.popup === null);
+  expect(clicked.responder.inPage).toBe(true);
+
+  await openPopup(async () => hush.click(...(await icon())));
+  await hush.type("x");
+  const closed = await hush.waitFor("the popup closed itself", s => s.extensions.popup === null);
+  expect(closed.responder.inPage).toBe(true);
+  expect(closes()).toEqual(["extension popup closed: same icon", "extension popup closed: click outside",
+    "extension popup closed: the popup closed itself"]);
+  // The read is checked once the popup has closed, so a wrong read leaves no popup open for the next test.
+  expect(read.value).toEqual([`chrome-extension://${id}/popup.html`, "hi"]);
+});
+
+test("Manage opens its page, Unpin moves it into the puzzle menu, and the puzzle menu runs it", async () => {
+  const pinned = await hush.state();
+  await hush.menu(...center(action(pinned).frame), "Manage Extension");
+  await hush.waitFor("its page", s => s.page?.url?.includes(`extensions/?id=${id}`));
+  await hush.key("w", "cmd");
+
+  await hush.menu(...center(action(pinned).frame), "Unpin");
+  const unpinned = await hush.waitFor("the icon in the puzzle menu", s => action(s)?.pinned === null && s.extensions.more);
+  expect(action(unpinned).shown).toBe(false);
+  const items = await hush.call("debug.menu", { x: center(unpinned.extensions.more)[0], y: center(unpinned.extensions.more)[1], title: "Hush Verify Action" });
+  // Hush loaded this one from a folder it knows, so the menu can share it with the other Spaces.
+  expect(items.items).toEqual(["Hush Verify Action", "", "All Spaces", "Manage Extensions"]);
+  // The popup's size comes after its first frame, so the wait takes the placed one.
+  const opened = await hush.waitFor("the popup", s => s.extensions.popup?.id === id && s.extensions.popup.focused && s.extensions.popup.frame.w === 220);
+  expect(opened.extensions.popup.frame.x).toBe(unpinned.extensions.more.x + unpinned.extensions.more.w - 220);
+  await hush.key("escape");
+  await hush.waitFor("the popup gone", s => s.extensions.popup === null);
+  expect(closes().at(-1)).toBe("extension popup closed: escape");
+});
+
+test("another Space shows its own empty row and closes the popup", async () => {
+  const more = center((await hush.state()).extensions.more);
+  await hush.menu(...more, "Hush Verify Action");
+  await hush.waitFor("the popup", s => s.extensions.popup?.id === id);
+  await hush.key("2", "ctrl");
+  const campus = await hush.waitFor("Campus", s => s.space === "campus" && s.extensions.popup === null);
+  expect(campus.extensions.bar).toBeNull();
+  expect(campus.extensions.actions).toEqual([]);
+  await hush.key("1", "ctrl");
+  await hush.waitFor("General's row back", s => s.space === "general" && action(s) && s.extensions.more);
+  expect(closes().at(-1)).toBe("extension popup closed: space switch");
+});
+
+test("a tab's load reaches an extension's tabs.onUpdated as loading and then complete", async () => {
+  const started = await hush.call("task.start", { name: "updates", space: "general", allow: ["*"] });
+  const agent = await hush.pageFor(started.targetIDs[0]);
+  await agent.goto(`chrome-extension://${id}/popup.html`);
+  await agent.evaluate(() => {
+    const seen: [number, string][] = (globalThis as any).seen = [];
+    (globalThis as any).chrome.tabs.onUpdated.addListener((tab: number, change: any) => { if (change.status) seen.push([tab, change.status]); });
+  });
+  await hush.newTab(fixtures.url("/second") + "?updates");
+  const statuses = async () => {
+    const seen: [number, string][] = await agent.evaluate(() => (globalThis as any).seen);
+    const tab = seen.find(([, status]) => status === "complete")?.[0];
+    return seen.filter(([of]) => of === tab).map(([, status]) => status);
+  };
+  // A missed update fails here alone, so the task and the tab go either way and the later tests start as they would.
+  try {
+    await until("the load's complete", async () => (await statuses()).includes("complete"));
+    const heard = await statuses();
+    expect([heard[0], heard.at(-1)]).toEqual(["loading", "complete"]);
+  } finally {
+    await hush.call("task.end", { name: "updates" });
+    await hush.key("w", "cmd");
+    await hush.waitFor("the tab closed", s => !s.tabs.general.open.some((t: any) => t.url?.endsWith("?updates")));
+  }
+});
+
+test("an optional permission asks on the shown tab, and Allow grants it after the click closes the popup", async () => {
+  const request = `new Promise(done => chrome.permissions.request({ permissions: ['${optional.popup}'] }, done))`;
+  const state = await hush.state();
+  const plain = state.tabs.general.open.find((t: any) => t.url?.endsWith("/second"));
+  await hush.click(...center(row(state, plain.id).frame));
+  await hush.waitFor("a plain page in front", s => s.page?.url?.endsWith("/second") && s.engineFront === "general");
+
+  // The engine can name the user's window for a task page's ask, so this checks the ask is turned down anyway.
+  const started = await hush.call("task.start", { name: "asker", space: "general", allow: ["*"] });
+  const agent = await hush.pageFor(started.targetIDs[0]);
+  await agent.goto(`chrome-extension://${id}/popup.html`);
+  expect(await agent.evaluate(request)).toBe(false);
+  expect((await hush.state()).permission).toBeNull();
+  expect(hush.log()).toContain("extension permission ask from Hush Verify turned down: the user isn't in the extension");
+  // cookies warns for nothing in Chrome's rules, so the engine grants it with no ask, even to a task page.
+  const cookies = (call: string) => agent.evaluate(`new Promise(done => chrome.permissions.${call}({ permissions: ['cookies'] }, done))`);
+  expect(await cookies("request")).toBe(true);
+  expect((await hush.state()).permission).toBeNull();
+  expect(await cookies("remove")).toBe(true);
+  // The Space's browser sits on a window that never shows, so this checks an extension still reads the window the user sees as the focused one.
+  const seen = await agent.evaluate("chrome.windows.getLastFocused().then(w => ({ focused: w.focused, size: [w.width, w.height] }))");
+  expect(seen).toEqual({ focused: true, size: [state.window.frame.w, state.window.frame.h] });
+  await hush.call("task.end", { name: "asker" });
+
+  const ask = async () => {
+    await openPopup(async () => hush.menu(...center((await hush.state()).extensions.more), "Hush Verify Action"));
+    await hush.type(optional.key);
+    return hush.waitFor("the permission prompt", s => s.permission !== null);
+  };
+  // The extension asks from its own popup, so a click the user just made in the page doesn't pull the prompt off the top left.
+  const page = (await hush.state()).sidebar.card;
+  await hush.click(page.x + page.w - 40, page.y + page.h - 40);
+  const asked = await ask();
+  expect(asked.permission).toMatchObject({ title: "“Hush Verify” wants to", lines: [optional.popupLine],
+    buttons: ["Don't Allow", "Allow"] });
+  expect([asked.permission.frame.x - page.x, asked.permission.frame.y - page.y]).toEqual([10, 10]);
+  await hush.capture("extension-grant");
+  await hush.click(...center(asked.permission.deny));
+  await hush.waitFor("the prompt and popup gone", s => s.permission === null && s.extensions.popup === null);
+  expect(await granted()).toEqual(["nativeMessaging"]);
+
+  const again = await ask();
+  await hush.click(...center(again.permission.allow));
+  await hush.waitFor("the prompt and popup gone", s => s.permission === null && s.extensions.popup === null);
+  const end = performance.now() + 3000;
+  while ((await granted()).length < 2 && performance.now() < end) await Bun.sleep(50);
+  expect((await granted()).sort()).toEqual([optional.popup, "nativeMessaging"].sort());
+  expect(hush.log()).toContain("extension not granted: Hush Verify");
+  expect(hush.log()).toContain("extension granted: Hush Verify");
+});
+
+test("an ask from the extension's own pop-up window shows in that window, and Allow grants it", async () => {
+  await openPopup(async () => hush.menu(...center((await hush.state()).extensions.more), "Hush Verify Action"));
+  await hush.type("w");
+  const out = await hush.waitFor("the extension's pop-up window", s => s.popups.length === 1 && s.extensions.popup === null);
+  const popout = await hush.waitForPage("the pop-up window's page", p => p.url().endsWith("popup.html?out"));
+  // lsof can miss a short connection, so the proxy's own log line is what shows an extension page's request went through it.
+  const port = new URL(fixtures.url("/")).port;
+  const mapped = () => [...hush.log().matchAll(/ hostmap: (.*)$/gm)].map(m => m[1]);
+  const before = mapped().length;
+  const sent = await popout.evaluate(url => fetch(url, { mode: "no-cors" }).then(() => "sent", () => "failed"), `http://ext-map.test:${port}/hello`);
+  expect(sent).toBe("sent");
+  expect(mapped().slice(before)).toContain(`ext-map.test:${port}`);
+  // The line holds the host and port alone, so no path or query ever reaches hush.log.
+  expect(mapped().every(line => /^[a-z0-9.-]+:\d+$/.test(line!))).toBe(true);
+  const request = () => popout.evaluate(permission => new Promise(done =>
+    (globalThis as any).chrome.permissions.request({ permissions: [permission] }, done)), optional.window);
+  const prompt = (s: any) => s.popups[0]?.permission;
+  const click = (frame: any) => hush.popup().click(...center(frame));
+
+  // The engine names the window the user used last, so a click puts the user in the pop-up window as the Continue click did.
+  await hush.popup().click(200, 100);
+  let answer = request();
+  const asked = await hush.waitFor("the prompt in the pop-up window", s => prompt(s));
+  expect(asked.permission).toBeNull();
+  expect(prompt(asked)).toMatchObject({ title: "“Hush Verify” wants to", lines: [optional.windowLine],
+    buttons: ["Don't Allow", "Allow"] });
+  // The window opened smaller than the prompt, so it grew to hold the prompt with its 10 pt margin.
+  const { frame } = prompt(asked);
+  expect([frame.x, frame.y]).toEqual([10, 10]);
+  expect(asked.popups[0].size.w).toBeGreaterThan(out.popups[0].size.w);
+  expect(asked.popups[0].size.w).toBeGreaterThanOrEqual(frame.x + frame.w + 10);
+  expect(asked.popups[0].size.h).toBeGreaterThanOrEqual(frame.y + frame.h + 10);
+  await hush.popup().capture("popout-grant");
+  await click(prompt(asked).deny);
+  expect(await answer).toBe(false);
+  await hush.waitFor("the prompt gone", s => !prompt(s));
+
+  answer = request();
+  const again = await hush.waitFor("the prompt again", s => prompt(s));
+  await click(prompt(again).allow);
+  expect(await answer).toBe(true);
+  expect(await granted()).toContain(optional.window);
+  await popout.evaluate(() => window.close());
+  await hush.waitFor("the pop-up window gone", s => s.popups.length === 0);
+});
+
+// Bitwarden closes its passkey window with tabs.query on the window's address and then windows.remove, and a no-op there left the window open.
+test("an extension closes its own pop-up window with windows.remove or tabs.remove, and a Space's window refuses", async () => {
+  const started = await hush.call("task.start", { name: "closer", space: "general", allow: ["*"] });
+  const agent = await hush.pageFor(started.targetIDs[0]);
+  await agent.goto(`chrome-extension://${id}/popup.html`);
+  const run = (close: string) => agent.evaluate(async ([id, close]) => {
+    const c = (globalThis as any).chrome;
+    const removed: number[] = [];
+    c.windows.onRemoved.addListener((windowId: number) => removed.push(windowId));
+    const created = await new Promise<any>(done => c.windows.create({ url: "popup.html?singleActionPopout=fido2_abc", type: "popup", width: 260, height: 140 }, done));
+    await new Promise(done => setTimeout(done, 500));
+    const tabs: any[] = await new Promise(done => c.tabs.query({ url: `chrome-extension://${id}/popup.html*` }, done));
+    const hit = tabs.find(t => t.url?.includes("singleActionPopout=fido2_abc"));
+    const error = await new Promise(done => {
+      const back = () => done(c.runtime.lastError?.message ?? null);
+      if (close === "window") c.windows.remove(hit.windowId, back); else c.tabs.remove(hit.id, back);
+    });
+    await new Promise(done => setTimeout(done, 500));
+    return { windowId: created.id, found: hit?.windowId, error, removed };
+  }, [id, close] as const);
+  for (const close of ["window", "tab"]) {
+    const result = await run(close);
+    expect(result).toMatchObject({ found: result.windowId, error: null, removed: [result.windowId] });
+    await hush.waitFor("the pop-up window gone", s => s.popups.length === 0);
+  }
+  const main = await agent.evaluate(() => new Promise<string | null>(done => {
+    const c = (globalThis as any).chrome;
+    c.windows.getAll({ windowTypes: ["normal"] }, (all: any[]) => c.windows.remove(all[0].id, () => done(c.runtime.lastError?.message ?? null)));
+  }));
+  expect(main).toContain("Invalid call to windows.remove()");
+  await hush.call("task.end", { name: "closer" });
+});
+
+test("a relaunch keeps a granted permission with no ask, and one the user took back and then turned down stays off", async () => {
+  const started = await hush.call("task.start", { name: "keeper", space: "general", allow: ["*"] });
+  const page = await hush.pageFor(started.targetIDs[0]);
+  await page.goto(`chrome-extension://${id}/popup.html`);
+  expect(await page.evaluate(name => (globalThis as any).chrome.permissions.remove({ permissions: [name] }), optional.window)).toBe(true);
+  await hush.call("task.end", { name: "keeper" });
+  await openPopup(async () => hush.menu(...center((await hush.state()).extensions.more), "Hush Verify Action"));
+  await hush.type("w");
+  const popout = await hush.waitForPage("the pop-up window's page", p => p.url().endsWith("popup.html?out"));
+  await hush.popup().click(200, 100);
+  const answer = popout.evaluate(name => new Promise(done =>
+    (globalThis as any).chrome.permissions.request({ permissions: [name] }, done)), optional.window);
+  const asked = await hush.waitFor("the prompt in the pop-up window", s => s.popups[0]?.permission);
+  await hush.popup().click(...center(asked.popups[0].permission.deny));
+  expect(await answer).toBe(false);
+  await popout.evaluate(() => window.close());
+  await hush.waitFor("the pop-up window gone", s => s.popups.length === 0);
+  expect((await granted()).sort()).toEqual([optional.popup, "nativeMessaging"].sort());
+
+  await relaunch();
+  await listInFront();
+  await until("the extension back", async () => (await granted()).includes("nativeMessaging"));
+  expect((await granted()).sort()).toEqual([optional.popup, "nativeMessaging"].sort());
+  const again = await hush.call("task.start", { name: "keeper", space: "general", allow: ["*"] });
+  const back = await hush.pageFor(again.targetIDs[0]);
+  await back.goto(`chrome-extension://${id}/popup.html`);
+  // A task page's ask is turned down, so a true here can only come from the grant the relaunch kept.
+  expect(await back.evaluate(name => (globalThis as any).chrome.permissions.request({ permissions: [name] }), optional.popup)).toBe(true);
+  expect(await back.evaluate(name => (globalThis as any).chrome.permissions.contains({ permissions: [name] }), optional.window)).toBe(false);
+  expect((await hush.state()).permission).toBeNull();
+  await hush.call("task.end", { name: "keeper" });
+});
+
+const grantsFile = () => readdirSync(join(hush.dir, "User Data")).map(profile => join(hush.dir, "User Data", profile, "web-extension-grants.json"))
+  .find(file => existsSync(file) && readFileSync(file, "utf8").includes(id))!;
+const grantsAside = () => grantsFile().replace(/\.json$/, ".broken.json");
+let keptGrants: any;
+const grantsBack = async () => {
+  await listInFront();
+  await until("the extension back", async () => (await granted()).includes("nativeMessaging"));
+  return (await granted()).sort();
+};
+
+test("a saved grants record Hush can't read costs only its own extension", async () => {
+  const file = grantsFile();
+  keptGrants = JSON.parse(readFileSync(file, "utf8"));
+  const other = "b".repeat(32);
+  await relaunch(() => writeFileSync(file, JSON.stringify({ [id]: keptGrants[id], [other]: "not a record" })));
+  expect(await grantsBack()).toEqual([optional.popup, "nativeMessaging"].sort());
+  expect(hush.log()).toContain("extensions: the saved grants of 1 of 2 extensions were unreadable, so a copy moved aside");
+  expect(JSON.parse(readFileSync(grantsAside(), "utf8"))[other]).toBe("not a record");
+  expect(Object.keys(JSON.parse(readFileSync(file, "utf8")))).toEqual([id]);
+});
+
+test("an extension whose saved grants Hush can't read gets only what its manifest requires", async () => {
+  const file = grantsFile();
+  await relaunch(() => writeFileSync(file, JSON.stringify({ [id]: { permissions: { granted: 7 } } })));
+  expect(await grantsBack()).toEqual(["nativeMessaging"]);
+  expect(JSON.parse(readFileSync(grantsAside(), "utf8"))[id]).toEqual({ permissions: { granted: 7 } });
+  expect(Object.keys(JSON.parse(readFileSync(file, "utf8"))[id].permissions.granted)).toEqual(["nativeMessaging"]);
+});
+
+// Foundation writes a grant's date as seconds from 2001.
+const since2001 = (ms: number) => ms / 1000 - 978_307_200;
+
+test("a grant whose time ran out while Hush was closed stays off after a relaunch", async () => {
+  const file = grantsFile();
+  const mine = keptGrants[id];
+  const ran = since2001(Date.now() - 60_000);
+  await relaunch(() => writeFileSync(file, JSON.stringify({ [id]: { ...mine, permissions: { ...mine.permissions, granted: { ...mine.permissions.granted, [optional.window]: ran } } } })));
+  expect(await grantsBack()).toEqual([optional.popup, "nativeMessaging"].sort());
+  expect(Object.keys(JSON.parse(readFileSync(grantsFile(), "utf8"))[id].permissions.granted).sort()).toEqual([optional.popup, "nativeMessaging"].sort());
+});
+
+test("a grants file Hush can't read at all moves aside, and each extension gets only what its manifest requires", async () => {
+  const file = grantsFile();
+  const cut = JSON.stringify(keptGrants).slice(0, -1);
+  await relaunch(() => writeFileSync(file, cut));
+  expect(await grantsBack()).toEqual(["nativeMessaging"]);
+  expect(readFileSync(grantsAside(), "utf8")).toBe(cut);
+  expect(hush.log()).toContain("extensions: the saved grants were unreadable, so they moved aside");
+});
+
+test("a grants file Hush can't open moves aside whole, and each extension gets only what its manifest requires", async () => {
+  const file = grantsFile();
+  const aside = file.replace(/\.json$/, ".broken.json");
+  const whole = JSON.stringify(keptGrants);
+  await relaunch(() => {
+    rmSync(aside, { force: true });
+    writeFileSync(file, whole);
+    chmodSync(file, 0o000);
+  });
+  expect(await grantsBack()).toEqual(["nativeMessaging"]);
+  expect(existsSync(aside)).toBe(true);
+  chmodSync(aside, 0o644);
+  expect(readFileSync(aside, "utf8")).toBe(whole);
+  expect(hush.log()).toMatch(/extensions: the saved grants couldn't be opened \(\d+\), so they moved aside and each extension gets only what its manifest requires/);
+});
+
+test("a grants file whose unreadable record can't be copied aside keeps its bytes, and no grant change writes it this launch", async () => {
+  const file = grantsFile();
+  const aside = grantsAside();
+  const before = readFileSync(file);
+  const whole = JSON.stringify({ [id]: keptGrants[id], ["b".repeat(32)]: "not a record" });
+  // A folder Hush can't empty stands where the copy goes, so the copy fails.
+  await relaunch(() => {
+    writeFileSync(file, whole);
+    rmSync(aside, { recursive: true, force: true });
+    mkdirSync(aside);
+    writeFileSync(join(aside, "held"), "");
+    chmodSync(aside, 0o555);
+  });
+  try {
+    expect(await grantsBack()).toEqual([optional.popup, "nativeMessaging"].sort());
+    expect(readFileSync(file, "utf8")).toBe(whole);
+    expect(hush.log()).toMatch(/extensions: the saved grants of 1 of 2 extensions were unreadable and couldn't be copied aside \(\d+\), so Hush saves no grants this launch/);
+    const started = await hush.call("task.start", { name: "stopped", space: "general", allow: ["*"] });
+    const page = await hush.pageFor(started.targetIDs[0]);
+    await page.goto(`chrome-extension://${id}/popup.html`);
+    expect(await page.evaluate(name => (globalThis as any).chrome.permissions.remove({ permissions: [name] }), optional.popup)).toBe(true);
+    await hush.call("task.end", { name: "stopped" });
+    expect(await granted()).toEqual(["nativeMessaging"]);
+    expect(readFileSync(file, "utf8")).toBe(whole);
+  } finally {
+    chmodSync(aside, 0o755);
+    rmSync(aside, { recursive: true, force: true });
+    writeFileSync(file, before);
+  }
+});
+
+const helper = join(runDir, "native-helper.pl");
+// Foundation starts the helper with a leading /private cut from its path, so the match leaves it out.
+const helpers = () => Bun.spawnSync(["pgrep", "-f", helper.replace(/^\/private/, "")]).stdout.toString().trim().split("\n").filter(Boolean).length;
+
+test("the extension reaches a desktop app's helper through the manifest the app left in Chrome's folder", async () => {
+  writeFileSync(helper, `#!/usr/bin/perl
+binmode STDIN; binmode STDOUT; $| = 1;
+while (read(STDIN, my $size, 4) == 4) {
+  read(STDIN, my $message, unpack("V", $size));
+  my $reply = '{"echo":' . $message . ',"origin":"' . $ARGV[0] . '"}';
+  print pack("V", length $reply), $reply;
+}
+`);
+  chmodSync(helper, 0o755);
+  const manifest = (name: string, origin: string) => writeFileSync(join(hosts, `${name}.json`),
+    JSON.stringify({ name, description: "S33's helper", path: helper, type: "stdio", allowed_origins: [origin] }));
+  manifest("dev.hla.hushverify", `chrome-extension://${id}/`);
+  manifest("dev.hla.other", "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/");
+
+  const started = await hush.call("task.start", { name: "native", space: "general", allow: ["*"] });
+  const page = await hush.pageFor(started.targetIDs[0]);
+  await page.goto(`chrome-extension://${id}/popup.html`);
+  const send = (name: string) => page.evaluate(name => new Promise(done => {
+    const chrome = (globalThis as any).chrome;
+    chrome.runtime.sendNativeMessage(name, { text: "hi" }, (reply: any) => done(reply ?? chrome.runtime.lastError?.message));
+  }), name);
+  expect(await send("dev.hla.hushverify")).toEqual({ echo: { text: "hi" }, origin: `chrome-extension://${id}/` });
+  // A helper its app gave to another extension stays out of reach, and so does one no app left a manifest for.
+  // WebKit puts the name of the call before the reason, and the reason is Chromium's own sentence.
+  const refused = (why: string) => `Invalid call to runtime.sendNativeMessage(). ${why}`;
+  expect(await send("dev.hla.other")).toBe(refused("Access to the specified native messaging host is forbidden."));
+  expect(await send("dev.hla.nothing")).toBe(refused("Specified native messaging host not found."));
+  // A port's helper ends with the port: its disconnect, its page leaving, and (in the next test) its extension's removal.
+  const open = () => page.evaluate(() => new Promise(done => {
+    const port = (globalThis as any).chrome.runtime.connectNative("dev.hla.hushverify");
+    port.onMessage.addListener((m: any) => { (globalThis as any).held = port; done(m); });
+    port.postMessage({ n: 1 });
+  }));
+  expect(await open()).toMatchObject({ echo: { n: 1 } });
+  expect(helpers()).toBe(1);
+  await page.evaluate(() => (globalThis as any).held.disconnect());
+  await until("the disconnected port's helper gone", async () => helpers() === 0);
+  await open();
+  await page.goto(fixtures.url("/hello"));
+  await until("the left page's helper gone", async () => helpers() === 0);
+  await page.goto(`chrome-extension://${id}/popup.html`);
+  expect(await page.evaluate(() => new Promise(done => (globalThis as any).chrome.runtime.sendMessage({ native: true }, done))))
+    .toMatchObject({ m: { echo: { w: 1 } } });
+  expect(helpers()).toBe(1);
+  await hush.call("task.end", { name: "native" });
+});
+
+test("removing it asks first, Cancel keeps it and Remove takes the row away", async () => {
+  const state = await hush.state();
+  const tab = state.tabs.general.open.find((t: any) => t.url?.includes("://extensions"));
+  await hush.click(...center(row(state, tab.id).frame));
+  await hush.waitFor("chrome://extensions in front", s => s.page?.url?.includes("://extensions"));
+  remove();
+  const asked = await hush.waitFor("the remove prompt", s => s.permission !== null);
+  expect(asked.permission).toMatchObject({ title: "Remove “Hush Verify”?", lines: [], buttons: ["Cancel", "Remove"] });
+  // Only this Space has it, so the ask has no All Spaces switch.
+  expect(asked.permission.everywhere).toBeNull();
+  // No click in the page led to this ask, and the click on the sidebar row doesn't count, so it takes the top left.
+  const card = asked.sidebar.card;
+  expect([asked.permission.frame.x - card.x, asked.permission.frame.y - card.y]).toEqual([10, 10]);
+  await hush.click(...center(asked.permission.deny));
+  await hush.waitFor("the prompt gone", s => s.permission === null);
+  await Bun.sleep(500);
+  expect(action(await hush.state())).toBeTruthy();
+
+  // The user's own click on the page's Remove button asks the same way, and that prompt shows right under the click.
+  const box = await manager.evaluate(() => {
+    const at = document.querySelector("[data-remove]")!.getBoundingClientRect();
+    return { x: at.x, y: at.y, width: at.width, height: at.height };
+  });
+  const click = [card.x + box.x + box.width / 2, card.y + box.y + box.height / 2] as const;
+  await hush.click(...click);
+  const again = await hush.waitFor("the remove prompt", s => s.permission !== null);
+  const beside = again.permission.frame;
+  expect(beside.y).toBeCloseTo(click[1] + 12, 0);
+  expect(beside.x + beside.w / 2).toBeCloseTo(click[0], 0);
+  expect(beside.x).toBeGreaterThanOrEqual(card.x + 10);
+  expect(beside.x + beside.w).toBeLessThanOrEqual(card.x + card.w - 10);
+  await hush.capture("extension-remove");
+  await hush.click(...center(again.permission.allow));
+  const gone = await hush.waitFor("the row gone", s => s.extensions.actions.length === 0 && s.extensions.bar === null);
+  expect(gone.permission).toBeNull();
+  expect(hush.log()).toContain("extension not removed: Hush Verify");
+  expect(hush.log()).toContain("extension removed: Hush Verify");
+  // WebKit frees the worker's port with no disconnect when the extension goes, and the helper goes with it.
+  await until("the removed extension's helper gone", async () => helpers() === 0);
+});
+
+test("an Add ask has All Spaces off, and with it on each Space gets the extension, now or when it loads", async () => {
+  await askToAdd();
+  const asked = await hush.waitFor("the add prompt", s => s.permission?.title === "Add “Hush Verify”?");
+  expect(asked.permission).toMatchObject({ lines: [], buttons: ["Cancel", "Add Extension"], everywhere: { on: false } });
+  const toggle = asked.permission.everywhere.frame, panel = asked.permission.frame;
+  expect(toggle.x + toggle.w).toBeLessThanOrEqual(panel.x + panel.w - 10);
+  expect(toggle.y + toggle.h).toBeLessThan(asked.permission.allow.y);
+  await hush.click(...center(toggle));
+  const on = await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true);
+  // The switch's knob slides over, so the picture waits for it to land.
+  await Bun.sleep(600);
+  await hush.capture("extension-add-all-spaces");
+  expect(on.spaces.find((s: any) => s.id === "office").loaded).toBe(false);
+  await hush.click(...center(on.permission.allow));
+  const added = await hush.waitFor("the icon and the toast", s => action(s)?.shown && s.toast.text === "Added Hush Verify to all Spaces");
+  expect(added.permission).toBeNull();
+  // Campus's profile loaded in the Space switch above, so it gets the extension at once.
+  await spaceHas("campus", true);
+  // Office loads for this read, and a profile's load installs what the user shares.
+  await spaceHas("office", true);
+  expect(shares()).toEqual({ removals: {}, shared: [{ id, name: "Hush Verify", path: folder, except: [] }] });
+  expect(hush.log()).toContain("extension added in all Spaces: Hush Verify");
+});
+
+test("the icon's menu takes it out of the other Spaces, and the puzzle menu shares it again", async () => {
+  const icon = center(action(await hush.state()).frame);
+  const taken = await hush.menu(...icon, "Remove from Other Spaces");
+  expect(taken.items).toEqual(["Unpin", "Remove from Other Spaces", "Manage Extension"]);
+  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Verify from other Spaces");
+  await spaceHas("campus", false);
+  await spaceHas("office", false);
+  expect(await has("general")).toBe(true);
+  // Personal hasn't loaded, so its removal waits in the file until it does.
+  expect(shares()).toEqual({ removals: { [id]: ["personal"] }, shared: [] });
+  expect(await has("personal")).toBe(false);
+  await until("the removal to leave the file", () => Object.keys(shares().removals).length === 0);
+
+  const unshared = await hush.menu(...icon, "Unpin");
+  expect(unshared.items).toEqual(["Unpin", "Add to All Spaces", "Manage Extension"]);
+  const more = center((await hush.waitFor("the puzzle button", s => s.extensions.more)).extensions.more);
+  const again = await hush.menu(...more, "All Spaces > Add “Hush Verify Action” to All Spaces");
+  expect(again.items).toEqual(["Add “Hush Verify Action” to All Spaces"]);
+  await hush.waitFor("the toast", s => s.toast.text === "Added Hush Verify to all Spaces");
+  await spaceHas("campus", true);
+  await spaceHas("personal", true);
+  expect(shares().shared).toEqual([{ id, name: "Hush Verify", path: folder, except: [] }]);
+});
+
+test("each Space's profile keeps its own grants, so a grant in one never reaches a profile with none saved", async () => {
+  const profileOf = (space: string) => JSON.parse(readFileSync(join(hush.dir, "spaces.json"), "utf8")).spaces.find((s: any) => s.id === space).profile;
+  const grantsOf = (space: string) => join(hush.dir, "User Data", profileOf(space), "web-extension-grants.json");
+  expect(profileOf("campus")).not.toBe(profileOf("general"));
+  const mine = JSON.parse(readFileSync(grantsOf("general"), "utf8"));
+  const record = mine[id];
+  await relaunch(() => {
+    writeFileSync(grantsOf("general"), JSON.stringify({ ...mine, [id]: { ...record, permissions: { ...record.permissions, granted: { ...record.permissions.granted, [optional.popup]: 63_113_904_000 } } } }));
+    rmSync(grantsOf("campus"), { force: true });
+  });
+  await listInFront();
+  await spaceHas("campus", true);
+  const holds = async (space: string) => {
+    const started = await hush.call("task.start", { name: `grants-${space}`, space, allow: ["*"] });
+    const opened = await hush.pageFor(started.targetIDs[0]);
+    await opened.goto(`chrome-extension://${id}/popup.html`);
+    const held = await opened.evaluate(name => (globalThis as any).chrome.permissions.contains({ permissions: [name] }), optional.popup);
+    await hush.call("task.end", { name: `grants-${space}` });
+    return held;
+  };
+  expect([await holds("general"), await holds("campus")]).toEqual([true, false]);
+});
+
+test("removing a shared extension asks about all Spaces: off leaves the others, and on takes it from each", async () => {
+  await until("General's and Campus's data on the disk", () => existsSync(dataOf("general")) && existsSync(dataOf("campus")));
+  remove();
+  const asked = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Verify”?");
+  expect(asked.permission.everywhere).toMatchObject({ on: false });
+  await hush.capture("extension-remove-shared");
+  await hush.click(...center(asked.permission.allow));
+  await hush.waitFor("the row gone", s => s.extensions.actions.length === 0 && s.permission === null);
+  await until("General to be excepted", () => shares().shared[0]?.except.join() === "general");
+  await Bun.sleep(500);
+  expect(await has("campus")).toBe(true);
+  expect(await has("general")).toBe(false);
+  await until("General's data gone", () => !existsSync(dataOf("general")));
+  expect(existsSync(dataOf("campus"))).toBe(true);
+
+  // Adding it here again ends General's exception, with the switch left off.
+  await askToAdd();
+  const add = await hush.waitFor("the add prompt", s => s.permission?.title === "Add “Hush Verify”?");
+  expect(add.permission.everywhere).toMatchObject({ on: false });
+  await hush.click(...center(add.permission.allow));
+  await hush.waitFor("the extension back", s => action(s));
+  await until("the exception to end", () => shares().shared[0]?.except.length === 0);
+
+  remove();
+  const second = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Verify”?");
+  await hush.click(...center(second.permission.everywhere.frame));
+  const on = await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true);
+  await hush.click(...center(on.permission.allow));
+  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Verify from all Spaces" && s.extensions.actions.length === 0);
+  for (const space of ["campus", "office", "personal"]) await spaceHas(space, false);
+  await until("every Space's data gone", () => ["general", "campus", "office", "personal"].every(space => !existsSync(dataOf(space))));
+  expect(shares()).toEqual({ removals: {}, shared: [] });
+  expect(hush.log()).toContain("extension removed in all Spaces: Hush Verify");
+});
+
+// WebKit wrote uBOL's rules database back into its folder after the removal deleted it, so the test writes one there
+// while Hush is down and each Space's profile sweeps it when it loads.
+test("a removed extension's folder that comes back goes when its profile loads again", async () => {
+  const spaces = ["general", "campus", "office", "personal"];
+  const listOf = (space: string) => JSON.parse(readFileSync(join(dataOf(space), "../../web-extensions.json"), "utf8"));
+  for (const space of spaces) expect(listOf(space).removed).toContain(id);
+  await relaunch(() => {
+    for (const space of spaces) {
+      mkdirSync(dataOf(space), { recursive: true });
+      writeFileSync(join(dataOf(space), "DeclarativeNetRequestRules.db"), new Uint8Array(8192));
+    }
+  });
+  await listInFront();
+  for (const space of spaces) expect(await has(space)).toBe(false);
+  await until("every Space's folder swept", () => spaces.every(space => !existsSync(dataOf(space))));
+  for (const space of spaces) expect(listOf(space).removed).toBeUndefined();
+  expect(hush.log()).toContain(`extension ${id}'s folder came back after its removal, so this load swept it`);
+});
+
+// Packed files: WebKit has no extension store, so Hush takes a .crx or a .zip, unpacks it into the
+// Space profile's own folder as Extensions/<id>/<version> and loads that copy. The tests pack their own files from the
+// fixture with a key made here, since a test instance never reaches the Chrome Web Store.
+
+const work = join(runDir, "packed");
+const key = packKey();
+const zipped = chromeID("zip:Hush Zipped");
+const file = (name: string, bytes: Uint8Array) => {
+  const path = join(work, name);
+  writeFileSync(path, bytes);
+  return path;
+};
+const install = (file: string) => hush.call("debug.extension", { file });
+const actionOf = (s: any, id: string) => s.extensions.actions.find((a: any) => a.id === id);
+const holders = () => readdirSync(join(hush.dir, "User Data")).map(profile => join(hush.dir, "User Data", profile, "Extensions")).filter(dir => existsSync(dir));
+// Each copy Hush holds as <id>/<version>, once per profile, and anything else an install or a removal left there by its own name.
+const copies = () => holders().flatMap(dir => readdirSync(dir).flatMap(entry =>
+  /^[a-p]{32}$/.test(entry) ? readdirSync(join(dir, entry)).map(version => `${entry}/${version}`) : [entry])).sort();
+const copiesAre = async (want: string[]) => {
+  await until(`the copies to be ${want.join(", ") || "gone"}`, () => copies().join() === [...want].sort().join()).catch(() => {});
+  expect(copies()).toEqual([...want].sort());
+};
+const relaunch = async (meanwhile?: () => void) => {
+  const quit = await hush.quit();
+  expectQuit(quit);
+  meanwhile?.();
+  hush = await Hush.launch("extensions", { args: launchArgs, env: { CFFIXED_USER_HOME: home }, dir: hush.dir });
+};
+// A Remove ask shows on the shown tab only, so the list page the session brought back comes to the front.
+const listInFront = async () => {
+  const back = await hush.waitFor("the list's tab", s => s.tabs.general?.open.some((t: any) => t.url?.includes("://extensions")));
+  await hush.click(...center(row(back, back.tabs.general.open.find((t: any) => t.url?.includes("://extensions")).id).frame));
+  await hush.waitFor("chrome://extensions in front", s => s.page?.url?.includes("://extensions") && !s.page.loading);
+  manager = await hush.waitForPage("chrome://extensions", p => p.url().includes("://extensions"), 8000);
+  await manager.waitForLoadState();
+};
+const keptFile = (id: string) => join(hush.dir, "extension-files", id);
+
+test("a .crx installs under the id of its key with its icon in the row, and the same version again changes nothing", async () => {
+  mkdirSync(work, { recursive: true });
+  const crx = file("v1.crx", crx3(readFileSync(zipFolder(folder, work, "v1")), key));
+  expect(await install(crx)).toEqual({ ok: true, id: key.id, name: "Hush Verify", version: "1.0", outcome: "installed" });
+  id = key.id;
+  const shown = await hush.waitFor("the icon", s => action(s)?.shown);
+  expect(action(shown)).toMatchObject({ name: "Hush Verify Action", pinned: 0, enabled: true, icon: true });
+  expect(copies()).toEqual([`${id}/1.0`]);
+  const held = join(holders().find(dir => existsSync(join(dir, id)))!, id, "1.0");
+  expect(readdirSync(held).sort()).toEqual(readdirSync(folder).sort());
+  // The popup's page comes out of Hush's copy, under the id the key gives.
+  const opened = await openPopup(() => hush.click(...center(action(shown).frame)));
+  expect(opened.extensions.popup.url).toBe(`chrome-extension://${id}/popup.html`);
+  await hush.key("escape");
+  await hush.waitFor("the popup gone", s => s.extensions.popup === null);
+
+  const made = statSync(held).ino;
+  expect(await install(crx)).toEqual({ ok: true, id, name: "Hush Verify", version: "1.0", outcome: "same" });
+  expect(statSync(held).ino).toBe(made);
+  // The unpacked file's folder goes off the main thread, so it can still be there when the install answers.
+  await copiesAre([`${id}/1.0`]);
+  expect(action(await hush.state())).toMatchObject({ pinned: 0, enabled: true });
+});
+
+test("a newer version takes the old one's place, and the icon stays where the user put it", async () => {
+  await hush.menu(...center(action(await hush.state()).frame), "Unpin");
+  await hush.waitFor("the icon in the puzzle menu", s => action(s)?.pinned === null);
+  const newer = zipFolder(folder, work, "v1.1", { manifest: m => { m.version = "1.1"; m.action.default_title = "Hush Verify Newer"; } });
+  expect(await install(file("v1.1.crx", crx3(readFileSync(newer), key)))).toEqual({ ok: true, id, name: "Hush Verify", version: "1.1", outcome: "updated" });
+  const updated = await hush.waitFor("the new version's action", s => action(s)?.name === "Hush Verify Newer");
+  expect(action(updated)).toMatchObject({ pinned: null, shown: false, enabled: true });
+  await copiesAre([`${id}/1.1`]);
+});
+
+// Each compile of a block list writes a new file, so a list with the same inode and time after a relaunch wasn't compiled again.
+const listFiles = () => readdirSync(join(hush.dir, "User Data")).flatMap(profile => {
+  const dir = join(hush.dir, "User Data", profile, "WebExtensions");
+  return existsSync(dir) ? readdirSync(dir).map(entry => join(dir, entry, "DeclarativeNetRequestContentRuleList.data")).filter(path => existsSync(path)) : [];
+});
+const blockLists = () => listFiles().map(path => `${path.slice(hush.dir.length)} ${statSync(path).ino} ${statSync(path).mtimeMs}`).sort();
+// WebKit compiles a list again only when this hash of its translated rules changes, so the same hash after a relaunch means it kept the last compile's rules.
+const blockHashes = () => listFiles().map(path => Bun.spawnSync(["plutil", "-extract", "LastLoadedDeclarativeNetRequestHash", "raw", join(path, "..", "State.plist")])
+  .stdout.toString().trim()).sort();
+const blocks = async () => {
+  const started = await hush.call("task.start", { name: "blocks", space: "general", allow: ["*"] });
+  const page = await hush.pageFor(started.targetIDs[0]);
+  await page.goto(fixtures.url("/hello"));
+  const answer = await page.evaluate(() => fetch("/hello?hush-blocked").then(r => r.status, () => "blocked"));
+  await hush.call("task.end", { name: "blocks" });
+  return answer;
+};
+
+test("a relaunch loads the extension from Hush's copy, and an extension's block list from its last compile", async () => {
+  const rules = join(work, "block-list");
+  mkdirSync(rules, { recursive: true });
+  writeFileSync(join(rules, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Hush Block List", version: "1.0",
+    permissions: ["declarativeNetRequest"], declarative_net_request: { rule_resources: [{ id: "base", enabled: true, path: "rules.json" }] } }));
+  writeFileSync(join(rules, "rules.json"), JSON.stringify([{ id: 1, priority: 1, action: { type: "block" },
+    condition: { urlFilter: "hush-blocked", resourceTypes: ["xmlhttprequest"] } }]));
+  const blocker = (await hush.call("debug.extension", { path: rules })).id;
+  await until("the block list's first compile", () => blockLists().length === 1);
+  expect(await blocks()).toBe("blocked");
+  const compiled = blockLists();
+  const hashed = blockHashes();
+  expect(hashed).toEqual([expect.stringMatching(/^[0-9A-F]{40}-\d+$/)]);
+
+  await relaunch();
+  const back = await hush.waitFor("the extension back", s => action(s)?.name === "Hush Verify Newer");
+  expect(action(back)).toMatchObject({ pinned: null, enabled: true });
+  expect(await has("general")).toBe(true);
+  expect(copies()).toEqual([`${id}/1.1`]);
+  // The Space still has the extension, so the file Hush kept for All Spaces is still there.
+  expect(readFileSync(keptFile(id)).equals(readFileSync(join(work, "v1.1.crx")))).toBe(true);
+  expect(await blocks()).toBe("blocked");
+  expect(blockHashes()).toEqual(hashed);
+  expect(blockLists()).toEqual(compiled);
+  await listInFront();
+
+  manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), blocker).catch(() => {});
+  const leaving = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Block List”?");
+  await hush.click(...center(leaving.permission.allow));
+  await hush.waitFor("the prompt gone", s => s.permission === null);
+  await until("the block list gone", async () => !(await hush.call("debug.extensions", { space: "general" })).list.some((x: any) => x.id === blocker));
+  expect(await blocks()).toBe(200);
+});
+
+test("a .zip with no key gets its id from its name, and one that holds the key in a folder takes the .crx's place", async () => {
+  // Finder's Compress leaves a __MACOSX folder beside the files, which stays out of the copy.
+  const plain = zipFolder(folder, work, "plain", {
+    manifest: m => { m.name = "Hush Zipped"; m.action.default_title = "Hush Zipped Action"; },
+    change: copy => { mkdirSync(join(copy, "__MACOSX")); writeFileSync(join(copy, "__MACOSX/._manifest.json"), "fork"); },
+  });
+  expect(await install(plain)).toEqual({ ok: true, id: zipped, name: "Hush Zipped", version: "1.0", outcome: "installed" });
+  const shown = await hush.waitFor("the zip's icon", s => actionOf(s, zipped)?.shown);
+  expect(actionOf(shown, zipped)).toMatchObject({ name: "Hush Zipped Action", enabled: true, icon: true });
+  const held = join(holders().find(dir => existsSync(join(dir, zipped)))!, zipped, "1.0");
+  expect(readdirSync(held).sort()).toEqual(readdirSync(folder).sort());
+
+  const keyed = zipFolder(folder, work, "keyed", { wrap: true, manifest: m => { m.key = key.der.toString("base64"); m.version = "2.0"; } });
+  expect(await install(keyed)).toEqual({ ok: true, id, name: "Hush Verify", version: "2.0", outcome: "updated" });
+  await hush.waitFor("the keyed zip's action", s => action(s)?.name === "Hush Verify Action");
+  await copiesAre([`${id}/2.0`, `${zipped}/1.0`]);
+});
+
+test("a cut file, an old CRX2, a link and a missing manifest each fail with their reason and leave nothing behind", async () => {
+  const whole = readFileSync(join(work, "v1.crx"));
+  const before = copies();
+  const refused = async (path: string, error: string, said: string) => {
+    expect(await install(path)).toEqual({ ok: false, error, said });
+    expect(copies()).toEqual(before);
+  };
+  await refused(file("cut.crx", whole.subarray(0, 200)), "truncated", "That file is cut short");
+  await refused(file("cut-archive.crx", whole.subarray(0, whole.length - 30)), "badArchive", "That file's archive is cut short or damaged");
+  await refused(file("old.crx", crx2(readFileSync(join(work, "v1.zip")))), "crx2", "That file uses the old CRX2 format");
+  await refused(zipFolder(folder, work, "link", { change: copy => symlinkSync("manifest.json", join(copy, "alias.json")) }),
+    "link", "That file holds a link, which Hush won't unpack");
+  await refused(zipFolder(folder, work, "bare", { change: copy => rmSync(join(copy, "manifest.json")) }), "noManifest", "That file has no manifest.json");
+  await refused(zipFolder(folder, work, "unversioned", { manifest: m => { m.version = "../1"; } }),
+    "badVersion", "That file's manifest names no version Chrome would take");
+  await refused(file("notes.zip", Buffer.from("not an archive")), "unknownKind", "That file isn't a CRX or a ZIP");
+  await refused(join(work, "missing.crx"), "unreadable", "That file can't be read");
+  const still = (await hush.call("debug.extensions", { space: "general" })).list.map((e: any) => e.id).sort();
+  expect(still).toEqual([id, zipped].sort());
+  expect(action(await hush.state())).toMatchObject({ name: "Hush Verify Action", enabled: true });
+  // A refused file's log line names the reason and never the file.
+  expect(hush.log()).toContain("extension file refused: crx2");
+  expect(hush.log()).not.toContain("old.crx");
+});
+
+test("Install From File on the list asks for a file and installs it with a toast, and a refused file says why on the page", async () => {
+  const note = () => manager.evaluate(() => document.getElementById("note")!.textContent);
+  const pick = async (path: string) => {
+    await hush.call("debug.openPanel", { paths: [path] });
+    await press(manager, "#file");
+  };
+  const told = async (said: string, path: string) => {
+    const s = await hush.waitFor(`the toast ${said}`, s => s.toast.shown && s.toast.text === said);
+    expect(s.savePanels.at(-1)).toMatchObject({ kind: "open", path, multiple: false, folders: false });
+    expect(await note()).toBe("");
+    return s;
+  };
+  const newer = zipFolder(folder, work, "plain-1.2", { manifest: m => { m.name = "Hush Zipped"; m.version = "1.2"; m.action.default_title = "Hush Zipped Action"; } });
+  await pick(newer);
+  expect((await told("Updated Hush Zipped to 1.2", newer)).toast.icon).toBe("checkmark.circle");
+  await hush.capture("extension-file-updated");
+  await copiesAre([`${id}/2.0`, `${zipped}/1.2`]);
+  await pick(newer);
+  expect((await told("Hush Zipped 1.2 is already installed", newer)).toast.icon).toBe("info.circle");
+
+  await pick(join(work, "old.crx"));
+  await until("the note", async () => await note() !== "");
+  expect(await note()).toBe("No extension was installed. That file uses the old CRX2 format.");
+  expect((await hush.state()).toast.text).not.toContain("CRX2");
+  await lookBoth("extension-file-refused");
+  await copiesAre([`${id}/2.0`, `${zipped}/1.2`]);
+});
+
+// The Web Store: WebKit has no store, so Hush's list takes a store link or an id, downloads the
+// extension's packed file, asks the user with the file's own name and permissions, and installs it the way it installs a picked file.
+const storeKey = packKey();
+test("Add From Web Store takes a link or an id, asks before anything installs, and says on the page why a download failed", async () => {
+  const stored = storeKey.id;
+  const zip = zipFolder(folder, work, "stored", { manifest: m => { m.name = "Hush Stored"; m.version = "3.0"; m.action.default_title = "Hush Stored Action"; } });
+  const crx = file("stored.crx", crx3(readFileSync(zip), storeKey));
+  storeAnswers.set(stored, { file: crx });
+  const link = `https://chromewebstore.google.com/detail/hush-stored/${stored}?hl=en`;
+  const downloads = join(hush.dir, "store-downloads");
+  const before = copies();
+  const note = () => manager.evaluate(() => document.getElementById("note")!.textContent);
+  const field = () => manager.evaluate(() => {
+    const link = document.getElementById("link") as HTMLInputElement;
+    return { shown: !document.getElementById("store")!.hidden, focused: document.activeElement === link, text: link.value, off: link.disabled };
+  });
+  const open = async () => {
+    if (!(await field()).shown) await press(manager, "#web");
+    await until("the field", async () => (await field()).shown && (await field()).focused);
+  };
+  const send = async (text: string) => {
+    await open();
+    await manager.evaluate(text => { (document.getElementById("link") as HTMLInputElement).value = text; }, text);
+    await hush.key("return");
+  };
+  const asked = () => hush.waitFor("the add prompt", s => s.permission?.title === "Add “Hush Stored”?");
+  const here = async () => (await hush.call("debug.extensions", { space: "general" })).list.some((e: any) => e.id === stored);
+
+  expect(await manager.evaluate(() => [...document.querySelectorAll("#add button")].map(b => b.textContent)))
+    .toEqual(["Check for Updates", "Add From Web Store", "Install From File", "Load Unpacked"]);
+  expect((await field()).shown).toBe(false);
+  await open();
+  expect(await manager.evaluate(() => (document.getElementById("link") as HTMLInputElement).placeholder)).toBe("Web Store link or extension ID");
+  await lookBoth("extension-store-field");
+  // Return on an empty field asks for nothing, and Escape puts the field away.
+  await hush.key("return");
+  await hush.key("escape");
+  await until("the field gone", async () => !(await field()).shown);
+  expect(storeAsks).toEqual([]);
+
+  await send(link);
+  const first = await asked();
+  expect(first.permission).toMatchObject({
+    lines: ["Read and change all your data on all websites", "Communicate with cooperating native applications"],
+    buttons: ["Cancel", "Add Extension"], everywhere: { on: false },
+  });
+  // Nothing installs before the answer: the file waits in its own folder and the field waits with it.
+  expect(readdirSync(downloads)).toEqual([`${stored}.crx`]);
+  expect(await here()).toBe(false);
+  expect(copies().filter(copy => /^[a-p]{32}\//.test(copy))).toEqual(before);
+  expect(await field()).toMatchObject({ shown: true, off: true });
+  await lookBoth("extension-store-ask");
+  await hush.click(...center(first.permission.deny));
+  await hush.waitFor("the prompt gone", s => s.permission === null);
+  await until("the field gone", async () => !(await field()).shown);
+  expect(await note()).toBe("");
+  expect(await here()).toBe(false);
+  await copiesAre(before);
+  expect(existsSync(downloads)).toBe(false);
+  expect(existsSync(keptFile(stored))).toBe(false);
+  expect(hush.log()).toContain(`store extension not added: ${stored}`);
+  expect(storeAsks).toHaveLength(1);
+  expect(Object.fromEntries(storeAsks[0].query)).toMatchObject({ response: "redirect", acceptformat: "crx3", x: `id=${stored}&uc` });
+  expect(storeAsks[0].query.get("prodversion")).toMatch(/^\d+(\.\d+){3}$/);
+  // The request carries no cookie and doesn't name this browser.
+  expect(storeAsks[0].cookie).toBeNull();
+  expect(storeAsks[0].agent).not.toMatch(/hush/i);
+
+  // A bare id typed into the field asks for the same file.
+  await open();
+  await hush.type(stored);
+  // The page takes each key in its own process, so the last ones land after the call returns.
+  await until("the typed id", async () => (await field()).text === stored).catch(() => {});
+  expect((await field()).text).toBe(stored);
+  await hush.key("return");
+  const from = hush.log().length;
+  await hush.click(...center((await asked()).permission.allow));
+  await until("the add", () => hush.log().slice(from).includes(`extension file installed: ${stored} `));
+  // Chromium shows a new extension's icon with no toast, so a one-Space add toasts nothing.
+  const added = await hush.waitFor("its icon", s => actionOf(s, stored)?.shown);
+  expect(added.toast.shown ? added.toast.text : null).toBeNull();
+  await copiesAre([...before, `${stored}/3.0`]);
+  expect(readFileSync(keptFile(stored)).equals(readFileSync(crx))).toBe(true);
+  await until("the row and the field gone", async () => !(await field()).shown
+    && await manager.evaluate(() => [...document.querySelectorAll(".item .name")].some(n => n.textContent === "Hush Stored")));
+  expect(await note()).toBe("");
+  expect(existsSync(downloads)).toBe(false);
+  expect(shares()).toEqual({ removals: {}, shared: [] });
+
+  // A download that fails says why under the header, keeps the field for another try and installs nothing.
+  const [none, page, other, away] = ["none", "page", "other", "away"].map(name => chromeID(`store:${name}`));
+  storeAnswers.set(none, { status: 204 });
+  storeAnswers.set(page, { body: "<!doctype html><title>Sign in</title>" });
+  storeAnswers.set(other, { file: crx });
+  storeAnswers.set(away, { redirect: `http://localhost:${store.port}/files/${encodeURIComponent(crx)}` });
+  const toast = (await hush.state()).toast.text;
+  const refused = async (text: string, said: string) => {
+    await send(text);
+    await until(`the note ${said}`, async () => await note() === `No extension was installed. ${said}.` && !(await field()).off);
+    expect(await field()).toMatchObject({ shown: true, focused: true, text });
+    const s = await hush.state();
+    expect(s.permission).toBeNull();
+    expect(s.toast.text).toBe(toast);
+    expect(existsSync(downloads)).toBe(false);
+  };
+  await refused(none, "The Chrome Web Store has no version of that extension for this browser");
+  await lookBoth("extension-store-refused");
+  await refused(`https://chromewebstore.google.com/detail/a-page/${page}`, "The Chrome Web Store sent something that isn't an extension");
+  await refused(chromeID("store:missing"), "The Chrome Web Store has no extension with that ID");
+  await refused(other, "The Chrome Web Store sent another extension");
+  await refused(away, "The download left its secure connection");
+  const sent = storeAsks.length;
+  await refused(`https://example.com/detail/hush-stored/${stored}`, "That link isn't to the Chrome Web Store");
+  await refused("hush stored", "That isn't a Web Store link or an extension ID");
+  // A lent tab is in Claude's hands, so its field starts no download.
+  await hush.key("l", "cmd", "shift");
+  await hush.waitFor("the lend", s => s.lends.length === 1);
+  await send(stored);
+  await until("the lent tab's note", async () => await note() === "No extension was installed. A tab lent to Claude adds no extensions.");
+  expect((await hush.state()).permission).toBeNull();
+  await hush.key("l", "cmd", "shift");
+  await hush.waitFor("the lend over", s => s.lends.length === 0);
+  expect(storeAsks).toHaveLength(sent);
+  await copiesAre([...before, `${stored}/3.0`]);
+  // A store line in the log names an id, a reason and a byte count, and never a link or a name.
+  const lines = hush.log().match(/store (?:fetch|extension)[^\n]*/g) ?? [];
+  for (const line of lines) {
+    expect(line).toMatch(/^store (fetch: [a-p]{32} \d+ bytes|fetch failed: [a-p]{32} [A-Za-z0-9]+ after \d+ bytes|extension not added: [a-p]{32}|fetch for [a-p]{32} brought [a-p]{32}, so nothing installs)$/);
+  }
+  expect(lines).toContain(`store fetch failed: ${none} noVersion after 0 bytes`);
+  expect(lines).toContain(`store fetch failed: ${page} notPacked after ${"<!doctype html><title>Sign in</title>".length} bytes`);
+  expect(lines).toContain(`store fetch failed: ${away} insecure after 0 bytes`);
+  expect(lines).toContain(`store fetch for ${other} brought ${stored}, so nothing installs`);
+
+  // With All Spaces on, the same file goes on to each other Space from the copy Hush kept.
+  await send(stored);
+  await hush.click(...center((await asked()).permission.everywhere.frame));
+  await hush.click(...center((await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true)).permission.allow));
+  await hush.waitFor("the toast", s => s.toast.text === "Added Hush Stored to all Spaces");
+  expect(shares().shared).toEqual([{ id: stored, name: "Hush Stored", path: keptFile(stored), except: [] }]);
+  const others = ["campus", "office", "personal"];
+  const spaceHolds = (space: string, want: boolean) => until(`${space} ${want ? "to get" : "to lose"} the store's extension`,
+    async () => (await hush.call("debug.extensions", { space })).list.some((e: any) => e.id === stored) === want);
+  await spaceHolds("campus", true);
+
+  // Remove from every Space takes each copy, and the kept file goes with the last one.
+  manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), stored).catch(() => {});
+  const leaving = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Stored”?");
+  await hush.click(...center(leaving.permission.everywhere.frame));
+  await hush.click(...center((await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true)).permission.allow));
+  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Stored from all Spaces" && !actionOf(s, stored));
+  for (const space of others) await spaceHolds(space, false);
+  await copiesAre(before);
+  await until("the kept file gone", () => !existsSync(keptFile(stored)));
+  await until("the removals to leave the file", () => Object.keys(shares().removals).length === 0);
+  expect(shares()).toEqual({ removals: {}, shared: [] });
+  // The other extensions are still installed, so their kept files stay.
+  expect(readdirSync(join(hush.dir, "extension-files")).sort()).toEqual([id, zipped].sort());
+});
+
+// Add to Hush: the store's own Add button does nothing in WebKit, so on a store item page the address pill
+// offers the same add the list's field runs, and Window > Add Extension to Hush does what a click on it does.
+test("a store item page offers Add to Hush in the address pill, which asks and installs like the list, dims once the extension is here and toasts a failure", async () => {
+  const stored = storeKey.id;
+  const item = (name: string, id: string) => `http://127.0.0.1:${store.port}/store/detail/${name}/${id}`;
+  const offer = (s: any) => s.toolbar.store;
+  const command = (r: any) => r?.kind === "command" && r.title === "Add Extension to Hush";
+  const typed = async () => {
+    await hush.key("t", "cmd");
+    await hush.waitFor("the command bar", s => s.commandBar?.shown && s.commandBar.inField && s.commandBar.text === "");
+    await hush.type("add ext");
+    await hush.waitFor("the typed text", s => s.commandBar.text === "add ext" && s.commandBar.rows.length > 0);
+  };
+  const unlisted = async () => {
+    await typed();
+    await Bun.sleep(300);
+    expect((await hush.state()).commandBar.rows.some(command)).toBe(false);
+    await hush.key("escape");
+    await hush.waitFor("the bar gone", s => !s.commandBar.shown);
+  };
+  expect(offer(await hush.state()).shown).toBe(false);
+  await hush.newTab(item("hush-stored", stored));
+  const landed = await hush.waitFor("the store page", s => s.page?.title === "hush-stored, a stand-in store page" && !s.page.loading);
+  const page = landed.tabs.general.active;
+  const before = copies();
+  const here = async () => (await hush.call("debug.extensions", { space: "general" })).list.some((e: any) => e.id === stored);
+  const asked = () => hush.waitFor("the add prompt", s => s.permission?.title === "Add “Hush Stored”?");
+  const ready = await hush.waitFor("the offer", s => offer(s).shown && offer(s).enabled);
+  expect(offer(ready)).toMatchObject({ title: "Add to Hush", label: "Add this extension to Hush", compact: false });
+  // It ends the address pill, the way the zoom badge does.
+  const at = offer(ready).frame, pill = ready.toolbar.pill;
+  expect(at).toMatchObject({ x: pill.x + pill.w - 6 - at.w, y: pill.y + 5, h: 20 });
+  expect(ready.toolbar.field.x + ready.toolbar.field.w).toBe(at.x - 8);
+  expect(ready.tips).toContainEqual(["Add to Hush", "Add this extension to Hush"]);
+  await lookBoth("extension-offer");
+
+  const sent = storeAsks.length;
+  await hush.click(...center(at));
+  const first = await asked();
+  expect(first.permission).toMatchObject({
+    lines: ["Read and change all your data on all websites", "Communicate with cooperating native applications"],
+    buttons: ["Cancel", "Add Extension"], everywhere: { on: false },
+  });
+  // The offer keeps its place and dims while the add runs, and a click on it starts no second download.
+  expect(offer(first)).toMatchObject({ shown: true, enabled: false, title: "Add to Hush", label: "Hush is adding an extension", frame: at });
+  await hush.click(...center(at));
+  await lookBoth("extension-offer-asking");
+  expect(storeAsks).toHaveLength(sent + 1);
+  expect(await here()).toBe(false);
+  await hush.click(...center(first.permission.deny));
+  const back = await hush.waitFor("the offer back", s => s.permission === null && offer(s).enabled);
+  expect(offer(back)).toMatchObject({ title: "Add to Hush", frame: at });
+  expect(await here()).toBe(false);
+  await copiesAre(before);
+
+  await hush.click(...center(at));
+  await hush.click(...center((await asked()).permission.allow));
+  const added = await hush.waitFor("the offer spent", s => offer(s).title === "Added to Hush" && !offer(s).enabled);
+  expect(offer(added)).toMatchObject({ shown: true, title: "Added to Hush", label: "This extension is already in this Space" });
+  expect(added.tips).toContainEqual(["Added to Hush", "This extension is already in this Space"]);
+  await hush.waitFor("its icon", s => actionOf(s, stored)?.shown);
+  await copiesAre([...before, `${stored}/3.0`]);
+  await lookBoth("extension-offer-added");
+  // The extension is here, so a click on the dim offer and the command both do nothing.
+  await hush.click(...center(offer(await hush.state()).frame));
+  await unlisted();
+  expect(storeAsks).toHaveLength(sent + 2);
+  expect((await hush.state()).permission).toBeNull();
+
+  // A download that fails says why in a toast, since a store page has no line of its own for it.
+  const gone = chromeID("store:offer");
+  await hush.newTab(item("gone", gone));
+  const other = await hush.waitFor("the second store page", s => s.page?.title === "gone, a stand-in store page" && offer(s).shown && offer(s).enabled);
+  await hush.click(...center(offer(other).frame));
+  const failed = await hush.waitFor("the failure's toast", s => s.toast.shown && s.toast.text === "The Chrome Web Store has no extension with that ID");
+  expect(failed.toast.icon).toBe("exclamationmark.triangle");
+  expect(failed.permission).toBeNull();
+  await lookBoth("extension-offer-failed");
+  await hush.waitFor("the offer back", s => offer(s).enabled);
+  // The command does what the click does.
+  storeAnswers.set(gone, { status: 204 });
+  await typed();
+  let bar = await hush.waitFor("the command", s => s.commandBar.rows.some(command));
+  expect(bar.commandBar.rows.find(command).detail).toBe("Window");
+  for (let i = 0; i < 8 && !command(bar.commandBar.rows[bar.commandBar.selected]); i++) {
+    await hush.key("down");
+    bar = await hush.state();
+  }
+  await hush.key("return");
+  await hush.waitFor("the command's toast", s => s.toast.shown && s.toast.text === "The Chrome Web Store has no version of that extension for this browser");
+  expect(hush.log()).toContain(`store fetch failed: ${gone} noVersion after 0 bytes`);
+
+  // A lent tab is in Claude's hands, so it gets no offer and no command.
+  await hush.waitFor("the offer back", s => offer(s).enabled);
+  await hush.key("l", "cmd", "shift");
+  await hush.waitFor("the lend", s => s.lends.length === 1 && !offer(s).shown);
+  await unlisted();
+  await hush.key("l", "cmd", "shift");
+  await hush.waitFor("the lend over", s => s.lends.length === 0 && offer(s).shown && offer(s).enabled);
+  // A page under the store that names no extension offers nothing.
+  await hush.open(`http://127.0.0.1:${store.port}/store/detail/gone`);
+  await hush.waitFor("a page with no id", s => s.page?.url?.endsWith("/store/detail/gone") && !s.page.loading && !offer(s).shown);
+
+  await hush.key("w", "cmd");
+  await hush.waitFor("the first store page", s => s.tabs.general.active === page && offer(s).title === "Added to Hush");
+  await hush.key("w", "cmd");
+  await hush.waitFor("the offer gone", s => s.tabs.general.active !== page && !offer(s).shown);
+  await listInFront();
+  manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), stored).catch(() => {});
+  await hush.click(...center((await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Stored”?")).permission.allow));
+  await hush.waitFor("its icon gone", s => !actionOf(s, stored) && s.permission === null);
+  await copiesAre(before);
+  await until("the kept file gone", () => !existsSync(keptFile(stored)));
+});
+
+// WebKit never updates an extension, so Hush asks the store which versions exist and takes or holds each one itself.
+const updateKey = packKey();
+let beforeUpdates: string[] = [];
+const updatedFile = (version: string, more: string[] = []) => {
+  const zip = zipFolder(folder, work, `updated-${version}`, {
+    manifest: m => {
+      m.name = "Hush Updated";
+      m.version = version;
+      m.action.default_title = "Hush Updated Action";
+      m.permissions = ["nativeMessaging", "storage", ...more];
+    },
+    // The first version to run leaves a mark in the extension's storage, and each version writes its own number beside the mark it finds.
+    change: copy => writeFileSync(join(copy, "cs.js"), `(async () => {
+  const version = chrome.runtime.getManifest().version;
+  const had = await chrome.storage.local.get("mark");
+  if (!had.mark) await chrome.storage.local.set({ mark: "set by " + version });
+  document.documentElement.dataset.hushUpdated = version + ", " + (await chrome.storage.local.get("mark")).mark;
+})();
+`),
+  });
+  return file(`updated-${version}.crx`, crx3(readFileSync(zip), updateKey));
+};
+const updateState = () => JSON.parse(readFileSync(join(hush.dir, "extension-updates.json"), "utf8"));
+const updateOthers = ["campus", "office", "personal"];
+const spaceHoldsUpdated = (space: string, want: boolean) => until(`${space} ${want ? "to get" : "to lose"} the updated extension`,
+  async () => (await hush.call("debug.extensions", { space })).list.some((e: any) => e.id === updateKey.id) === want);
+const versionsOf = (id: string) => copies().filter(copy => copy.startsWith(`${id}/`)).map(copy => copy.slice(33));
+
+test("Check for Updates takes a version that asks for nothing new in every Space with its storage kept, and one that asks for more waits for Update and the user's yes", async () => {
+  const upd = updateKey.id;
+  const [v10, v11, v12] = [updatedFile("1.0"), updatedFile("1.1"), updatedFile("1.2", ["tabs"])];
+  beforeUpdates = copies();
+  const note = () => manager.evaluate(() => document.getElementById("note")!.textContent);
+  const rowOf = () => manager.evaluate(id => {
+    const row = [...document.querySelectorAll(".item")].find(row => [...row.querySelectorAll(".more")].some(line => line.textContent === id));
+    return row ? {
+      name: row.querySelector(".name")!.textContent, mark: row.querySelector(".mark")?.textContent ?? null,
+      lines: [...row.querySelectorAll(".more")].map(line => line.textContent), buttons: [...row.querySelectorAll("button")].map(b => b.textContent),
+    } : null;
+  }, upd);
+  const granted = async () => (await manager.evaluate(() => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "list" })))
+    .find((e: any) => e.id === upd).permissions;
+  let marks = 0;
+  const marked = async (want: string) => {
+    const tag = `?mark=${++marks}`;
+    await hush.newTab(fixtures.url("/second") + tag);
+    const page = await hush.waitForPage("the marked page", p => p.url().endsWith(tag));
+    await page.waitForFunction(want => document.documentElement.dataset.hushUpdated === want, want, { timeout: 8000 }).catch(() => {});
+    expect(await page.evaluate(() => document.documentElement.dataset.hushUpdated)).toBe(want);
+    await hush.key("w", "cmd");
+    await hush.waitFor("the list in front again", s => s.page?.url?.includes("://extensions"));
+  };
+  const toastGone = () => hush.waitFor("the toast gone", s => !s.toast.shown);
+
+  // The launch found nothing from the store, so it asked the store nothing.
+  expect(updateAsks).toEqual([]);
+  storeAnswers.set(upd, { file: v10 });
+  storeVersions.set(upd, "1.0");
+  manager.evaluate(text => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "store", text }), upd).catch(() => {});
+  const add = await hush.waitFor("the add prompt", s => s.permission?.title === "Add “Hush Updated”?");
+  await hush.click(...center(add.permission.everywhere.frame));
+  await hush.click(...center((await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true)).permission.allow));
+  await hush.waitFor("the toast", s => s.toast.text === "Added Hush Updated to all Spaces");
+  for (const space of updateOthers) await spaceHoldsUpdated(space, true);
+  await until("a copy in each Space", () => versionsOf(upd).join() === "1.0,1.0,1.0,1.0").catch(() => {});
+  expect(versionsOf(upd)).toEqual(["1.0", "1.0", "1.0", "1.0"]);
+  await hush.waitFor("its icon", s => actionOf(s, upd)?.shown);
+  await marked("1.0, set by 1.0");
+  // A file the user installed by hand that names the store as its update address is checked too, and one with no such address never is.
+  const linkedKey = packKey(), linked = linkedKey.id;
+  const linkedZip = zipFolder(folder, work, "linked", { manifest: m => {
+    m.name = "Hush Linked";
+    m.version = "5.0";
+    m.action.default_title = "Hush Linked Action";
+    m.update_url = "https://clients2.google.com/service/update2/crx";
+  } });
+  expect(await install(file("linked.crx", crx3(readFileSync(linkedZip), linkedKey)))).toMatchObject({ ok: true, id: linked, version: "5.0", outcome: "installed" });
+  // A new extension pins before the others, so the place an update has to keep is read after it.
+  const place = actionOf(await hush.waitFor("the linked icon", s => actionOf(s, linked)?.shown), upd).pinned;
+  await manager.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+  await until("the row", async () => (await rowOf())?.lines.includes("Version 1.0") === true);
+  expect(await rowOf()).toEqual({ name: "Hush Updated", mark: null, lines: [upd, "Version 1.0", expect.stringMatching(/^Can use /)], buttons: ["Remove"] });
+
+  // A version that asks for nothing new goes into every Space that holds the extension, with no question.
+  storeVersions.set(upd, "1.1");
+  storeAnswers.set(upd, { file: v11 });
+  let fetched = storeAsks.length;
+  await press(manager, "#check");
+  const done = await hush.waitFor("the update's toast", s => s.toast.shown && s.toast.text === "Updated Hush Updated to 1.1");
+  expect(done.toast.icon).toBe("checkmark.circle");
+  expect(done.permission).toBeNull();
+  expect(versionsOf(upd)).toEqual(["1.1", "1.1", "1.1", "1.1"]);
+  expect(readFileSync(keptFile(upd)).equals(readFileSync(v11))).toBe(true);
+  expect(storeAsks).toHaveLength(fetched + 1);
+  // The check names each store extension's id and version and nothing else, with no cookie and no word of this browser.
+  expect(updateAsks).toHaveLength(1);
+  expect([...updateAsks[0].asked].sort()).toEqual([`id=${linked}&v=5.0&uc`, `id=${upd}&v=1.0&uc`].sort());
+  expect(updateAsks[0].cookie).toBeNull();
+  expect(updateAsks[0].agent).not.toMatch(/hush/i);
+  expect(updateState()).toMatchObject({ failures: 0, waiting: {}, kept: { [upd]: "1.1" }, approved: {} });
+  expect(hush.log()).toContain(`extension update check: ${linked} answered error-unknownApplication`);
+  // The new version is the same extension: its id, its place in the row and what it stored.
+  expect(actionOf(await hush.state(), upd)).toMatchObject({ pinned: place, shown: true, enabled: true });
+  await until("the new version in the row", async () => (await rowOf())?.lines.includes("Version 1.1") === true);
+  expect(await note()).toBe("");
+  await marked("1.1, set by 1.0");
+  for (const dir of holders()) {
+    const record = JSON.parse(readFileSync(join(dir, "../web-extensions.json"), "utf8")).extensions.find((e: any) => e.id === upd);
+    expect(record).toMatchObject({ store: true, pinned: true });
+  }
+
+  // A version that asks for more installs nothing: the row says so and offers Update.
+  storeVersions.set(upd, "1.2");
+  storeAnswers.set(upd, { file: v12 });
+  await toastGone();
+  fetched = storeAsks.length;
+  await press(manager, "#check");
+  const waits = await hush.waitFor("the waiting toast", s => s.toast.shown && s.toast.text === "1 extension has an update that needs your OK");
+  expect(waits.toast.icon).toBe("info.circle");
+  expect(waits.permission).toBeNull();
+  await hush.hover(...center(waits.toast.frame));
+  await until("the waiting row", async () => (await rowOf())?.mark === "Update Available");
+  expect(await rowOf()).toEqual({
+    name: "Hush Updated", mark: "Update Available", lines: [upd, "Version 1.1, and 1.2 needs your OK", expect.stringMatching(/^Can use /)],
+    buttons: ["Update", "Remove"],
+  });
+  expect(versionsOf(upd)).toEqual(["1.1", "1.1", "1.1", "1.1"]);
+  expect(readFileSync(keptFile(upd)).equals(readFileSync(v11))).toBe(true);
+  expect(updateState()).toMatchObject({ waiting: { [upd]: "1.2" }, kept: { [upd]: "1.1" }, approved: {} });
+  expect(await granted()).not.toContain("tabs");
+  // A toast at the top of the page ends above the header's buttons.
+  const held = await hush.state(), header = await box(manager, "#add");
+  expect(held.toast).toMatchObject({ shown: true, held: true });
+  expect(held.toast.frame.y + held.toast.frame.h).toBeLessThanOrEqual(held.sidebar.card.y + header.y);
+  await lookBoth("extension-update-waiting");
+  await hush.hover(held.toast.frame.x, held.toast.frame.y + 300);
+  await toastGone();
+  // The next check finds the same version waiting, so it downloads nothing again.
+  await press(manager, "#check");
+  await hush.waitFor("the waiting toast again", s => s.toast.shown && s.toast.text === "1 extension has an update that needs your OK");
+  expect(updateAsks).toHaveLength(3);
+  expect(storeAsks).toHaveLength(fetched + 1);
+
+  // Update asks with only the line the new version adds, and Cancel installs nothing.
+  await press(manager, `[data-update="${upd}"]`);
+  const ask = await hush.waitFor("the update prompt", s => s.permission?.title === "Update “Hush Updated”?");
+  expect(ask.permission).toMatchObject({ lines: ["Read your browsing history"], buttons: ["Cancel", "Update"], everywhere: null });
+  await lookBoth("extension-update-ask");
+  await hush.click(...center(ask.permission.deny));
+  await hush.waitFor("the prompt gone", s => s.permission === null);
+  await until("the Update button back", async () => (await rowOf())?.buttons.join() === "Update,Remove");
+  expect(versionsOf(upd)).toEqual(["1.1", "1.1", "1.1", "1.1"]);
+  expect(hush.log()).toContain(`extension update turned down: ${upd} 1.2`);
+  expect(await note()).toBe("");
+  // The user's yes covers every Space that holds the extension.
+  await press(manager, `[data-update="${upd}"]`);
+  await hush.click(...center((await hush.waitFor("the update prompt", s => s.permission?.title === "Update “Hush Updated”?")).permission.allow));
+  await hush.waitFor("the update's toast", s => s.toast.shown && s.toast.text === "Updated Hush Updated to 1.2" && s.permission === null);
+  await until("the new version in every Space", () => versionsOf(upd).join() === "1.2,1.2,1.2,1.2").catch(() => {});
+  expect(versionsOf(upd)).toEqual(["1.2", "1.2", "1.2", "1.2"]);
+  expect(readFileSync(keptFile(upd)).equals(readFileSync(v12))).toBe(true);
+  expect(updateState()).toMatchObject({ waiting: {}, kept: { [upd]: "1.2" }, approved: { [upd]: "1.2" } });
+  await until("the row with no update", async () => (await rowOf())?.buttons.join() === "Remove");
+  expect(await rowOf()).toMatchObject({ mark: null, lines: [upd, "Version 1.2", expect.stringMatching(/^Can use /)] });
+  expect(await granted()).toContain("tabs");
+  expect(actionOf(await hush.state(), upd)).toMatchObject({ pinned: place, shown: true });
+  await marked("1.2, set by 1.0");
+
+  // A check the store fails says why on the page and counts the failure, so the next one waits longer.
+  updateStatus = 500;
+  await press(manager, "#check");
+  await until("the failed check's note", async () => await note() === "Hush couldn't check for updates. The Chrome Web Store answered with error 500.");
+  updateStatus = 200;
+  expect(updateState()).toMatchObject({ failures: 1, kept: { [upd]: "1.2" } });
+  expect(versionsOf(upd)).toEqual(["1.2", "1.2", "1.2", "1.2"]);
+  // An update's line in the log names ids, versions, codes and byte counts, and never a name or an address.
+  const lines = hush.log().match(/extension updat[^\n]*/g) ?? [];
+  for (const line of lines) {
+    expect(line).toMatch(/^extension (update check: \d+ asked, \d+ bytes|update check: [a-p]{32} answered [A-Za-z0-9-]+|update check failed: [A-Za-z0-9]+ after \d+ bytes|update found: [a-p]{32} [0-9.]+ to [0-9.]+|updated: [a-p]{32} [0-9.]+ to [0-9.]+|update waits for the user: [a-p]{32} [0-9.]+ with \d+ more|update turned down: [a-p]{32} [0-9.]+)$/);
+  }
+  expect(lines).toContain(`extension update found: ${upd} 1.0 to 1.1`);
+  expect(lines).toContain(`extension updated: ${upd} 1.1 to 1.2`);
+  expect(lines).toContain(`extension update waits for the user: ${upd} 1.2 with 1 more`);
+  expect(lines).toContain("extension update check failed: status500 after 0 bytes");
+
+  manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), linked).catch(() => {});
+  await hush.click(...center((await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Linked”?")).permission.allow));
+  await hush.waitFor("its icon gone", s => !actionOf(s, linked) && s.permission === null);
+  await until("its kept file gone", () => !existsSync(keptFile(linked)));
+});
+
+test("a launch a day after the last check takes a new version with no toast, and a Space that opens later takes it from the file Hush kept", async () => {
+  const upd = updateKey.id;
+  const v13 = updatedFile("1.3", ["tabs"]);
+  storeVersions.set(upd, "1.3");
+  storeAnswers.set(upd, { file: v13 });
+  const [asked, fetched] = [updateAsks.length, storeAsks.length];
+  const quit = await hush.quit();
+  expectQuit(quit);
+  const saved = { ...updateState(), checked: Date.now() / 1000 - 2 * 86400, failures: 0 };
+  writeFileSync(join(hush.dir, "extension-updates.json"), JSON.stringify(saved));
+  hush = await Hush.launch("extensions", { args: launchArgs, env: { CFFIXED_USER_HOME: home }, dir: hush.dir });
+  await hush.waitFor("the extensions back", s => actionOf(s, upd));
+  // Only the Space that opened takes the version, and the others still hold the old one on disk.
+  await until("the launch's update", () => versionsOf(upd).join() === "1.2,1.2,1.2,1.3").catch(() => {});
+  expect(versionsOf(upd)).toEqual(["1.2", "1.2", "1.2", "1.3"]);
+  expect(updateAsks).toHaveLength(asked + 1);
+  expect(updateAsks[asked].asked).toEqual([`id=${upd}&v=1.2&uc`]);
+  expect(storeAsks).toHaveLength(fetched + 1);
+  // A Space shows the new version before Hush copies the file it kept, so the file is read once the state names it.
+  await until("the check saved", () => updateState().kept[upd] === "1.3");
+  expect(readFileSync(keptFile(upd)).equals(readFileSync(v13))).toBe(true);
+  expect(updateState()).toMatchObject({ failures: 0, waiting: {}, kept: { [upd]: "1.3" } });
+  expect(updateState().checked).toBeGreaterThan(Date.now() / 1000 - 60);
+  const quiet = await hush.state();
+  expect(quiet.toast.shown).toBe(false);
+  expect(quiet.toast.text).not.toContain("Updated");
+  expect(quiet.permission).toBeNull();
+
+  // Campus's profile loads for this read, and its copy takes the kept file with no second download.
+  await spaceHoldsUpdated("campus", true);
+  await until("Campus's update", () => versionsOf(upd).join() === "1.2,1.2,1.3,1.3").catch(() => {});
+  expect(versionsOf(upd)).toEqual(["1.2", "1.2", "1.3", "1.3"]);
+  expect(storeAsks).toHaveLength(fetched + 1);
+  expect(updateAsks).toHaveLength(asked + 1);
+
+  await listInFront();
+  manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), upd).catch(() => {});
+  const leaving = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Updated”?");
+  await hush.click(...center(leaving.permission.everywhere.frame));
+  await hush.click(...center((await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true)).permission.allow));
+  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Updated from all Spaces" && !actionOf(s, upd));
+  for (const space of updateOthers) await spaceHoldsUpdated(space, false);
+  await copiesAre(beforeUpdates);
+  await until("the kept file gone", () => !existsSync(keptFile(upd)));
+  await until("the removals to leave the file", () => Object.keys(shares().removals).length === 0);
+  expect(readdirSync(join(hush.dir, "extension-files")).sort()).toEqual([id, zipped].sort());
+});
+
+test("after a relaunch All Spaces still installs a packed extension into another Space from the file Hush kept, and the last Remove deletes Hush's copies and that file", async () => {
+  // A relaunch forgets which file each extension came from, so All Spaces finds the kept file by the extension's id.
+  await relaunch();
+  await hush.waitFor("the extensions back", s => action(s) && actionOf(s, zipped));
+  await listInFront();
+  const more = center((await hush.waitFor("the puzzle button", s => s.extensions.more)).extensions.more);
+  await hush.menu(...more, "All Spaces > Add “Hush Verify Action” to All Spaces");
+  await hush.waitFor("the toast", s => s.toast.text === "Added Hush Verify to all Spaces");
+  const kept = keptFile(id);
+  expect(shares().shared).toEqual([{ id, name: "Hush Verify", path: kept, except: [] }]);
+  expect(readFileSync(kept).equals(readFileSync(join(work, "keyed.zip")))).toBe(true);
+  // Campus's profile loads for this read, and its load installs the kept file into a copy of its own.
+  await spaceHas("campus", true);
+  await copiesAre([`${id}/2.0`, `${id}/2.0`, `${zipped}/1.2`]);
+
+  // A new version here reaches the other Space that holds the shared extension.
+  const last = zipFolder(folder, work, "v2.1", { manifest: m => { m.version = "2.1"; } });
+  expect(await install(file("v2.1.crx", crx3(readFileSync(last), key)))).toMatchObject({ ok: true, id, version: "2.1", outcome: "updated" });
+  await copiesAre([`${id}/2.1`, `${id}/2.1`, `${zipped}/1.2`]);
+  expect(readFileSync(kept).equals(readFileSync(join(work, "v2.1.crx")))).toBe(true);
+  expect(await has("campus")).toBe(true);
+
+  remove();
+  const asked = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Verify”?");
+  await hush.click(...center(asked.permission.everywhere.frame));
+  const on = await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true);
+  await hush.click(...center(on.permission.allow));
+  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Verify from all Spaces" && !action(s));
+  for (const space of ["campus", "office", "personal"]) await spaceHas(space, false);
+  await copiesAre([`${zipped}/1.2`]);
+  await until("the removals to leave the file", () => Object.keys(shares().removals).length === 0);
+  expect(shares()).toEqual({ removals: {}, shared: [] });
+  await until("the kept file gone", () => !existsSync(kept));
+  expect(existsSync(keptFile(zipped))).toBe(true);
+
+  manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), zipped).catch(() => {});
+  const second = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Zipped”?");
+  expect(second.permission.everywhere).toBeNull();
+  await hush.click(...center(second.permission.allow));
+  await hush.waitFor("the row gone", s => s.extensions.actions.length === 0 && s.permission === null);
+  await copiesAre([]);
+  await until("no kept file", () => readdirSync(join(hush.dir, "extension-files")).length === 0);
+});
+
+// WebKit has no page to load a folder from, so the checks from here on are for Hush's own list.
+const own = join(runDir, "loaded");
+let loaded = "";
+const general = (s: any) => s.tabs.general.open;
+const tabOf = (s: any, tab: string) => general(s).find((t: any) => t.id === tab);
+const box = (page: Page, selector: string) => page.evaluate(selector => {
+  const at = document.querySelector(selector)!.getBoundingClientRect();
+  return { x: at.x, y: at.y, w: at.width, h: at.height };
+}, selector);
+const press = async (page: Page, selector: string) => {
+  const [at, { sidebar: { card } }] = [await box(page, selector), await hush.state()];
+  await hush.click(card.x + at.x + at.w / 2, card.y + at.y + at.h / 2);
+};
+const show = async (tab: string) => {
+  await hush.click(...center(row(await hush.state(), tab).frame));
+  return hush.waitFor("the tab in front", s => s.tabs.general.active === tab);
+};
+const lookBoth = async (label: string) => {
+  for (const name of ["dark", "light"]) {
+    await hush.call("debug.appearance", { name });
+    await Bun.sleep(300);
+    await hush.capture(`${label}-${name}`);
+  }
+  await hush.call("debug.appearance", process.env.HUSH_APPEARANCE ? { name: process.env.HUSH_APPEARANCE } : {});
+};
+
+test("Load Unpacked asks for a folder and lists the new extension with no reload, and a folder with no manifest says so on the page", async () => {
+  const bare = join(runDir, "bare");
+  for (const dir of [bare, own]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(own, "manifest.json"), JSON.stringify({
+    manifest_version: 3, name: "Loaded Here", version: "1.0", permissions: ["storage"],
+    action: { default_title: "Loaded Here" }, background: { service_worker: "background.js" },
+    options_ui: { page: "options.html", open_in_tab: true },
+  }));
+  writeFileSync(join(own, "background.js"), "chrome.storage.local.set({ made: 1 });\n");
+  writeFileSync(join(own, "options.html"), "<!doctype html><title>Loaded Options</title><p>Options</p>\n");
+  writeFileSync(join(own, "page.html"), `<!doctype html><title>Loaded Page</title><a id="out" href="${fixtures.url("/hello")}">Out</a>\n`);
+
+  const names = () => manager.evaluate(() => [...document.querySelectorAll(".item .name")].map(n => n.textContent));
+  const note = () => manager.evaluate(() => document.getElementById("note")!.textContent);
+  const panels = async () => (await hush.state()).savePanels;
+  const asked = (await panels()).length;
+  // The packed tests removed their extensions with a message of their own, so the list draws again as it does on focus.
+  await manager.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+  await until("the empty list", async () => (await names()).length === 0);
+
+  // With no folder armed the gate cancels, the way the user's Cancel does.
+  await press(manager, "#load");
+  await until("the panel's answer", async () => (await panels()).length === asked + 1);
+  expect((await panels()).at(-1)).toEqual({ kind: "open", name: null, path: null, multiple: false, folders: true });
+  await until("the button back", () => manager.evaluate(() => !(document.getElementById("load") as HTMLButtonElement).disabled));
+  expect(await note()).toBe("");
+  expect(await names()).toEqual([]);
+
+  await hush.call("debug.openPanel", { paths: [bare] });
+  await press(manager, "#load");
+  await until("the note", async () => await note() !== "");
+  expect(await note()).toBe("No extension was loaded. That folder has no manifest.json that Hush can read.");
+  const refused = await hush.state();
+  expect(refused.ask).toBeNull();
+  expect(refused.sheet).toBeNull();
+  expect(refused.extensions.actions).toEqual([]);
+  expect(await names()).toEqual([]);
+  await lookBoth("extension-list-note");
+
+  await hush.call("debug.openPanel", { paths: [own] });
+  await press(manager, "#load");
+  await until("the new row", async () => (await names()).join() === "Loaded Here");
+  expect(await note()).toBe("");
+  const made = (await hush.call("debug.extensions", { space: "general" })).list;
+  expect(made).toMatchObject([{ name: "Loaded Here", enabled: true }]);
+  loaded = made[0].id;
+  await hush.waitFor("its icon", s => s.extensions.actions.some((a: any) => a.id === loaded && a.shown));
+  expect((await panels()).slice(asked).map((p: any) => p.kind)).toEqual(["open", "open", "open"]);
+  expect(hush.log()).toContain(`extension installed: ${loaded}`);
+  // The user added it to this Space alone, so no other Space gets it.
+  expect(shares()).toEqual({ removals: {}, shared: [] });
+  expect((await hush.call("debug.extensions", { space: "campus" })).list).toEqual([]);
+  await lookBoth("extension-list");
+});
+
+test("Options on the list opens the extension's options page in a new tab", async () => {
+  const before = await hush.state();
+  const list = before.tabs.general.active;
+  await press(manager, `[data-options="${loaded}"]`);
+  const s = await hush.waitFor("the options page", s => s.page?.title === "Loaded Options" && !s.page.loading);
+  expect(general(s)).toHaveLength(general(before).length + 1);
+  expect(general(s).at(-1)).toMatchObject({ id: s.tabs.general.active, url: `chrome-extension://${loaded}/options.html`, opener: list });
+  expect(tabOf(s, list).url).toContain("://extensions");
+  // The extension's own call for its options page opens a tab the same way.
+  const options = await hush.waitForPage("the options page", p => p.url().endsWith("/options.html"));
+  await options.evaluate(() => void (globalThis as any).chrome.runtime.openOptionsPage());
+  const again = await hush.waitFor("a second options tab", s => general(s).length === general(before).length + 2 && s.page?.title === "Loaded Options" && !s.page.loading);
+  expect(general(again).at(-1)).toMatchObject({ id: again.tabs.general.active, url: `chrome-extension://${loaded}/options.html` });
+  for (const left of [1, 0]) {
+    await hush.key("w", "cmd");
+    await hush.waitFor("the tab closed", s => general(s).length === general(before).length + left);
+  }
+  await show(list);
+});
+
+test("a tab with history keeps it when an address needs another kind of page, which opens in a new tab, and a new tab takes it in place", async () => {
+  const page = `chrome-extension://${loaded}/page.html`;
+  const start = await hush.state();
+  let count = general(start).length;
+  // What a step leaves: one more tab at the end of the open tabs, shown, with the asking tab where it was.
+  const beside = async (what: string, from: string, at: string, title: string) => {
+    const s = await hush.waitFor(what, s => general(s).length === count + 1 && s.page?.title === title && !s.page.loading);
+    count += 1;
+    expect(general(s).at(-1).id).toBe(s.tabs.general.active);
+    expect(s.tabs.general.active).not.toBe(from);
+    expect(tabOf(s, from).url).toBe(at);
+    return s.tabs.general.active as string;
+  };
+
+  // A tab from the command bar has no history yet, so it shows the extension's page itself.
+  await hush.newTab(page);
+  let s = await hush.waitFor("the extension's page", s => s.page?.title === "Loaded Page" && !s.page.loading);
+  expect(general(s)).toHaveLength(count += 1);
+  const extension = s.tabs.general.active;
+  expect(tabOf(s, extension).url).toBe(page);
+
+  const shown = await hush.waitForPage("the extension's page", p => p.url() === page);
+  await press(shown, "#out");
+  const web = await beside("the link's page in a new tab", extension, page, "Hello");
+  expect(tabOf(await hush.state(), web).opener).toBe(extension);
+
+  await hush.open(fixtures.url("/second"));
+  await hush.waitFor("Second in the same tab", s => s.page?.title === "Second" && !s.page.loading && general(s).length === count);
+  // A site can't send its tab to Hush's own pages, the way a Chromium page can't reach chrome://.
+  const second = await hush.waitForPage("the Second page", p => p.url() === fixtures.url("/second"));
+  await second.evaluate(to => void (location.href = to), listPage);
+  await hush.waitFor("the site's move refused", s => hush.log().includes("a hush:// address Hush didn't open was refused")
+    && s.page?.url === fixtures.url("/second") && general(s).length === count);
+  // chrome://extensions still opens the list, since old links and saved tabs can carry Chrome's name for it.
+  await hush.open("chrome://extensions");
+  const list = await beside("the list in a new tab", web, fixtures.url("/second"), "Extensions");
+  expect(tabOf(await hush.state(), list).url).toBe(listPage);
+  // The asking tab still goes back, which a swapped view couldn't.
+  await show(web);
+  await hush.key("[", "cmd");
+  await hush.waitFor("back on Hello", s => s.page?.title === "Hello" && s.tabs.general.active === web);
+  await hush.key("]", "cmd");
+  await hush.waitFor("forward on Second", s => s.page?.title === "Second" && s.tabs.general.active === web);
+
+  await hush.open(page);
+  await beside("the typed extension page in a new tab", web, fixtures.url("/second"), "Loaded Page");
+
+  // The other way round, a web address typed on the list leaves the list's tab alone.
+  s = await show(list);
+  const listed = tabOf(s, list).url;
+  await hush.open(fixtures.url("/hello"));
+  await beside("the web page in a new tab", list, listed, "Hello");
+
+  await show(web);
+  const icon = center((await hush.state()).extensions.actions.find((a: any) => a.id === loaded).frame);
+  await hush.menu(...icon, "Manage Extension");
+  const managed = await beside("Manage Extension's tab", web, fixtures.url("/second"), "Extensions");
+  expect(tabOf(await hush.state(), managed).url).toBe(`${listPage}/?id=${loaded}`);
+  await show(web);
+  await hush.menu(...icon, "Unpin");
+  const more = center((await hush.waitFor("the puzzle button", s => s.extensions.more)).extensions.more);
+  await hush.menu(...more, "Manage Extensions");
+  const all = await beside("Manage Extensions' tab", web, fixtures.url("/second"), "Extensions");
+  expect(tabOf(await hush.state(), all).url).toBe(listPage);
+  await show(web);
+  await hush.key("t", "cmd");
+  await hush.waitFor("the command bar", s => s.commandBar?.shown && s.commandBar.inField && s.commandBar.text === "");
+  await hush.type("extensions");
+  const bar = await hush.waitFor("the Extensions command", s => s.commandBar.rows.some((r: any) => r.kind === "command" && r.title === "Extensions"));
+  const at = bar.commandBar.rows.findIndex((r: any) => r.kind === "command" && r.title === "Extensions");
+  for (let i = 0; i < at; i++) await hush.key("down");
+  await hush.key("return");
+  await beside("Window > Extensions' tab", web, fixtures.url("/second"), "Extensions");
+});
+
+test("deleting a Space clears its extension data at once, its folder goes at the next launch, and every other Space's stays", async () => {
+  const saved = () => JSON.parse(readFileSync(join(hush.dir, "spaces.json"), "utf8")).spaces;
+  // A profile's extension data sits in its folder beside its store, so the box holds it and the folder's delete takes it along.
+  const data = (space: string) => join(hush.dir, "User Data", saved().find((s: any) => s.id === space).profile, "WebExtensions");
+  // This instance has a home of its own, which is where WebKit would put the data on its own, as Hush did before the box.
+  const apps = join(home, "Library/WebKit");
+  const outside = () => existsSync(apps) ? readdirSync(apps).filter(name => existsSync(join(apps, name, "WebExtensions"))) : [];
+
+  await hush.key("4", "ctrl");
+  await hush.waitFor("Personal shown", s => s.space === "personal");
+  expect((await hush.call("debug.extension", { path: own })).ok).toBe(true);
+  await until("both Spaces' data on the disk", () => existsSync(join(data("personal"), loaded)) && existsSync(join(data("general"), loaded)));
+  expect(outside()).toEqual([]);
+  const gone = data("personal");
+  const kept = join(data("general"), loaded);
+
+  const button = (s: any) => s.sidebar.spaces.find((b: any) => b.id === "personal");
+  await hush.menu(...center(button(await hush.state()).frame), "Delete Space…");
+  await hush.waitFor("the ask", s => s.ask?.title === "Delete Personal?");
+  await hush.key("delete", "cmd");
+  await hush.waitFor("Personal deleted", s => !button(s) && !s.ask);
+  // WebKit's helpers can write the folder back after a remove, so WebKit clears the data now and the folder waits for the next launch.
+  await until("its data cleared", () => hush.log().includes("a deleted profile's site and extension data were cleared, and its folder goes at the next launch"));
+  expect(hush.log()).toContain("a deleted profile's extension data went with it");
+  expect(existsSync(kept)).toBe(true);
+
+  const quit = await hush.quit();
+  expectQuit(quit);
+  hush = await Hush.launch("extensions", { dir: hush.dir, args: launchArgs, env: { CFFIXED_USER_HOME: home } });
+  await hush.waitFor("the relaunch", s => s.page && !s.page.loading);
+  expect(hush.log()).toContain("a deleted profile's files left the disk at launch");
+  expect(existsSync(gone)).toBe(false);
+  expect(existsSync(kept)).toBe(true);
+  expect(outside()).toEqual([]);
+});
+
+// Commands: Hush's menu sees a key first and the page next, and only a key both pass on reaches an extension, where
+// _execute_action opens the popup and a named command runs nothing.
+const keysFolder = join(runDir, "keys-extension");
+let keysID = "";
+const keysAction = (s: any) => s.extensions.actions.find((a: any) => a.id === keysID);
+const heardKeys = (s: any) => (s.page?.title ?? "").replace(/^Keys ?/, "");
+// A key's run reaches the toolbar after the page hears it, so a check that nothing ran waits past that.
+const settled = async () => {
+  await Bun.sleep(1200);
+  return hush.state();
+};
+
+test("an extension's keys go to the page first, on a tab of the user's", async () => {
+  mkdirSync(keysFolder, { recursive: true });
+  writeFileSync(join(keysFolder, "manifest.json"), JSON.stringify({
+    manifest_version: 3, name: "Hush Keys", version: "1.0",
+    action: { default_popup: "popup.html", default_title: "Hush Keys" },
+    background: { service_worker: "bg.js" },
+    commands: {
+      _execute_action: { suggested_key: { default: "Ctrl+Shift+Y" } },
+      ping: { suggested_key: { default: "Alt+Shift+J" }, description: "Ping" },
+      lend: { suggested_key: { default: "Ctrl+Shift+L" }, description: "Lend clash" },
+    },
+  }));
+  writeFileSync(join(keysFolder, "bg.js"), `chrome.commands.onCommand.addListener(name => chrome.action.setTitle({ title: "Ran " + name }));\n`);
+  writeFileSync(join(keysFolder, "popup.html"), `<!doctype html><title>Keys Popup</title><body style="width: 160px; height: 80px">keys popup`);
+  const installed = await hush.call("debug.extension", { path: keysFolder });
+  expect(installed.ok).toBe(true);
+  keysID = installed.id;
+  await hush.waitFor("its icon", s => keysAction(s)?.name === "Hush Keys");
+  await hush.newTab(`http://127.0.0.1:${store.port}/keys`);
+  await hush.waitFor("the keys page", s => s.page?.title === "Keys ready");
+  await hush.waitForPage("the keys page", p => p.url().endsWith("/keys"), 8000);
+  await hush.key("x");
+  const heard = await hush.waitFor("the page to hear x", s => heardKeys(s) === "KeyX");
+  expect(heard.responder.inPage).toBe(true);
+});
+
+test("Hush's own Cmd+Shift+L lends the tab though the extension asks for it, and the page never hears it", async () => {
+  await hush.newTab(`http://127.0.0.1:${store.port}/keys?lend`);
+  await hush.waitFor("the lend's own page", s => s.page?.url?.endsWith("/keys?lend") && s.page.title === "Keys ready");
+  await hush.waitForPage("the lend's own page", p => p.url().endsWith("/keys?lend"), 8000);
+  await hush.key("x");
+  await hush.waitFor("the page to hear x", s => heardKeys(s) === "KeyX");
+  await hush.key("l", "cmd", "shift");
+  const lent = await hush.waitFor("the lend", s => s.lends.length === 1);
+  expect(heardKeys(lent)).toBe("KeyX");
+  await hush.key("l", "cmd", "shift");
+  const back = await hush.waitFor("the lend over", s => s.lends.length === 0);
+  expect(heardKeys(back)).toBe("KeyX");
+  expect(back.extensions.popup).toBeNull();
+  expect(keysAction(back).name).toBe("Hush Keys");
+  await hush.key("w", "cmd");
+  await hush.waitFor("the keys page again", s => s.page?.url?.endsWith("/keys") && heardKeys(s) === "KeyX");
+});
+
+test("a named command's key reaches the page and runs nothing", async () => {
+  try {
+    await hush.key("j", "opt", "shift");
+    await hush.waitFor("the page to hear it", s => heardKeys(s) === "KeyX,opt+shift+KeyJ");
+    const after = await settled();
+    expect(after.extensions.popup).toBeNull();
+    expect(keysAction(after).name).toBe("Hush Keys");
+  } finally {
+    // A popup this key opened holds the keys, so it closes here and the action key's test still reaches the page.
+    if ((await hush.state()).extensions.popup) {
+      await hush.key("escape");
+      await hush.waitFor("the popup gone", s => s.extensions.popup === null);
+    }
+  }
+});
+
+test("the action's key the page keeps opens nothing, and the next one the page passes on opens the popup", async () => {
+  await hush.key("y", "cmd", "shift");
+  await hush.waitFor("the page to keep it", s => heardKeys(s) === "KeyX,opt+shift+KeyJ,cmd+shift+KeyY kept");
+  expect((await settled()).extensions.popup).toBeNull();
+
+  await hush.key("y", "cmd", "shift");
+  const opened = await hush.waitFor("the popup", s => s.extensions.popup?.id === keysID && s.extensions.popup.title === "Keys Popup");
+  expect(heardKeys(opened)).toBe("KeyX,opt+shift+KeyJ,cmd+shift+KeyY kept,cmd+shift+KeyY");
+  expect(keysAction(opened)).toMatchObject({ name: "Hush Keys", lit: true });
+  await hush.key("escape");
+  await hush.waitFor("the popup gone", s => s.extensions.popup === null);
+});
+
+test("a copy of the fixture under /tmp goes in by its real path, and each name for it gives Chrome's one id", async () => {
+  // A path through the /tmp link trapped the engine, so a folder under /private/tmp has to reach it by its real path.
+  const tmp = mkdtempSync("/private/tmp/hs33-"), linked = `${tmp}-link`, real = chromeID(tmp);
+  // debug.extension installs into the shown Space, so the list is read from that one.
+  const space = (await hush.state()).space;
+  const ids = async (): Promise<string[]> => (await hush.call("debug.extensions", { space })).list.map((e: any) => e.id);
+  const before = await ids();
+  try {
+    cpSync(folder, tmp, { recursive: true });
+    symlinkSync(tmp, linked);
+    // Chrome hashes the real path, so the /tmp link, a trailing slash and a link of the user's all name the one copy.
+    for (const path of [tmp, tmp.replace(/^\/private/, ""), `${tmp}/`, linked]) {
+      expect(await hush.call("debug.extension", { path })).toMatchObject({ ok: true, id: real });
+    }
+    // The install answers as it starts and the engine trapped about 0.5 s later, so the check waits for the copy to list.
+    await until("the copy listed", async () => (await ids()).includes(real));
+    expect((await ids()).filter(id => !before.includes(id))).toEqual([real]);
+  } finally {
+    rmSync(linked, { force: true });
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+// Chrome counts each extension call as a worker's work, so AdGuard's getPlatformInfo every 20 s keeps the worker whose handlers its options page asks.
+test("a worker that keeps calling the extension API stays past the 30 s idle, so a page's later ask gets the worker's own answer", async () => {
+  await hush.key("1", "ctrl");
+  await hush.waitFor("General", s => s.space === "general");
+  // Only a Web Store build gets the Chrome face, so the fixture goes in as one.
+  const wakeKey = packKey();
+  mkdirSync(work, { recursive: true });
+  const zip = zipFolder(folder, work, "wake", { manifest: m => { m.name = "Hush Wake"; m.action.default_title = "Hush Wake Action"; } });
+  expect(await hush.call("debug.extension", { file: file("wake.crx", crx3(readFileSync(zip), wakeKey)), store: true })).toMatchObject({ ok: true, id: wakeKey.id });
+  const wake = wakeKey.id;
+  const started = await hush.call("task.start", { name: "wake", space: "general", allow: ["*"] });
+  const page = await hush.pageFor(started.targetIDs[0]);
+  // The app hears of a title after the page sets it, and a page that just loaded has none yet, so the page itself gives its title.
+  const ask = async (query = "") => {
+    await page.goto(`chrome-extension://${wake}/wake.html${query}`);
+    return page.waitForFunction(() => document.title !== "Wake" && document.title, undefined, { timeout: 8000 });
+  };
+  // A worker that just loaded has no listener for the ask yet, so the first ask goes again until the worker answers.
+  let kept = "";
+  for (let n = 0; n < 20 && !kept.startsWith("Woke {"); n++) {
+    if (n) await Bun.sleep(500);
+    kept = await ask("?keep=45000");
+  }
+  expect(kept).toMatch(/^Woke \{"started":\d+\}$/);
+  // Beside it an idle worker holds a desktop app's port and closes another, after which WebKit tells the held port nothing at the unload.
+  const idleKey = packKey();
+  const idleZip = zipFolder(folder, work, "idle", { manifest: m => { m.name = "Hush Idle"; m.action.default_title = "Hush Idle Action"; } });
+  writeFileSync(join(hosts, "dev.hla.hushverify.json"),
+    JSON.stringify({ name: "dev.hla.hushverify", description: "S33's helper", path: helper, type: "stdio", allowed_origins: [`chrome-extension://${idleKey.id}/`] }));
+  expect(await hush.call("debug.extension", { file: file("idle.crx", crx3(readFileSync(idleZip), idleKey)), store: true })).toMatchObject({ ok: true, id: idleKey.id });
+  const idle = await hush.pageFor((await hush.call("task.start", { name: "idle", space: "general", allow: ["*"] })).targetIDs[0]);
+  await idle.goto(`chrome-extension://${idleKey.id}/popup.html`);
+  await until("the idle worker's helper", async () => {
+    await idle.evaluate(() => { (globalThis as any).chrome.runtime.sendMessage({ native: true, brief: true }, () => {}); });
+    await Bun.sleep(1000);
+    return helpers() > 0;
+  });
+  await idle.goto(fixtures.url("/hello"));
+  await Bun.sleep(36_000);
+  expect((await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === idleKey.id)?.running).toBe(false);
+  expect(helpers()).toBe(0);
+  await hush.call("task.end", { name: "idle" });
+  expect((await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === wake)?.running).toBe(true);
+  expect(await ask()).toBe(kept);
+  await hush.call("task.end", { name: "wake" });
+}, 90_000);

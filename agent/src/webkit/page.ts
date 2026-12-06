@@ -1,0 +1,953 @@
+// A Playwright-shaped page for an engine with no CDP: the parts of the API execute code uses, built on Playwright's own
+// injected script in Hush's world and on trusted input Hush hands the web view.
+import { readFileSync, copyFileSync } from "node:fs";
+import { basename } from "node:path";
+import { ToolError } from "../session";
+import { outsideFolders, uploadFolders, uploadRefusal } from "../uploads";
+import { Network, networkEvents, noRouting, urlMatches, type UrlMatch } from "./network";
+
+class TimeoutError extends Error { name = "TimeoutError"; }
+
+// Code that reaches for a part of Playwright WebKit can't serve gets this, so it fails at once with a reason.
+export class MissingError extends Error { name = "Error"; }
+
+export type WkEvent = { type: string; seq: number; page?: string; [key: string]: any };
+
+// Every pushed line for one task, numbered, so a wait set up after an event still finds it.
+export class Feed {
+  private events: WkEvent[] = [];
+  private next = 0;
+  private waiters = new Set<{ test: (event: WkEvent) => boolean; resolve: (event: WkEvent) => void }>();
+
+  get seq(): number { return this.next; }
+
+  push(line: Record<string, any>): WkEvent {
+    const event = { ...line, seq: ++this.next } as WkEvent;
+    this.events.push(event);
+    if (this.events.length > 2000) this.events.splice(0, 1000);
+    for (const waiter of [...this.waiters]) {
+      if (!waiter.test(event)) continue;
+      this.waiters.delete(waiter);
+      waiter.resolve(event);
+    }
+    return event;
+  }
+
+  since(seq: number, page?: string): WkEvent[] {
+    return this.events.filter(event => event.seq > seq && (!page || event.page === page));
+  }
+
+  wait(test: (event: WkEvent) => boolean, ms: number, after = -1): Promise<WkEvent> {
+    if (after >= 0) {
+      const seen = this.events.find(event => event.seq > after && test(event));
+      if (seen) return Promise.resolve(seen);
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = { test, resolve: (event: WkEvent) => { clearTimeout(timer); resolve(event); } };
+      this.waiters.add(waiter);
+      const timer = setTimeout(() => {
+        this.waiters.delete(waiter);
+        reject(new TimeoutError(`no matching event in ${ms} ms`));
+      }, ms);
+    });
+  }
+}
+
+// What a page needs from its task: Hush's wk verbs, the feed, the folders and the task's other pages.
+export interface Wire {
+  readonly feed: Feed;
+  readonly tasksRoot: string;
+  call(page: string, verb: string, args?: Record<string, unknown>, ms?: number): Promise<any>;
+  context(): unknown;
+  newPage(): Promise<Page>;
+  nextPage(after: number, ms: number): Promise<Page>;
+  dialogFor(page: Page): Promise<WkDialog>;
+}
+
+type Point = { x: number; y: number };
+type FrameInfo = { name: string; parent: string | null; iframe: string };
+type Text = string | RegExp;
+type FilePayload = { name: string; mimeType: string; buffer: Buffer };
+
+const quoteText = (text: Text, exact?: boolean) => text instanceof RegExp ? String(text) : JSON.stringify(text) + (exact ? "s" : "i");
+const quoteAttr = (text: Text, exact?: boolean) => text instanceof RegExp ? String(text)
+  : `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"${exact ? "s" : "i"}`;
+const roleSelector = (role: string, options: { name?: Text; exact?: boolean } = {}) =>
+  `internal:role=${role}${options.name !== undefined ? `[name=${quoteAttr(options.name, options.exact)}]` : ""}`;
+
+// The keys code presses most, as the character AppKit puts in the event and the US key code.
+const keys: Record<string, [string, number]> = {
+  Enter: ["\r", 36], Tab: ["\t", 48], Backspace: ["\u007f", 51], Escape: ["\u001b", 53], Delete: ["\uf728", 117],
+  ArrowUp: ["\uf700", 126], ArrowDown: ["\uf701", 125], ArrowLeft: ["\uf702", 123], ArrowRight: ["\uf703", 124],
+  Home: ["\uf729", 115], End: ["\uf72b", 119], PageUp: ["\uf72c", 116], PageDown: ["\uf72d", 121], " ": [" ", 49], Space: [" ", 49],
+};
+const letterCodes = "asdfhgzxcv_bqweryt123465=97-80]ou[ip_lj'k;\\,/nm.";
+const codeFor = (char: string) => Math.max(0, letterCodes.indexOf(char.toLowerCase()));
+const modNames: Record<string, string> = { Meta: "cmd", Control: "ctrl", Shift: "shift", Alt: "opt", ControlOrMeta: "cmd" };
+// An agent's window has no menu for Cmd keys to reach, so the editing ones go as the menu's selectors.
+const cmdSelectors: Record<string, string> = { a: "selectAll:", c: "copy:", v: "paste:", x: "cut:", z: "undo:" };
+
+// Names the method code asked for that WebKit has no way to serve, rather than letting it read as undefined.
+export function strict<T extends object>(target: T, what: string): T {
+  return new Proxy(target, {
+    get(object, key, receiver) {
+      if (typeof key === "symbol" || key in object || ["then", "toJSON", "constructor", "inspect", "asymmetricMatch", "$$typeof"].includes(key)) {
+        return Reflect.get(object, key, receiver);
+      }
+      return () => { throw new MissingError(`${what}.${key}() isn't available in Hush's WebKit engine, which has no CDP, so do it another way or with page.evaluate`); };
+    },
+  });
+}
+
+async function poll(test: () => Promise<boolean>, timeout: number, what: string) {
+  const until = Date.now() + timeout;
+  while (!(await test())) {
+    if (Date.now() > until) throw new TimeoutError(`${what}: Timeout ${timeout}ms exceeded.`);
+    await Bun.sleep(50);
+  }
+}
+
+function cancelled(event: WkEvent): boolean {
+  return event.phase === "fail" && event.domain === "NSURLErrorDomain" && event.code === -999;
+}
+
+// WebKit can tell of a new load before it ends the one it replaced, so a start counts until an end matches it.
+export function inFlight(events: WkEvent[]): boolean {
+  const navs = events.filter(e => e.type === "nav");
+  const since = navs.slice(navs.findLastIndex(e => e.phase === "finish") + 1);
+  let open = 0;
+  for (const { phase, stayed } of since) {
+    if (phase === "start") open++;
+    // A committed load that gets replaced reports no end, so the next commit leaves only its own load open.
+    if (phase === "commit") open = 1;
+    if (phase === "fail" && !stayed) open = Math.max(0, open - 1);
+  }
+  return open > 0;
+}
+
+function sameDocument(from: string, to: string): boolean {
+  try {
+    const a = new URL(from), b = new URL(to);
+    return b.hash !== "" && a.href.split("#")[0] === b.href.split("#")[0];
+  } catch {
+    return false;
+  }
+}
+
+export class WkDialog {
+  private answer?: "accepted" | "dismissed";
+  constructor(private readonly page: Page, private readonly kind: string, private readonly text: string,
+              private readonly fill: string, private readonly onAnswer: (how: "accepted" | "dismissed") => void) {}
+  type() { return this.kind; }
+  message() { return this.text; }
+  defaultValue() { return this.fill; }
+  get answered() { return this.answer; }
+  async accept(text?: string) {
+    if (this.answer) return;
+    this.answer = "accepted";
+    this.onAnswer("accepted");
+    await this.page.call("dialog", { accept: true, text: text ?? this.fill });
+  }
+  async dismiss() {
+    if (this.answer) return;
+    this.answer = "dismissed";
+    this.onAnswer("dismissed");
+    await this.page.call("dialog", { accept: false });
+  }
+}
+
+export class Page {
+  defaultTimeout = 10_000;
+  navigationTimeout = 25_000;
+  // Keys go to the frame that holds focus, and the last locator action is what put it there.
+  focusFrame: string | null = null;
+  // WebKit takes a drag only as moves that carry the button, so the page keeps where the pointer is and what it holds.
+  private pointer: { x: number; y: number; frame: string | null; held: string | null; seq: number } = { x: 0, y: 0, frame: null, held: null, seq: 0 };
+  closed = false;
+  address: string;
+  readonly listeners = new Map<string, Set<(value: any) => void>>();
+  private frameInfos = new Map<string, FrameInfo>();
+  private frameSeq = 0;
+  readonly proxy: Page;
+  readonly network: Network;
+
+  constructor(readonly wire: Wire, readonly id: string, url: string) {
+    this.address = url;
+    this.proxy = strict(this, "page");
+    this.network = new Network(this.proxy);
+  }
+
+  // The session hands each pushed line for this page here first.
+  heard(event: WkEvent) {
+    if (event.type === "nav" && event.main !== false && (event.phase === "commit" || event.phase === "finish") && event.url) {
+      this.address = event.url;
+      // Hush forgets a document's frames at its commit, so their names start over too.
+      if (event.phase === "commit") this.frameInfos.clear();
+      this.emit(event.phase === "commit" ? "domcontentloaded" : "load", this.proxy);
+    } else if ((event.type === "url" || (event.type === "nav" && event.stayed)) && event.url) {
+      this.address = event.url;
+    } else if (event.type === "closed") {
+      this.closed = true;
+      this.emit("close", this.proxy);
+    }
+  }
+
+  // A dialog holds the page's scripts until it's answered, as under Playwright, so a call it refused waits for the answer and goes again.
+  async call(verb: string, args: Record<string, unknown> = {}, ms?: number): Promise<any> {
+    for (;;) {
+      const seq = this.wire.feed.seq;
+      try {
+        return await this.wire.call(this.id, verb, args, ms);
+      } catch (error) {
+        if (!(error instanceof Error && error.message.startsWith("dialog_open:"))) throw error;
+        await this.wire.feed.wait(e => e.page === this.id && (e.type === "dialog_closed" || e.type === "closed"), 600_000, seq);
+        if (this.closed) throw new Error("Target page, context or browser has been closed");
+      }
+    }
+  }
+
+  emit(name: string, value: unknown) {
+    for (const listener of [...this.listeners.get(name) ?? []]) {
+      try { listener(value); } catch {}
+    }
+  }
+
+  on(name: string, listener: (value: any) => void) {
+    if (!["dialog", "close", "load", "domcontentloaded"].includes(name) && !networkEvents.has(name)) {
+      throw new MissingError(`page.on("${name}") isn't available in Hush's WebKit engine, which has no CDP, so read the events in each result instead`);
+    }
+    let set = this.listeners.get(name);
+    if (!set) this.listeners.set(name, set = new Set());
+    set.add(listener);
+    return this.proxy;
+  }
+  addListener(name: string, listener: (value: any) => void) { return this.on(name, listener); }
+  once(name: string, listener: (value: any) => void) {
+    const once = (value: unknown) => { this.off(name, once); listener(value); };
+    return this.on(name, once);
+  }
+  off(name: string, listener: (value: any) => void) {
+    this.listeners.get(name)?.delete(listener);
+    return this.proxy;
+  }
+  removeListener(name: string, listener: (value: any) => void) { return this.off(name, listener); }
+
+  async waitForEvent(name: string, options: { timeout?: number; predicate?: (value: any) => unknown } | ((value: any) => unknown) = {}) {
+    const timeout = typeof options === "function" ? this.defaultTimeout : options.timeout ?? this.defaultTimeout;
+    if (networkEvents.has(name)) {
+      const predicate = typeof options === "function" ? options : options.predicate;
+      return this.waitForLoad(name, "waitForEvent", value => predicate ? predicate(value) : true, timeout);
+    }
+    const seq = this.wire.feed.seq;
+    if (name === "popup") return this.wire.nextPage(seq, timeout);
+    if (name === "dialog") return this.wire.dialogFor(this);
+    if (name === "load" || name === "domcontentloaded" || name === "close") {
+      const want = name === "close" ? (e: WkEvent) => e.type === "closed" : (e: WkEvent) => e.type === "nav" && e.phase === (name === "load" ? "finish" : "commit");
+      await this.wire.feed.wait(e => e.page === this.id && want(e), timeout, seq).catch(() => {
+        throw new TimeoutError(`page.waitForEvent: Timeout ${timeout}ms exceeded while waiting for event "${name}"`);
+      });
+      return this.proxy;
+    }
+    throw new MissingError(`page.waitForEvent("${name}") isn't available in Hush's WebKit engine, which has no CDP, so read the events in each result instead`);
+  }
+
+  async waitForRequest(match: UrlMatch | ((request: any) => unknown), options: { timeout?: number } = {}) {
+    return this.waitForLoad("request", "waitForRequest", this.loadTest(match), options.timeout ?? this.defaultTimeout);
+  }
+
+  async waitForResponse(match: UrlMatch | ((response: any) => unknown), options: { timeout?: number } = {}) {
+    return this.waitForLoad("response", "waitForResponse", this.loadTest(match), options.timeout ?? this.defaultTimeout);
+  }
+
+  // A function takes the request or response itself as Playwright's does, while a string or a pattern reads its URL.
+  private loadTest(match: UrlMatch | ((value: any) => unknown)): (value: any) => unknown {
+    if (typeof match === "function") return match as (value: any) => unknown;
+    return value => urlMatches(match, value.url());
+  }
+
+  private waitForLoad(event: string, method: string, test: (value: any) => unknown, timeout: number): Promise<any> {
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const finish = (end: () => void) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        this.off(event, listener);
+        this.off("close", closed);
+        end();
+      };
+      const listener = async (value: any) => {
+        try {
+          if (await test(value)) finish(() => resolve(value));
+        } catch (error) {
+          finish(() => reject(error));
+        }
+      };
+      const closed = () => finish(() => reject(new Error(`page.${method}: Target page, context or browser has been closed`)));
+      const timer = timeout > 0 ? setTimeout(() => finish(() => reject(new TimeoutError(`page.${method}: Timeout ${timeout}ms exceeded while waiting for event "${event}"`))), timeout) : undefined;
+      this.on(event, listener);
+      this.on("close", closed);
+    });
+  }
+
+  route(): never { throw noRouting("page.route"); }
+  unroute(): never { throw noRouting("page.unroute"); }
+  unrouteAll(): never { throw noRouting("page.unrouteAll"); }
+  routeFromHAR(): never { throw noRouting("page.routeFromHAR"); }
+  routeWebSocket(): never { throw noRouting("page.routeWebSocket"); }
+  setExtraHTTPHeaders(): never { throw noRouting("page.setExtraHTTPHeaders"); }
+
+  url(): string { return this.address; }
+  isClosed(): boolean { return this.closed; }
+  context() { return this.wire.context(); }
+  async bringToFront() {}
+  setDefaultTimeout(ms: number) { this.defaultTimeout = ms; }
+  setDefaultNavigationTimeout(ms: number) { this.navigationTimeout = ms; }
+
+  // WKWebView.title can still hold the old title at didFinish, so the title comes from the document as Playwright's does.
+  async title(): Promise<string> { return this.hush(null, "return document.title"); }
+  async content(): Promise<string> { return this.hush(null, "return document.documentElement ? document.documentElement.outerHTML : ''"); }
+
+  // A dialog during the load holds the load, so goto waits on through it as Playwright's does, and execute pauses.
+  async goto(url: string, options: { timeout?: number; waitUntil?: string } = {}): Promise<null> {
+    const timeout = options.timeout ?? this.navigationTimeout;
+    const target = new URL(url, this.address === "about:blank" ? undefined : this.address).href;
+    const seq = this.wire.feed.seq;
+    const inPage = sameDocument(this.address, target);
+    await this.call("load", { url: target });
+    if (inPage) {
+      await this.wire.feed.wait(e => e.page === this.id && e.type === "url" && e.url === target, 2000, seq).catch(() => {});
+      return null;
+    }
+    const ends = options.waitUntil === "commit" ? ["commit", "fail", "blocked"] : ["finish", "fail", "blocked"];
+    const log = `\nCall log:\n  - navigating to "${target}", waiting until "${options.waitUntil ?? "load"}"`;
+    const deadline = Date.now() + timeout;
+    const ended = (after: number) => this.settled("goto", e => e.type === "nav" && ends.includes(e.phase),
+      Math.max(1, deadline - Date.now()), after, log, timeout);
+    let end = await ended(seq);
+    // A site's own redirect cancels the load it replaces, so the wait goes on with the load that follows.
+    while (cancelled(end) && await this.replaced(end.seq, deadline)) end = await ended(end.seq);
+    if (end.phase === "blocked") throw new Error(`page.goto: net::ERR_BLOCKED_BY_CLIENT at ${target}`);
+    if (end.phase === "fail") throw new Error(`page.goto: ${end.text ?? "the navigation failed"} at ${target}`);
+    return null;
+  }
+
+  async reload(options: { timeout?: number } = {}) { return this.history("reload", options.timeout); }
+  async goBack(options: { timeout?: number } = {}) { return this.history("back", options.timeout); }
+  async goForward(options: { timeout?: number } = {}) { return this.history("forward", options.timeout); }
+
+  // A page from the back-forward cache or a pushState entry reports no load, so the address change ends the wait too.
+  private async history(to: string, timeout = this.navigationTimeout): Promise<null> {
+    const seq = this.wire.feed.seq;
+    const { moved } = await this.call("go", { to });
+    if (!moved) return null;
+    await this.settled(to === "reload" ? "reload" : to === "back" ? "goBack" : "goForward",
+      e => (e.type === "nav" && ["finish", "fail"].includes(e.phase)) || (to !== "reload" && e.type === "url"), timeout, seq);
+    return null;
+  }
+
+  private async replaced(failed: number, deadline: number): Promise<boolean> {
+    const own = (e: WkEvent) => e.page === this.id && e.type === "nav";
+    if (inFlight(this.wire.feed.since(-1, this.id).filter(e => e.seq <= failed))) return true;
+    return this.wire.feed.wait(e => own(e) && ["start", "blocked"].includes(e.phase), Math.min(1000, Math.max(1, deadline - Date.now())), failed)
+      .then(() => true, () => false);
+  }
+
+  // A page that closes mid-load, as a crashed one does, reports no end for the load, so its close ends the wait.
+  private async settled(method: string, test: (event: WkEvent) => boolean, timeout: number, seq: number, log = "", said = timeout): Promise<WkEvent> {
+    const end = await this.wire.feed.wait(e => e.page === this.id && (e.type === "closed" || test(e)), timeout, seq).catch(() => {
+      throw new TimeoutError(`page.${method}: Timeout ${said}ms exceeded.${log}`);
+    });
+    if (end.type === "closed") throw new Error(`page.${method}: Target page, context or browser has been closed`);
+    return end;
+  }
+
+  async close() {
+    if (this.closed) return;
+    await this.call("close");
+    await this.wire.feed.wait(e => e.page === this.id && e.type === "closed", 3000).catch(() => {});
+  }
+
+  // Runs in the page's own world like Playwright's evaluate, so page globals are there and Hush's helpers are not.
+  async evaluate<T>(fn: string | ((arg: any) => T), arg?: unknown): Promise<T> {
+    const body = typeof fn === "string" ? `return (${fn});` : `return await (${fn.toString()})(arg);`;
+    return this.call("js", { world: "page", body, args: { arg: arg ?? null } }, 600_000);
+  }
+
+  async waitForFunction(fn: string | ((arg: any) => unknown), arg?: unknown, options: { timeout?: number; polling?: number } = {}) {
+    let value: unknown;
+    await poll(async () => Boolean(value = await this.evaluate(fn as any, arg)), options.timeout ?? this.defaultTimeout, "page.waitForFunction");
+    return value;
+  }
+
+  locator(selector: string, options?: { hasText?: Text }): Locator {
+    const base = new Locator(this, selector, null);
+    return options?.hasText !== undefined ? base.filter({ hasText: options.hasText }) : base;
+  }
+  getByRole(role: string, options: { name?: Text; exact?: boolean } = {}) { return this.locator(roleSelector(role, options)); }
+  getByText(text: Text, options: { exact?: boolean } = {}) { return this.locator(`internal:text=${quoteText(text, options.exact)}`); }
+  getByLabel(text: Text, options: { exact?: boolean } = {}) { return this.locator(`internal:label=${quoteText(text, options.exact)}`); }
+  getByPlaceholder(text: Text, options: { exact?: boolean } = {}) { return this.locator(`internal:attr=[placeholder=${quoteAttr(text, options.exact)}]`); }
+  getByAltText(text: Text, options: { exact?: boolean } = {}) { return this.locator(`internal:attr=[alt=${quoteAttr(text, options.exact)}]`); }
+  getByTitle(text: Text, options: { exact?: boolean } = {}) { return this.locator(`internal:attr=[title=${quoteAttr(text, options.exact)}]`); }
+  getByTestId(id: Text) { return this.locator(`internal:testid=[data-testid=${quoteAttr(id, true)}]`); }
+  frameLocator(selector: string): FrameScope { return new FrameScope(this, selector, null); }
+  frames(): never { throw noFrames("page.frames"); }
+  frame(): never { throw noFrames("page.frame"); }
+  mainFrame(): never { throw noFrames("page.mainFrame"); }
+
+  // The selector-first forms are older Playwright, and code still reaches for them.
+  async click(selector: string, options?: ClickOptions) { return this.locator(selector).click(options); }
+  async dblclick(selector: string, options?: ClickOptions) { return this.locator(selector).dblclick(options); }
+  async fill(selector: string, value: string) { return this.locator(selector).fill(value); }
+  async type(selector: string, text: string) { return this.locator(selector).pressSequentially(text); }
+  async press(selector: string, key: string) { return this.locator(selector).press(key); }
+  async check(selector: string) { return this.locator(selector).check(); }
+  async uncheck(selector: string) { return this.locator(selector).uncheck(); }
+  async hover(selector: string) { return this.locator(selector).hover(); }
+  async focus(selector: string) { return this.locator(selector).focus(); }
+  async selectOption(selector: string, values: string | string[]) { return this.locator(selector).selectOption(values); }
+  async setInputFiles(selector: string, files: Files) { return this.locator(selector).setInputFiles(files); }
+  async textContent(selector: string) { return this.locator(selector).textContent(); }
+  async innerText(selector: string) { return this.locator(selector).innerText(); }
+  async innerHTML(selector: string) { return this.locator(selector).innerHTML(); }
+  async inputValue(selector: string) { return this.locator(selector).inputValue(); }
+  async getAttribute(selector: string, name: string) { return this.locator(selector).getAttribute(name); }
+  async isVisible(selector: string) { return this.locator(selector).isVisible(); }
+  async isChecked(selector: string) { return this.locator(selector).isChecked(); }
+  async waitForSelector(selector: string, options: { state?: "attached" | "detached" | "visible" | "hidden"; timeout?: number } = {}) {
+    await this.locator(selector).waitFor(options);
+    return null;
+  }
+  async $eval(selector: string, fn: (el: Element, arg: any) => unknown, arg?: unknown) { return this.locator(selector).first().evaluate(fn, arg); }
+  async $$eval(selector: string, fn: (els: Element[], arg: any) => unknown, arg?: unknown) { return this.locator(selector).evaluateAll(fn, arg); }
+
+  readonly keyboard = {
+    press: async (combo: string) => {
+      const parts = combo.split("+");
+      const key = parts.length > 1 && parts.at(-1) === "" ? "+" : parts.pop()!;
+      const mods = parts.filter(Boolean).map(part => modNames[part] ?? part.toLowerCase());
+      const action = mods.includes("cmd") ? (key.toLowerCase() === "z" && mods.includes("shift") ? "redo:" : cmdSelectors[key.toLowerCase()]) : undefined;
+      if (action) {
+        await this.call("input", { kind: "selector", name: action });
+        return;
+      }
+      const [chars, code] = keys[key] ?? [key.length === 1 ? key : "", codeFor(key)];
+      const shifted = mods.includes("shift") || (key.length === 1 && key !== key.toLowerCase());
+      const before = await this.inputCount("keyup", this.focusFrame);
+      await this.call("input", { kind: "key", chars: mods.includes("shift") ? chars.toUpperCase() : chars, unmod: chars.toLowerCase(), code,
+                                 mods: shifted && !mods.includes("shift") ? [...mods, "shift"] : mods });
+      await this.inputSettled("keyup", before, this.focusFrame);
+    },
+    type: async (text: string) => { for (const char of text) await this.keyboard.press(char === "\n" ? "Enter" : char); },
+    insertText: async (text: string) => {
+      const before = await this.inputCount("input", this.focusFrame);
+      await this.call("input", { kind: "insert", text });
+      await this.inputSettled("input", before, this.focusFrame);
+    },
+  };
+
+  readonly mouse = {
+    click: async (x: number, y: number, options: { clickCount?: number; button?: string } = {}) => this.clickAt({ x, y }, null, options.clickCount ?? 1, [], options.button),
+    dblclick: async (x: number, y: number) => this.clickAt({ x, y }, null, 2),
+    move: async (x: number, y: number, options: { steps?: number } = {}) => this.moveTo({ x, y }, this.pointer.held ? this.pointer.frame : null, options.steps),
+    down: async (options: { button?: string; clickCount?: number } = {}) => {
+      const button = mouseButton(options.button, "page.mouse.down");
+      const { x, y } = this.pointer;
+      this.pointer.seq = this.wire.feed.seq;
+      await this.call("input", { kind: "down", x, y, button, clicks: options.clickCount ?? 1 });
+      await this.seen();
+      this.pointer.held = button;
+    },
+    up: async (options: { button?: string; clickCount?: number } = {}) => {
+      const button = mouseButton(options.button ?? this.pointer.held ?? undefined, "page.mouse.up");
+      const { x, y, frame, seq } = this.pointer;
+      const refused = () => this.wire.feed.since(seq, this.id).some(event => event.type === "drag_refused");
+      const before = await this.inputCount("mouseup", frame);
+      this.pointer.held = null;
+      await this.call("input", { kind: "up", x, y, button, clicks: options.clickCount ?? 1 });
+      await this.inputSettled("mouseup", before, frame, refused);
+      if (refused()) {
+        throw new MissingError("the page began a native drag there (a draggable element, a link, an image or selected text), which Hush's WebKit engine "
+          + "can't carry since it would follow the user's own pointer, so the drop never came. Drag something the page moves with its own mouse handlers, "
+          + "or do what the drop does another way");
+      }
+    },
+    // The web view takes no synthetic wheel, so the page scrolls itself.
+    wheel: async (dx: number, dy: number) => { await this.hush(null, "window.scrollBy(dx, dy); return true", { dx, dy }); },
+  };
+
+  // A full page prints as one PDF page, since a shot of the view leaves everything past the viewport white.
+  async screenshot(options: { path?: string; fullPage?: boolean; clip?: { x: number; y: number; width: number; height: number } } = {}): Promise<Buffer> {
+    const shot = await this.shot(options, `${this.id}-last.png`);
+    const bytes = readFileSync(shot.path);
+    if (options.path) copyFileSync(shot.path, options.path);
+    return bytes;
+  }
+
+  async shot(options: { fullPage?: boolean; clip?: { x: number; y: number; width: number; height: number }; jpeg?: number; width?: number },
+             file: string): Promise<{ path: string; width: number; height: number; bytes: number }> {
+    const rect = options.clip ? [options.clip.x, options.clip.y, options.clip.width, options.clip.height] : undefined;
+    return this.call("shot", { file: basename(file), rect, full: options.fullPage === true, jpeg: options.jpeg, width: options.width }, 30_000);
+  }
+
+  async setViewportSize(size: { width: number; height: number }) {
+    const set = await this.call("size", { width: size.width, height: size.height }).catch(error => {
+      if (!/^bad_verb: /.test(error.message)) throw error;
+      throw new MissingError("page.setViewportSize() isn't available in this Hush, so it waits for the user to restart Hush into its update");
+    });
+    await poll(async () => {
+      const [width, height] = await this.hush(null, "return [innerWidth, innerHeight]");
+      return width === set.width && height === set.height;
+    }, 5000, "page.setViewportSize");
+  }
+
+  async waitForTimeout(ms: number) { await Bun.sleep(ms); }
+
+  async waitForURL(match: string | RegExp | ((url: URL) => boolean), options: { timeout?: number } = {}) {
+    const test = (url: string) => urlMatches(match, url);
+    await poll(async () => test(this.address) && !(await this.call("state")).loading, options.timeout ?? this.navigationTimeout, "page.waitForURL");
+  }
+
+  async waitForLoadState(_state?: string, options: { timeout?: number } = {}) {
+    await poll(async () => !(await this.call("state")).loading, options.timeout ?? this.navigationTimeout, "page.waitForLoadState");
+  }
+
+  // The ai snapshot with each iframe's own snapshot under its line, the way Playwright stitches frames.
+  async ariaSnapshot(options: { mode?: "ai"; track?: string } = {}): Promise<string> {
+    return (await this.snapshotFrame(null, options.track ?? "hush")).join("\n");
+  }
+
+  private async snapshotFrame(frame: string | null, track: string): Promise<string[]> {
+    const prefix = frame ?? "";
+    const snap = await this.hush(frame, `const node = document.body; if (!node) return { full: "", iframeRefs: [], iframeDepths: {} };
+      return __hush().incrementalAriaSnapshot(node, { mode: "ai", refPrefix: prefix, track });`, { prefix, track });
+    const lines: string[] = [];
+    for (const line of (snap.full as string).split("\n")) {
+      const match = line.match(/^(\s*)- iframe (?:\[active\] )?\[ref=([^\]]*)\]/);
+      if (!match || !(match[2]! in snap.iframeDepths)) { lines.push(line); continue; }
+      const child = await this.frameFor(frame, `aria-ref=${match[2]}`).catch(() => null);
+      const inner = child ? await this.snapshotFrame(child, track).catch(error => [`- <frame unreadable: ${error.message}>`]) : [];
+      lines.push(inner.length ? line + ":" : line);
+      for (const childLine of inner) lines.push(match[1] + "  " + childLine);
+    }
+    return lines;
+  }
+
+  // A frame keeps its name while its iframe keeps its ref, so a child's refs stay stable from one snapshot to the next.
+  async frameFor(parent: string | null, selector: string): Promise<string> {
+    const key = `${parent ?? ""}|${selector}`;
+    const known = [...this.frameInfos.values()].find(frame => `${frame.parent ?? ""}|${frame.iframe}` === key);
+    const name = known?.name ?? `f${++this.frameSeq}`;
+    const listed = await this.call("frames", {
+      parent: parent ?? undefined, names: [name], args: { selector },
+      body: `const inj = __hush(); const el = inj.querySelector(inj.parseSelector(selector), document, true);
+        if (!el || !el.contentWindow) throw new Error("no iframe matches " + selector);
+        return [window.webkit.createJSHandle(el.contentWindow)];`,
+    });
+    if (!listed.length || !listed[0].url) throw new Error(`no frame behind ${selector}`);
+    this.frameInfos.set(name, { name, parent, iframe: selector });
+    return name;
+  }
+
+  // Where a frame's content starts in the view, its iframe's box plus border and padding, frame by frame up to the top.
+  async frameOffset(frame: string | null): Promise<Point> {
+    if (!frame) return { x: 0, y: 0 };
+    const info = this.frameInfos.get(frame);
+    if (!info) throw new Error(`frame ${frame} is gone, so take a new snapshot`);
+    const above = await this.frameOffset(info.parent);
+    const box = await this.hush(info.parent, `const inj = __hush(); const el = inj.querySelector(inj.parseSelector(selector), document, true);
+      const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+      return { x: r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft), y: r.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop) };`,
+      { selector: info.iframe });
+    return { x: above.x + box.x, y: above.y + box.y };
+  }
+
+  // A frame's own scroll leaves the page around it where it was, so each iframe above a control scrolls into view too.
+  async revealFrame(frame: string | null) {
+    for (let info = frame ? this.frameInfos.get(frame) : undefined; info; info = info.parent ? this.frameInfos.get(info.parent) : undefined) {
+      await this.hush(info.parent, `const inj = __hush();
+        inj.querySelector(inj.parseSelector(selector), document, true)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });`,
+        { selector: info.iframe });
+    }
+  }
+
+  async hush(frame: string | null, body: string, args: Record<string, unknown> = {}): Promise<any> {
+    return this.call("js", { body, args, frame: frame ?? undefined });
+  }
+
+  async inputCount(type: string, frame: string | null = null): Promise<number> {
+    return this.hush(frame, `return globalThis.__hushInput[type]`, { type }).catch(() => -1);
+  }
+
+  // The page handles input after Hush returns, so this waits until it saw it, or until a navigation or a dialog came.
+  async inputSettled(type: string, before: number, frame: string | null = null, ended: () => boolean = () => false) {
+    const seq = this.wire.feed.seq;
+    const until = Date.now() + 2000;
+    const interrupted = () => this.wire.feed.since(seq, this.id).some(event => (event.type === "nav" && event.phase !== "policy") || event.type === "dialog");
+    while (Date.now() < until) {
+      if (interrupted() || ended()) return;
+      const now = await this.inputCount(type, frame);
+      if (now > before || now < 0) return;
+      await Bun.sleep(15);
+    }
+  }
+
+  // WebKit merges a held move into the one before it until the page took that one, and a script's answer comes back sooner, so each waits a frame's time.
+  private async seen() {
+    await Bun.sleep(16);
+    await this.hush(null, "return 0").catch(() => {});
+  }
+
+  // A held button turns each move into a drag, and the steps give a page that tracks the pointer more than one move to read.
+  async moveTo(point: Point, frame: string | null, steps = 1) {
+    const from = { x: this.pointer.x, y: this.pointer.y };
+    const held = this.pointer.held;
+    const count = Math.max(1, Math.floor(steps));
+    for (let step = 1; step <= count; step++) {
+      const at = { x: from.x + (point.x - from.x) * step / count, y: from.y + (point.y - from.y) * step / count };
+      await this.call("input", held ? { kind: "drag", ...at, button: held } : { kind: "move", ...at });
+      if (held) await this.seen();
+    }
+    this.pointer = { ...this.pointer, ...point, frame: held ? this.pointer.frame : frame };
+  }
+
+  async clickAt(point: Point, frame: string | null = null, count = 1, mods: string[] = [], button?: string) {
+    this.focusFrame = frame;
+    this.pointer = { ...this.pointer, ...point, frame, held: null };
+    const seq = this.wire.feed.seq;
+    const press = { ...point, mods, button: mouseButton(button, "click") };
+    const settled = async (type: string, kind: string, clicks: number) => {
+      const before = await this.inputCount(type, frame);
+      await this.call("input", { kind, ...press, clicks });
+      await this.inputSettled(type, before, frame);
+    };
+    if (press.button === "right" || mods.includes("ctrl")) {
+      // WebKit drops a mouse up that comes while it still asks for the page's menu, so the button lets go once the page saw contextmenu.
+      for (let n = 1; n <= count; n++) {
+        await settled("contextmenu", "down", n);
+        await settled("mouseup", "up", n);
+      }
+    } else {
+      await settled("mouseup", "click", count);
+    }
+    if (this.wire.feed.since(seq, this.id).some(event => event.type === "dialog")) return;
+    await this.settleNavigation(seq);
+  }
+
+  // A click that starts a navigation waits for it to commit, like Playwright's click. A same-document move or a
+  // download never commits, so a policy check with no provisional start soon after ends the wait.
+  async settleNavigation(seq: number) {
+    await Bun.sleep(60);
+    const mine = (event: WkEvent) => event.page === this.id && event.type === "nav" && event.main !== false;
+    if (!this.wire.feed.since(seq, this.id).some(event => mine(event) && ["policy", "start", "blocked"].includes(event.phase))) return;
+    const started = await this.wire.feed.wait(event => mine(event) && ["start", "blocked", "fail", "commit"].includes(event.phase), 500, seq).catch(() => null);
+    if (!started || started.phase !== "start") return;
+    await this.wire.feed.wait(event => (mine(event) && ["commit", "fail", "blocked"].includes(event.phase)) || (event.page === this.id && event.type === "dialog"),
+      this.navigationTimeout, started.seq).catch(() => {});
+  }
+}
+
+class FrameScope {
+  readonly proxy: FrameScope;
+
+  constructor(readonly host: Page, readonly selector: string, readonly parent: FrameScope | null) {
+    this.proxy = strict(this, "frameLocator");
+    return this.proxy;
+  }
+
+  async name(): Promise<string> { return this.host.frameFor(this.parent ? await this.parent.name() : null, this.selector); }
+  locator(selector: string) { return new Locator(this.host, selector, this); }
+  getByRole(role: string, options: { name?: Text; exact?: boolean } = {}) { return this.locator(roleSelector(role, options)); }
+  getByText(text: Text, options: { exact?: boolean } = {}) { return this.locator(`internal:text=${quoteText(text, options.exact)}`); }
+  getByLabel(text: Text, options: { exact?: boolean } = {}) { return this.locator(`internal:label=${quoteText(text, options.exact)}`); }
+  getByPlaceholder(text: Text, options: { exact?: boolean } = {}) { return this.locator(`internal:attr=[placeholder=${quoteAttr(text, options.exact)}]`); }
+  getByAltText(text: Text, options: { exact?: boolean } = {}) { return this.locator(`internal:attr=[alt=${quoteAttr(text, options.exact)}]`); }
+  getByTitle(text: Text, options: { exact?: boolean } = {}) { return this.locator(`internal:attr=[title=${quoteAttr(text, options.exact)}]`); }
+  getByTestId(id: Text) { return this.locator(`internal:testid=[data-testid=${quoteAttr(id, true)}]`); }
+  frameLocator(selector: string) { return new FrameScope(this.host, selector, this); }
+  nth(index: number) { return new FrameScope(this.host, `${this.selector} >> nth=${index}`, this.parent); }
+  first() { return this.nth(0); }
+  last() { return this.nth(-1); }
+}
+
+const noFrames = (what: string) =>
+  new MissingError(`${what}() isn't available in Hush's WebKit engine, so reach into a frame with page.frameLocator(selector)`);
+
+function mouseButton(button: string | undefined, what: string): string {
+  if (button === undefined || button === "left" || button === "right") return button ?? "left";
+  throw new MissingError(`${what} with button "${button}" isn't available in Hush's WebKit engine, which sends the left and right buttons only`);
+}
+
+type ClickOptions = { clickCount?: number; button?: string; modifiers?: string[]; position?: Point; timeout?: number; force?: boolean };
+type Files = string | string[] | FilePayload | FilePayload[];
+
+// Every check runs against the page as it is now and retries until the timeout, as Playwright's auto-wait does.
+const prelude = `const inj = __hush(); const parsed = inj.parseSelector(selector);
+  const find = strict => inj.querySelector(parsed, document, strict);`;
+
+export class Locator {
+  readonly proxy: Locator;
+
+  constructor(readonly host: Page, readonly selector: string, readonly scope: FrameScope | null) {
+    this.proxy = strict(this, "locator");
+    return this.proxy;
+  }
+
+  page() { return this.host.proxy; }
+  private chain(more: string) { return new Locator(this.host, `${this.selector} >> ${more}`, this.scope); }
+  locator(selector: string) { return this.chain(selector); }
+  getByRole(role: string, options: { name?: Text; exact?: boolean } = {}) { return this.chain(roleSelector(role, options)); }
+  getByText(text: Text, options: { exact?: boolean } = {}) { return this.chain(`internal:text=${quoteText(text, options.exact)}`); }
+  getByLabel(text: Text, options: { exact?: boolean } = {}) { return this.chain(`internal:label=${quoteText(text, options.exact)}`); }
+  getByPlaceholder(text: Text, options: { exact?: boolean } = {}) { return this.chain(`internal:attr=[placeholder=${quoteAttr(text, options.exact)}]`); }
+  getByTestId(id: Text) { return this.chain(`internal:testid=[data-testid=${quoteAttr(id, true)}]`); }
+  nth(index: number) { return this.chain(`nth=${index}`); }
+  first() { return this.nth(0); }
+  last() { return this.nth(-1); }
+  filter(options: { hasText?: Text; hasNotText?: Text; visible?: boolean } = {}) {
+    let next: Locator = this;
+    if (options.hasText !== undefined) next = next.chain(`internal:has-text=${quoteText(options.hasText)}`);
+    if (options.hasNotText !== undefined) next = next.chain(`internal:has-not-text=${quoteText(options.hasNotText)}`);
+    if (options.visible !== undefined) next = next.chain(`visible=${options.visible}`);
+    return next;
+  }
+
+  // A ref like f1e3 lives in the frame Playwright numbered f1, so it resolves there.
+  private async frame(): Promise<string | null> {
+    if (this.scope) return this.scope.name();
+    const ref = this.selector.match(/^aria-ref=(f\d+)e\d+$/);
+    return ref ? ref[1]! : null;
+  }
+
+  private async run<T>(body: string, args: Record<string, unknown> = {}): Promise<T> {
+    return this.host.hush(await this.frame(), `${prelude}\n${body}`, { selector: this.selector, ...args });
+  }
+
+  // Retries a check that answers { wait: reason } until it answers anything else or the timeout passes.
+  private async retry<T>(action: string, body: string, args: Record<string, unknown> = {}, timeout = this.host.defaultTimeout): Promise<T> {
+    const until = Date.now() + timeout;
+    let last = "";
+    for (;;) {
+      let result: any;
+      try {
+        result = await this.run(body, args);
+      } catch (error: any) {
+        // Hush's refusal on a lent tab won't lift while the action waits, so it ends the action at once.
+        if (error instanceof ToolError) throw error;
+        // A strict mode violation or a bad selector won't fix itself, so it ends the action at once.
+        if (/strict mode violation|Unexpected token|Unknown engine|cannot be filled|is not an <input>|dialog_open/.test(error.message)) {
+          throw new Error(`locator.${action}: ${error.message}`);
+        }
+        result = { wait: error.message };
+      }
+      if (!result || result.wait === undefined) return result;
+      last = result.wait;
+      if (Date.now() > until) throw new TimeoutError(`locator.${action}: Timeout ${timeout}ms exceeded.\nCall log:\n  - waiting for ${this.selector}\n  - ${last}`);
+      await Bun.sleep(100);
+    }
+  }
+
+  private readonly ready = (states: string[]) => `const el = find(true); if (!el) return { wait: "no element matches" };
+    for (const state of ${JSON.stringify(states)}) { const s = inj.elementState(el, state); if (!s.matches) return { wait: "element is " + s.received }; }`;
+
+  async click(options: ClickOptions = {}) {
+    mouseButton(options.button, "locator.click");
+    const checks = options.force ? ["visible"] : ["visible", "enabled"];
+    const target = await this.retry<{ point: Point }>("click", `${this.ready(checks)}
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      const box = el.getClientRects()[0] ?? el.getBoundingClientRect();
+      const point = position ? { x: box.left + position.x, y: box.top + position.y } : { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      if (!force) { const hit = inj.expectHitTarget(point, el); if (hit !== "done") return { wait: hit.hitTargetDescription + " intercepts pointer events" }; }
+      return { point };`, { position: options.position ?? null, force: options.force ?? false }, options.timeout);
+    // A frame that hasn't loaded yet fails its lookup, so it's named only once the wait above has found the control in it.
+    const frame = await this.frame();
+    const offset = await this.host.frameOffset(frame);
+    const mods = (options.modifiers ?? []).map(name => modNames[name] ?? name.toLowerCase());
+    await this.host.clickAt({ x: target.point.x + offset.x, y: target.point.y + offset.y }, frame, options.clickCount ?? 1, mods, options.button);
+  }
+
+  async dblclick(options: ClickOptions = {}) { return this.click({ ...options, clickCount: 2 }); }
+  async tap(options: ClickOptions = {}) { return this.click(options); }
+
+  async fill(value: string, options: { timeout?: number } = {}) {
+    const result = await this.retry<string>("fill", `${this.ready(["visible", "enabled", "editable"])}
+      const r = inj.fill(el, value); return r === "error:notconnected" ? { wait: "element is not attached" } : r;`, { value }, options.timeout);
+    this.host.focusFrame = await this.frame();
+    if (result !== "needsinput") return;
+    // Playwright types through the platform after selecting the old text, and Hush's insertText is that path.
+    if (value) await this.host.keyboard.insertText(value);
+    else await this.host.call("input", { kind: "selector", name: "deleteBackward:" });
+  }
+
+  async clear() { return this.fill(""); }
+
+  async focus() {
+    await this.retry("focus", `const el = find(true); if (!el) return { wait: "no element matches" }; inj.focusNode(el); return true;`);
+    this.host.focusFrame = await this.frame();
+  }
+
+  async blur() {
+    await this.retry("blur", `const el = find(true); if (!el) return { wait: "no element matches" }; el.blur(); return true;`);
+  }
+
+  async press(key: string) {
+    await this.focus();
+    await this.host.keyboard.press(key);
+  }
+
+  async pressSequentially(text: string) {
+    await this.focus();
+    await this.host.keyboard.type(text);
+  }
+
+  async type(text: string) { return this.pressSequentially(text); }
+
+  async check() { if (!(await this.isChecked())) await this.click(); }
+  async uncheck() { if (await this.isChecked()) await this.click(); }
+  async setChecked(checked: boolean) { return checked ? this.check() : this.uncheck(); }
+
+  async selectOption(values: string | string[] | { value?: string; label?: string; index?: number } | { value?: string; label?: string; index?: number }[]) {
+    const list = Array.isArray(values) ? values : [values];
+    const options = list.map(value => typeof value === "string" ? { valueOrLabel: value } : value);
+    return this.retry("selectOption", `${this.ready(["visible", "enabled"])}
+      const r = inj.selectOptions(el, options); return typeof r === "string" && r.startsWith("error:") ? { wait: r } : r;`, { options });
+  }
+
+  // The bytes travel to the injected script, which sets them the way Playwright does when it reads the files itself.
+  async setInputFiles(files: Files) {
+    const list = (Array.isArray(files) ? files : [files]) as (string | FilePayload)[];
+    const paths = list.filter((file): file is string => typeof file === "string");
+    const outside = outsideFolders(paths, uploadFolders([this.host.wire.tasksRoot]));
+    if (outside) throw new Error(uploadRefusal(outside));
+    const payloads = list.map(file => typeof file === "string"
+      ? { name: basename(file), mimeType: mimeFor(file), buffer: readFileSync(file).toString("base64"), lastModifiedMs: Date.now() }
+      : { name: file.name, mimeType: file.mimeType, buffer: file.buffer.toString("base64"), lastModifiedMs: Date.now() });
+    await this.retry("setInputFiles", `const el = find(true); if (!el) return { wait: "no element matches" };
+      const r = inj.setInputFiles(el, payloads); return r ? { wait: r } : true;`, { payloads });
+  }
+
+  async hover(options: { timeout?: number } = {}) {
+    const target = await this.retry<{ point: Point }>("hover", `${this.ready(["visible"])}
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      const box = el.getBoundingClientRect(); return { point: { x: box.left + box.width / 2, y: box.top + box.height / 2 } };`, {}, options.timeout);
+    const frame = await this.frame();
+    const offset = await this.host.frameOffset(frame);
+    await this.host.moveTo({ x: target.point.x + offset.x, y: target.point.y + offset.y }, frame);
+  }
+
+  // Playwright moves to the target twice, since a page often reads the drop place from the move after the first.
+  async dragTo(target: Locator, options: { timeout?: number } = {}) {
+    await this.hover(options);
+    await this.host.mouse.down();
+    try {
+      await target.hover(options);
+      await target.hover(options);
+    } finally {
+      await this.host.mouse.up();
+    }
+  }
+
+  async scrollIntoViewIfNeeded(options: { timeout?: number } = {}) {
+    await this.retry("scrollIntoViewIfNeeded", `const el = find(true); if (!el) return { wait: "no element matches" };
+      el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" }); return true;`, {}, options.timeout);
+  }
+
+  async waitFor(options: { state?: "attached" | "detached" | "visible" | "hidden"; timeout?: number } = {}) {
+    const state = options.state ?? "visible";
+    await this.retry("waitFor", `const el = find(true);
+      const ok = state === "attached" ? !!el : state === "detached" ? !el : state === "visible" ? !!el && inj.elementState(el, "visible").matches
+        : !el || !inj.elementState(el, "visible").matches;
+      return ok ? true : { wait: "element is not " + state };`, { state }, options.timeout);
+  }
+
+  async textContent(): Promise<string | null> { return this.retry("textContent", `const el = find(true); return el ? el.textContent : { wait: "no element matches" };`); }
+  async innerText(): Promise<string> { return this.retry("innerText", `const el = find(true); return el ? el.innerText : { wait: "no element matches" };`); }
+  async innerHTML(): Promise<string> { return this.retry("innerHTML", `const el = find(true); return el ? el.innerHTML : { wait: "no element matches" };`); }
+  async inputValue(): Promise<string> {
+    return this.retry("inputValue", `const el = find(true); if (!el) return { wait: "no element matches" };
+      const t = inj.retarget(el, "follow-label"); return t && "value" in t ? t.value : { wait: "not an input" };`);
+  }
+  async getAttribute(name: string): Promise<string | null> {
+    return this.retry("getAttribute", `const el = find(true); return el ? el.getAttribute(name) : { wait: "no element matches" };`, { name });
+  }
+  async isVisible(): Promise<boolean> { return this.run(`const el = find(true); return !!el && inj.elementState(el, "visible").matches;`); }
+  async isHidden(): Promise<boolean> { return !(await this.isVisible()); }
+  async isEnabled(): Promise<boolean> {
+    return this.retry("isEnabled", `const el = find(true); return el ? inj.elementState(el, "enabled").matches : { wait: "no element matches" };`);
+  }
+  async isDisabled(): Promise<boolean> { return !(await this.isEnabled()); }
+  async isEditable(): Promise<boolean> {
+    return this.retry("isEditable", `const el = find(true); return el ? inj.elementState(el, "editable").matches : { wait: "no element matches" };`);
+  }
+  async isChecked(): Promise<boolean> {
+    return this.retry("isChecked", `const el = find(true); return el ? inj.elementState(el, "checked").matches : { wait: "no element matches" };`);
+  }
+  async count(): Promise<number> { return this.run(`return inj.querySelectorAll(parsed, document).length;`); }
+  async all(): Promise<Locator[]> { return Array.from({ length: await this.count() }, (_, i) => this.nth(i)); }
+  async allInnerTexts(): Promise<string[]> { return this.run(`return inj.querySelectorAll(parsed, document).map(el => el.innerText);`); }
+  async allTextContents(): Promise<string[]> { return this.run(`return inj.querySelectorAll(parsed, document).map(el => el.textContent ?? "");`); }
+  async ariaSnapshot(): Promise<string> {
+    return this.retry("ariaSnapshot", `const el = find(true); return el ? inj.ariaSnapshot(el, { mode: "default" }) : { wait: "no element matches" };`);
+  }
+
+  // A handle reads undefined in another world and a node snapshot is a detached copy, so an event with a name only this call
+  // knows carries the live element into the page world, where the function sees the page's own globals.
+  async evaluate<T>(fn: (el: Element, arg: any) => T, arg?: unknown): Promise<T> {
+    const name = `node-${crypto.randomUUID()}`;
+    await this.retry("evaluate", `return find(true) ? true : { wait: "no element matches" };`);
+    const frame = await this.frame();
+    const ran: Promise<T> = this.host.call("js", { frame: frame ?? undefined, world: "page", args: { name, arg: arg ?? null },
+      body: `const el = await new Promise((resolve, reject) => {
+          const take = event => { clearTimeout(late); event.stopImmediatePropagation(); event.preventDefault(); resolve(event.composedPath()[0]); };
+          const late = setTimeout(() => { removeEventListener(name, take, true); reject(new Error("the page didn't take the element")); }, 6000);
+          addEventListener(name, take, { capture: true, once: true });
+        });
+        return await (${fn.toString()})(el, arg);` }, 600_000);
+    const given = this.retry("evaluate", `const el = find(true); if (!el) return { wait: "no element matches" };
+      return el.dispatchEvent(new CustomEvent(name, { composed: true, cancelable: true })) ? { wait: "the page didn't take the element" } : {};`, { name }, 5000);
+    ran.catch(() => {});
+    given.catch(() => {});
+    await Promise.race([given, ran]);
+    return ran;
+  }
+
+  // Hush's world shares the page's DOM but not its globals, so the function gets every element and none of the page's own variables.
+  async evaluateAll<T>(fn: (els: Element[], arg: any) => T, arg?: unknown): Promise<T> {
+    return this.run(`const els = inj.querySelectorAll(parsed, document); return await (${fn.toString()})(els, arg);`, { arg: arg ?? null });
+  }
+
+  // Hush arms the stage in the document that holds the control, so the mark answers the control's frame, and a clear answers only for a control that held one.
+  async mark(value: string | null): Promise<{ frame: string | null } | null> {
+    const frame = await this.frame();
+    const done = await this.run<boolean>(`const el = find(true); if (!el) return false;
+      if (value !== null) { el.setAttribute("data-hush-stage", value); return true; }
+      const held = el.hasAttribute("data-hush-stage"); el.removeAttribute("data-hush-stage"); return held;`, { value });
+    return done ? { frame } : null;
+  }
+
+  async boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> {
+    const frame = await this.frame();
+    const box = await this.run<any>(`const el = find(true); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height };`);
+    if (!box) return null;
+    const offset = await this.host.frameOffset(frame);
+    return { ...box, x: box.x + offset.x, y: box.y + offset.y };
+  }
+
+  async clip(): Promise<{ x: number; y: number; width: number; height: number }> {
+    await this.scrollIntoViewIfNeeded({ timeout: 5000 });
+    const box = await this.boundingBox();
+    if (!box) throw new Error("locator.screenshot: the element is gone");
+    return box;
+  }
+
+  async screenshot(options: { path?: string } = {}): Promise<Buffer> {
+    return this.host.screenshot({ path: options.path, clip: await this.clip() });
+  }
+}
+
+function mimeFor(path: string): string {
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  return ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", pdf: "application/pdf", txt: "text/plain",
+    csv: "text/csv", json: "application/json", html: "text/html", zip: "application/zip" } as Record<string, string>)[ext] ?? "application/octet-stream";
+}

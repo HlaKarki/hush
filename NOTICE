@@ -1,0 +1,71 @@
+Hush
+Copyright (c) 2026 Hla Karki
+
+Hush is released under the MIT License. See LICENSE.
+
+Third-party material
+====================
+
+Chromium
+--------
+
+Parts of Hush follow Chromium's behavior so that a page, a menu or a search
+reads the way it does in Chrome. These files port small pieces of Chromium's
+logic, lists or user-facing strings, and name the Chromium source they follow
+in their comments:
+
+  Packages/HushCore/Sources/HushCore/DebugURL.swift
+  Packages/HushCore/Sources/HushCore/HistoryContents.swift
+  Packages/HushCore/Sources/HushCore/HistoryRank.swift
+  Packages/HushCore/Sources/HushCore/HistorySwipe.swift
+  Packages/HushCore/Sources/HushCore/SavedPageName.swift
+  Packages/HushCore/Sources/HushCore/SearchSuggest.swift
+  Packages/HushCore/Sources/HushCore/SelectionSearch.swift
+  Packages/HushCore/Sources/HushCore/StoreLink.swift
+  Packages/HushCore/Sources/HushCore/TabIcon.swift
+  Hush/EngineWebKit/PageSwipe.swift
+
+Chromium is licensed as follows:
+
+  Copyright 2015 The Chromium Authors
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are
+  met:
+
+     * Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+     * Redistributions in binary form must reproduce the above
+  copyright notice, this list of conditions and the following disclaimer
+  in the documentation and/or other materials provided with the
+  distribution.
+     * Neither the name of Google LLC nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+  A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+  OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+  LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Public Suffix List
+------------------
+
+Packages/HushCore/Sources/HushCore/Resources/public_suffix_list.dat is the
+Public Suffix List from https://publicsuffix.org, unchanged. It is subject to
+the terms of the Mozilla Public License, v. 2.0. A copy of the MPL is at
+https://mozilla.org/MPL/2.0/.
+
+Trademarks
+----------
+
+Hush is not affiliated with The Browser Company, Google, Apple or Anthropic.
+Arc, Chrome, Chromium, Safari, WebKit and Claude are names of their owners,
+used here only to describe what Hush works with or resembles.

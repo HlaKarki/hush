@@ -1,0 +1,109 @@
+name: Hush
+options:
+  bundleIdPrefix: dev.hla
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  HushCore:
+    path: Packages/HushCore
+targets:
+  HushWebKit:
+    type: application
+    platform: macOS
+    sources:
+      - path: Hush
+    settings:
+      base:
+        PRODUCT_NAME: Hush
+        # The harness runs Contents/MacOS/Hush, and NSPrincipalClass names the Hush module.
+        EXECUTABLE_NAME: Hush
+        PRODUCT_MODULE_NAME: Hush
+        PRODUCT_BUNDLE_IDENTIFIER: dev.hla.hush.webkit
+        # WebKit's extension API starts at macOS 15.4, so this build asks for that.
+        MACOSX_DEPLOYMENT_TARGET: "15.4"
+        ENABLE_HARDENED_RUNTIME: NO
+        ENABLE_APP_SANDBOX: NO
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/../Frameworks"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSPrincipalClass: Hush.HushApplication
+        INFOPLIST_KEY_CFBundleDisplayName: Hush
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        INFOPLIST_FILE: Hush/Info.plist
+      # Only Release carries the profile's group, so a Debug test instance can never open the user's profile.
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: dev.hla.hush.webkit.debug
+          INFOPLIST_KEY_CFBundleDisplayName: Hush Dev
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Hush/EngineWebKit/HushWebKit.entitlements
+    # About Hush and the update scenario read the commit, so the built Info.plist gets it. A build outside a git checkout gets no key.
+    postBuildScripts:
+      - name: Stamp the commit
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        script: |
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          commit=$(git -C "$PROJECT_DIR" rev-parse --short HEAD 2>/dev/null || true)
+          if [ -n "$commit" ] && ! git -C "$PROJECT_DIR" diff --quiet HEAD -- 2>/dev/null; then commit="$commit+dirty"; fi
+          # A rewrite makes Xcode sign the app again, so an unchanged commit leaves the file alone.
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :HushCommit' "$plist" 2>/dev/null)" = "$commit" ] && exit 0
+          /usr/libexec/PlistBuddy -c 'Delete :HushCommit' "$plist" 2>/dev/null || true
+          [ -z "$commit" ] || /usr/libexec/PlistBuddy -c "Add :HushCommit string $commit" "$plist"
+      # App Transport Security blocks plain http from a named host, both a web view's loads and Hush's own tab icon and
+      # View Source fetches, so a browser lifts it for the whole app.
+      - name: Let the app load over http
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        script: |
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          # A rewrite makes Xcode sign the app again, so a plist that already reads right is left alone.
+          if [ "$(/usr/libexec/PlistBuddy -c 'Print :NSAppTransportSecurity:NSAllowsArbitraryLoads' "$plist" 2>/dev/null)" = "true" ] &&
+            ! /usr/libexec/PlistBuddy -c 'Print :NSAppTransportSecurity:NSAllowsArbitraryLoadsInWebContent' "$plist" >/dev/null 2>&1; then exit 0; fi
+          # macOS ignores NSAllowsArbitraryLoads while the web content key is there, so that key goes.
+          /usr/libexec/PlistBuddy -c 'Delete :NSAppTransportSecurity' "$plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c 'Add :NSAppTransportSecurity dict' -c 'Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true' "$plist"
+    dependencies:
+      - package: HushCore
+      - sdk: WebKit.framework
+      - target: hush-disclaim
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
+      - target: hush-update
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
+  # Hush can't replace its own bundle while it runs, so this swaps a staged build in after Hush quits.
+  hush-update:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Tools/hush-update
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.hla.hush.update
+        ENABLE_HARDENED_RUNTIME: NO
+  # Hush starts claude through this, so macOS never counts claude as Hush.
+  hush-disclaim:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Tools/hush-disclaim
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.hla.hush.disclaim
+        ENABLE_HARDENED_RUNTIME: NO

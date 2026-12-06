@@ -1,0 +1,4 @@
+#!/bin/zsh
+# Exits 0 while a Hush runs from the bundle at $1, which scripts/install-webkit asks before it replaces that bundle.
+# grep -q leaves at its first match and ps then fails the pipe under pipefail, so pgrep does the match.
+pgrep -f "^$1/Contents/MacOS/Hush( |\$)" >/dev/null

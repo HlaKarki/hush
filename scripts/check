@@ -1,0 +1,82 @@
+#!/bin/zsh
+# Everything a change must pass before it's committed. Runs focus-free, so it's safe while the user works.
+set -euo pipefail
+cd "${0:A:h}/.."
+limit() { perl -e 'alarm shift; exec @ARGV' "$@" }
+logs=verify/.build/check
+mkdir -p $logs
+
+print "== AGENTS.md size"
+# An agent loads it whole into every session, so a long one leaves the agent less room to work in.
+size=$(wc -c <AGENTS.md)
+if (( size > 20000 )); then
+  print "AGENTS.md is $size bytes, over 20000, so move detail out of it."; exit 1
+fi
+
+print "== unit tests"
+if ! limit 300 swift test --package-path Packages/HushCore -q >$logs/unit.log 2>&1; then
+  grep -E 'error|failed|✘' $logs/unit.log | head -40
+  print "unit tests failed, full log at $logs/unit.log"; exit 1
+fi
+grep -E 'Test run with' $logs/unit.log
+
+print "== agent"
+[[ -d agent/node_modules ]] || (cd agent && bun install --silent)
+if ! (cd agent && limit 120 ./node_modules/.bin/tsc -p . && limit 60 bun test src) >$logs/agent.log 2>&1; then
+  tail -40 $logs/agent.log
+  print "agent checks failed, full log at $logs/agent.log"; exit 1
+fi
+grep -E '^ *[0-9]+ (pass|fail)' $logs/agent.log
+
+print "== engine boundary"
+# Only Hush/EngineWebKit may name WebKit types, so an engine change stays contained in one folder.
+if rg -n '\bWK[A-Z][A-Za-z]+|import WebKit' Hush --glob '!Hush/EngineWebKit/**'; then
+  print "WebKit names outside Hush/EngineWebKit"; exit 1
+fi
+
+print "== quit checks"
+# A quit checked field by field hides the fields after the first that fails, so every scenario checks it through expectQuit.
+(cd verify && limit 30 bun lib/quitchecks.ts) | tail -12
+
+print "== build"
+# A new source file needs a new project too, and the cache regenerates only when the spec or the file list changed.
+xcodegen generate -q --use-cache
+if ! limit 600 xcodebuild -project Hush.xcodeproj -scheme HushWebKit -configuration Debug -derivedDataPath build build -quiet >$logs/build.log 2>&1; then
+  grep -E 'error:' $logs/build.log | head -40
+  print "build failed, full log at $logs/build.log"; exit 1
+fi
+grep -hE 'warning:' $logs/build.log | sort -u | head -20 || true
+export HUSH_BUNDLE=${HUSH_BUNDLE:-$PWD/build/Build/Products/Debug/Hush.app}
+
+cd verify
+[[ -d node_modules ]] || bun install --silent
+print "== harness"
+limit 60 bun test ./lib 2>&1 | grep -E '^ *[0-9]+ (pass|fail)|^\(fail\)'
+
+print "== scenarios"
+if (( $# )); then
+  limit 600 bun test --timeout 60000 $@
+  exit
+fi
+rest=(./scenarios/*.test.ts)
+logs=$PWD/.build/check
+# A file takes about as long on one engine whatever else changed, so each build keeps the times its last check measured.
+weights=$logs/weights-$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$HUSH_BUNDLE/Contents/Info.plist")
+first=(${(f)"$(bun lib/halves.ts a $weights $rest)"})
+second=(${(f)"$(bun lib/halves.ts b $weights $rest)"})
+run=${HUSH_RUN_DIR:-runs/$(date -u +%Y%m%d-%H%M%S)}
+# A checkout's first check has no times to even out the halves, so the limit leaves room for a lopsided one.
+part() {
+  rm -f $logs/scenarios-$1.xml
+  HUSH_RUN_DIR=$run$1 limit 900 bun test --timeout 60000 --reporter=junit --reporter-outfile=$logs/scenarios-$1.xml ${@:2} >$logs/scenarios-$1.log 2>&1
+}
+part a $first & one=$!
+part b $second & two=$!
+trap 'kill $one $two 2>/dev/null' INT TERM
+failed=()
+wait $one || failed+=(a)
+wait $two || failed+=(b)
+bun lib/halves.ts learn $weights $logs/scenarios-{a,b}.xml
+for name in $failed; do cat $logs/scenarios-$name.log; done
+grep -hE '^ *[0-9]+ (pass|fail)$|^Ran ' $logs/scenarios-{a,b}.log
+(( $#failed == 0 ))

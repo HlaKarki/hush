@@ -1,0 +1,753 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ControlError, type ControlClient } from "../control";
+import { compareSnapshots, type SnapshotChange } from "../diff";
+import { withRun, type HushLink } from "../link";
+import { describeRef, findRef, type RefDesc } from "../script";
+import type { Secrets } from "../secrets";
+import {
+  AsyncFunction, ToolError, clip, clipChange, crashLine, describe, eventCap, failureCode, helperNames, hostOf, lastShot,
+  proofSnapshotCap, render, sha12, stageLost, textCap, toolSnapshotCap, valueSnapshotCap, within,
+  type Executed, type Frame, type Proof, type ShotOptions, type StartArgs, type Started, type TaskEvent,
+} from "../session";
+import { shownURL } from "../urls";
+import { pageScripts } from "./injected";
+import { noRouting, watchInstead } from "./network";
+import { Feed, MissingError, Page, strict, WkDialog, type Locator, type Wire, type WkEvent } from "./page";
+
+type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; snapshot?: string; snapshotURL?: string; dialog?: Held; filledURL?: string };
+type Held = { dialog: WkDialog; kind: string; message: string };
+type Outcome = { value?: unknown; failure?: unknown };
+type Paused = { run: Promise<Outcome>; code: string; from: string | null; started: number; claimed: boolean };
+
+const frameWidth = 800;
+const frameBytes = 700_000;
+
+// WebKit has no CDP, so each page of a task is driven through Hush's wk verbs and reports its changes on the control connection.
+export class WebKitSession implements Wire {
+  readonly feed = new Feed();
+  private byId = new Map<string, Entry>();
+  private byAgent = new Map<string, Entry>();
+  private pageCount = 1;
+  private current: Entry | undefined;
+  private queue: TaskEvent[] = [];
+  private dropped = 0;
+  private paused: Paused | undefined;
+  private dialogWaiters = new Set<(entry: Entry) => void>();
+  private staged: { entry: Entry; ref: string } | undefined;
+  private notes: Map<string, RefDesc | null> | undefined;
+  private replayRefs: Record<string, RefDesc | null> | undefined;
+  // Hush reports a crash by URL after it closed the page, so a page that closed leaves its id here for that report.
+  private closedAt = new Map<string, string>();
+  private timedOut: string[] = [];
+  private shots: number;
+  private readonly shotsDir: string;
+  private readonly ctx: Context;
+  private stop: () => void = () => {};
+  defaultTimeout = 10_000;
+  navigationTimeout = 25_000;
+  gone = false;
+  slept = false;
+  allow: string[];
+  private readonly unclose: () => void;
+
+  private constructor(readonly started: Started, private readonly link: HushLink, private readonly control: ControlClient,
+                      allow: string[], private readonly secrets: Secrets) {
+    this.allow = allow;
+    this.shotsDir = join(link.tasksRoot, started.task, "shots");
+    this.shots = lastShot(this.shotsDir);
+    this.ctx = new Context(this);
+    // A hush-agent runs many tasks on one connection, so an ended task takes its listener off it.
+    this.unclose = control.onClose(() => { this.gone = true; });
+  }
+
+  static async start(link: HushLink, args: StartArgs, secrets: Secrets): Promise<WebKitSession> {
+    const control = await link.control();
+    const { script, hook } = pageScripts();
+    await control.call("wk.prepare", { script, hook });
+    // A task's first page reports itself while task.start still runs, so its lines wait here for the session.
+    const early: Record<string, any>[] = [];
+    let sink = (event: Record<string, any>) => { early.push(event); };
+    const stop = control.onEvent(event => { if (event.task === args.name) sink(event); });
+    try {
+      const started: Started = await control.call("task.start", {
+        name: args.name, space: args.space, allow: args.allow, take: args.take ?? false, run: process.env.HUSH_RUN,
+      });
+      const session = new WebKitSession(started, link, control, args.allow, secrets);
+      session.stop = stop;
+      const { targetIDs } = await control.call("task.pages", { name: started.task });
+      // A resumed task's pages sit where the last session left them, so the reply waits for each one's address.
+      await Promise.all((targetIDs as string[]).map(agent => session.track(agent, false).seeded));
+      session.current = [...session.byId.values()][0];
+      sink = event => session.heard(event);
+      for (const event of early) session.heard(event);
+      return session;
+    } catch (error) {
+      stop();
+      throw error;
+    }
+  }
+
+  // A tab the user lent has no task to start, so the session takes its one page from Hush and drives it where it shows.
+  static async lend(link: HushLink, name: string, secrets: Secrets): Promise<WebKitSession> {
+    const control = await link.control();
+    const lent = await lentInfo(control, name);
+    const { script, hook } = pageScripts();
+    await control.call("wk.prepare", { script, hook });
+    const started: Started = { task: name, space: lent.space, resumed: true, paused: null, lent: true };
+    const session = new WebKitSession(started, link, control, [], secrets);
+    session.stop = control.onEvent(event => { if (event.task === name) session.heard(event); });
+    const { targetIDs } = await control.call("task.pages", { name }).catch((error: unknown) => {
+      session.stop();
+      throw error instanceof ControlError ? new ToolError(error.code, error.reason) : error;
+    });
+    session.current = session.track((targetIDs as string[])[0]!, false);
+    await session.current.seeded;
+    return session;
+  }
+
+  get name() {
+    return this.started.task;
+  }
+
+  get tasksRoot() {
+    return this.link.tasksRoot;
+  }
+
+  // A lend can end and its name go to another tab between two calls, so each call asks Hush which page the name holds.
+  async checkLent() {
+    if (!this.started.lent || this.gone) return;
+    let lent: { page?: string | null };
+    try {
+      lent = await lentInfo(this.control, this.name);
+    } catch (error) {
+      await this.detach();
+      throw error;
+    }
+    if (lent.page && this.current && lent.page !== this.current.agent) await this.detach();
+  }
+
+  where(): string | null {
+    const page = this.current?.page;
+    return page && !page.closed ? page.url() : null;
+  }
+
+  noteRefs() {
+    this.notes = new Map();
+  }
+
+  takeRefs(): Record<string, RefDesc | null> {
+    const notes = this.notes;
+    this.notes = undefined;
+    return Object.fromEntries(notes ?? []);
+  }
+
+  mapRefs(refs: Record<string, RefDesc | null>, keep: boolean) {
+    this.replayRefs = keep ? { ...this.replayRefs, ...refs } : refs;
+  }
+
+  pages() {
+    return [...this.byId.values()].map(entry => ({ id: entry.id, url: entry.page.url(), current: entry === this.current }));
+  }
+
+  async call(page: string, verb: string, args: Record<string, unknown> = {}, ms?: number): Promise<any> {
+    this.check();
+    try {
+      // Hush lets only the Ask Claude chat that lent a tab act in it, so a lent tab's verbs say which chat is asking.
+      return await this.control.call(`wk.${verb}`, withRun({ name: this.name, page, ...args }), ms ?? 15_000);
+    } catch (error) {
+      if (!(error instanceof ControlError)) throw error;
+      if (error.code === "js") throw new Error(error.reason);
+      if (error.code === "not_on_webkit") throw new MissingError(error.reason);
+      if (["paused", "read_only", "taken_back", "lent_tab", "lent_dialog", "size_refused", "unknown_task", "tab_asleep"].includes(error.code)) {
+        throw new ToolError(error.code, error.reason);
+      }
+      throw new Error(`${error.code}: ${error.reason}`);
+    }
+  }
+
+  context() {
+    return this.ctx.proxy;
+  }
+
+  async newPage(): Promise<Page> {
+    const seq = this.feed.seq;
+    const { targetID } = await this.control.call("task.open", { name: this.name, url: "about:blank" });
+    const entry = this.track(targetID, true);
+    // The blank page's own load would end a goto that starts before it finishes, so the page is handed over loaded.
+    await this.feed.wait(e => e.page === targetID && e.type === "nav" && e.phase === "finish", 2000, seq).catch(() => {});
+    return entry.page.proxy;
+  }
+
+  async nextPage(after: number, ms: number): Promise<Page> {
+    const event = await this.feed.wait(e => e.type === "page" && this.byAgent.has(e.page!), ms, after).catch(() => {
+      throw new Error(`waitForEvent: Timeout ${ms}ms exceeded while waiting for event "popup"`);
+    });
+    return this.byAgent.get(event.page!)!.page.proxy;
+  }
+
+  dialogFor(page: Page): Promise<WkDialog> {
+    return new Promise(resolve => page.once("dialog", resolve));
+  }
+
+  async execute(code: string, timeoutMs = 30_000): Promise<Executed> {
+    await this.act();
+    await this.collect();
+    const open = this.openDialog();
+    if (open) {
+      throw new ToolError("dialog_open", `${open.id} has a ${open.dialog!.kind} open, so answer it with the dialog tool first`,
+        await this.proof(), await this.drain());
+    }
+    const paused: Paused = { run: this.run(code, timeoutMs), code, from: this.current?.page.url() ?? null, started: performance.now(), claimed: true };
+    return this.follow(paused);
+  }
+
+  async dialog(accept: boolean, text?: string, page?: string): Promise<Executed> {
+    await this.act();
+    await this.collect();
+    const entry = page ? this.pick(page) : this.openDialog();
+    const held = entry?.dialog;
+    if (!entry || !held) {
+      throw new ToolError("no_dialog", `${page ?? `task ${this.name}`} has no dialog open, so check events for one Hush dismissed`,
+        await this.proof(), await this.drain());
+    }
+    entry.dialog = undefined;
+    const paused = this.paused;
+    this.paused = undefined;
+    if (paused) paused.claimed = true;
+    await (accept ? held.dialog.accept(text) : held.dialog.dismiss()).catch(() => {});
+    this.log({ event: "dialog", page: entry.id, kind: held.kind, accept });
+    if (paused) return this.follow(paused);
+    return { proof: await this.proof(), events: await this.drain(), ms: 0 };
+  }
+
+  private async follow(paused: Paused): Promise<Executed> {
+    let stop = () => {};
+    const opened = new Promise<"dialog">(resolve => {
+      const waiter = () => resolve("dialog");
+      this.dialogWaiters.add(waiter);
+      stop = () => this.dialogWaiters.delete(waiter);
+    });
+    const first = this.openDialog() ? "dialog" : await Promise.race([paused.run, opened]);
+    stop();
+    if (first === "dialog") {
+      paused.claimed = false;
+      this.paused = paused;
+      paused.run.then(outcome => this.finishedLate(paused, outcome));
+      const proof = await this.proof();
+      const events = await this.drain();
+      this.log({ event: "execute", code: sha12(paused.code), from: paused.from, paused: true });
+      return { proof, events, ms: Math.round(performance.now() - paused.started), paused: true };
+    }
+    return this.settle(paused, first);
+  }
+
+  private run(code: string, timeoutMs: number): Promise<Outcome> {
+    try {
+      const run = new AsyncFunction(...helperNames, code);
+      return within(timeoutMs, run(
+        this.current?.page.proxy,
+        this.ctx.proxy,
+        () => this.pages(),
+        (id: string) => this.use(id),
+        async () => (await this.snapshot({ full: true })).text,
+        (id: string) => this.ref(id),
+        (options?: ShotOptions) => this.screenshot(options ?? {}),
+        (method: string, params?: object) => this.cdp(method, params),
+      ), () => new ToolError("timeout", `the code ran past ${timeoutMs} ms and may still be running`))
+        .then(value => ({ value }), failure => ({ failure }));
+    } catch (failure) {
+      return Promise.resolve({ failure });
+    }
+  }
+
+  private async settle(paused: Paused, { value, failure }: Outcome): Promise<Executed> {
+    const ms = Math.round(performance.now() - paused.started);
+    const proof = await this.proof(value === undefined || failure ? proofSnapshotCap : valueSnapshotCap);
+    const events = await this.drain();
+    this.log({ event: "execute", code: sha12(paused.code), from: paused.from, to: proof.page ? shownURL(proof.url) : null, ms, ok: !failure, ...this.why(failure) });
+    const blocked = events.flatMap(event => (event.type === "blocked" ? [event.url] : []));
+    const crashed = events.find(event => event.type === "crashed");
+    if (failure && crashed?.type === "crashed") {
+      throw new ToolError("page_crashed", `${crashed.page ?? "the page"} at ${crashed.url} ${crashLine(crashed.reason)}, ` +
+        "so Hush closed it. Open it again with context.newPage()", proof, events);
+    }
+    if (failure && blocked.length) {
+      throw new ToolError("blocked_origin", `${blocked.join(", ")} isn't on task ${this.name}'s allow list ` +
+        `(${this.allow.join(", ") || "empty"}), so Hush stopped the navigation`, proof, events);
+    }
+    if (failure) {
+      const code = failure instanceof MissingError ? "not_on_webkit" : failureCode(failure);
+      const text = code === "path_not_allowed" ? describe(failure).replace(/^[\s\S]*?path_not_allowed: /, "") : describe(failure);
+      throw new ToolError(code, text, proof, events);
+    }
+    return { value: render(value), proof, events, ms };
+  }
+
+  private finishedLate(paused: Paused, { value, failure }: Outcome) {
+    if (paused.claimed) return;
+    if (this.paused === paused) this.paused = undefined;
+    this.push(failure ? { type: "finished", ok: false, error: describe(failure) } : { type: "finished", ok: true, value: render(value) });
+    this.log({ event: "execute", code: sha12(paused.code), from: paused.from, ms: Math.round(performance.now() - paused.started), ok: !failure, late: true, ...this.why(failure) });
+  }
+
+  // The log keeps a hash of the code, so the error is the only trace of why a step failed.
+  private why(failure: unknown): { error?: string } {
+    return failure ? { error: this.secrets.scrub(clip(describe(failure), textCap)) } : {};
+  }
+
+  private openDialog(): Entry | undefined {
+    return [...this.byId.values()].find(entry => entry.dialog);
+  }
+
+  async snapshot(options: { page?: string; full?: boolean; cap?: number } = {}): Promise<{ page: string; change: SnapshotChange; text: string }> {
+    const entry = this.pick(options.page);
+    this.refuseDialog(entry);
+    const text = await capture(entry.page);
+    await this.collect(entry);
+    const url = entry.page.url();
+    const before = options.full || entry.snapshotURL !== url ? undefined : entry.snapshot;
+    entry.snapshot = text;
+    entry.snapshotURL = url;
+    return { page: entry.id, change: clipChange(compareSnapshots(before, text), options.cap ?? toolSnapshotCap), text };
+  }
+
+  async collect(only?: Entry) {
+    for (const entry of only ? [only] : [...this.byId.values()]) {
+      if (entry.dialog || entry.page.closed) continue;
+      const fields = await within(1500, entry.page.call("fields") as Promise<{ values: string[]; filled: boolean }>,
+        () => new Error("the fields took over 1.5 s")).catch(() => null);
+      if (!fields) continue;
+      this.secrets.add(fields.values);
+      const url = entry.page.url();
+      if (fields.filled && entry.filledURL !== url) {
+        entry.filledURL = url;
+        this.push({ type: "filled", page: entry.id, host: hostOf(url) });
+      }
+    }
+  }
+
+  async proof(cap = proofSnapshotCap): Promise<Proof> {
+    const entry = this.current;
+    const none: Proof = { page: null, url: "", title: "", snapshot: { kind: "none" } };
+    if (!entry || entry.page.closed) return none;
+    const title = entry.dialog ? "" : await within(2000, entry.page.title(), () => new Error("no title")).catch(() => "");
+    let snapshot: Proof["snapshot"];
+    try {
+      snapshot = entry.dialog ? { kind: "skipped", text: `${entry.id} has a ${entry.dialog.kind} open` }
+        : (await this.snapshot({ page: entry.id, cap })).change;
+    } catch (error) {
+      snapshot = { kind: "error", text: describe(error) };
+    }
+    return { page: entry.id, url: entry.page.url(), title, snapshot };
+  }
+
+  async frame(): Promise<Frame | null> {
+    const entry = this.current;
+    if (!entry || entry.page.closed) return null;
+    const url = entry.page.url();
+    if (entry.dialog) return { url, title: "", shot: null };
+    const title = await within(2000, entry.page.title(), () => new Error("no title")).catch(() => "");
+    const shot = await within(2000, (async () => {
+      const taken = await entry.page.shot({ jpeg: 0.7, width: frameWidth }, `frame-${entry.agent}.jpg`);
+      const data = readFileSync(taken.path).toString("base64");
+      return data.length <= frameBytes ? data : null;
+    })(), () => new Error("no shot")).catch(() => null);
+    return { url, title, shot };
+  }
+
+  async screenshot(options: ShotOptions): Promise<string> {
+    const entry = this.pick(options.page);
+    this.refuseDialog(entry);
+    mkdirSync(this.shotsDir, { recursive: true });
+    const file = `${++this.shots}.png`;
+    const clip = options.ref ? await this.ref(options.ref, entry).clip() : undefined;
+    return (await entry.page.shot({ fullPage: !clip && (options.fullPage ?? false), clip }, file)).path;
+  }
+
+  async cdp(_method: string, _params: object = {}, _page?: string): Promise<unknown> {
+    throw new ToolError("not_on_webkit", "this Hush runs its pages on WebKit, which has no CDP, so do it in execute with page.evaluate or a locator, " +
+      `and to see the network, ${watchInstead}`);
+  }
+
+  async act() {
+    this.check();
+    try {
+      await this.control.call("task.act", withRun({ name: this.name }));
+    } catch (error) {
+      if (error instanceof ControlError && error.code === "paused") {
+        throw new ToolError(error.code, error.reason, await this.proof(), await this.drain());
+      }
+      throw error;
+    }
+  }
+
+  async handoff(message: string, waitS: number): Promise<{ answer: "done" | "cancelled"; proof: Proof; events: TaskEvent[] }> {
+    this.check();
+    const reply = await this.control.call("task.handoff", { name: this.name, message, wait_s: waitS }, waitS * 1000 + 5000);
+    return { answer: reply.answer === "done" ? "done" : "cancelled", proof: await this.proof(), events: await this.drain() };
+  }
+
+  async approve(summary: string, ref: string, waitS: number): Promise<{ answer: "approved" | "rejected"; proof: Proof; events: TaskEvent[] }> {
+    this.check();
+    // The stage would outline a control on the user's own tab before Hush could refuse, so only the chat that lent it gets that far.
+    if (this.started.lent && !["drive", "taken"].includes((await lentInfo(this.control, this.name)).mode)) {
+      throw new ToolError("lent_tab", `${this.name} is the user's own tab, so tell the user in chat what to do`);
+    }
+    const entry = this.pick();
+    this.refuseDialog(entry);
+    this.note(ref, entry);
+    if (!(await this.armed(entry, ref))) {
+      // An armed stage on the user's tab already waits on the user, so only a new one asks Hush whether the chat may still act.
+      if (this.started.lent) await this.act();
+      await this.unstage();
+      await this.stage(entry, ref);
+    }
+    let reply: any;
+    try {
+      reply = await this.control.call("task.approve", withRun({ name: this.name, summary, wait_s: waitS }), waitS * 1000 + 5000);
+    } catch (error) {
+      if (!(error instanceof ControlError && error.code === "approval_pending")) await this.unstage();
+      if (error instanceof ControlError && (error.code === "paused" || error.code === "approval_lost")) {
+        throw new ToolError(error.code, error.reason, await this.proof(), await this.drain());
+      }
+      throw error;
+    }
+    await this.unstage();
+    return { answer: reply.answer === "approved" ? "approved" : "rejected", proof: await this.proof(), events: await this.drain() };
+  }
+
+  private async armed(entry: Entry, ref: string): Promise<boolean> {
+    if (this.staged?.entry !== entry || this.staged.ref !== ref) return false;
+    return (await entry.page.call("stage", { check: true }).catch(() => ({ armed: false }))).armed === true;
+  }
+
+  // Hush's stage world holds the only handler that reports approved, so the page and the agent's code can't post one.
+  private async stage(entry: Entry, ref: string) {
+    const locator = this.ref(ref, entry);
+    const missing = async (why: string) => new ToolError("bad_ref", `${ref} ${why}, so take a new snapshot and pass the ref of the control the user should click`,
+      await this.proof(), await this.drain());
+    if (!(await locator.isVisible().catch(() => false))) throw await missing(`isn't a visible control on ${entry.id}`);
+    await locator.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+    const mark = randomUUID();
+    const marked = await locator.mark(mark).catch(() => null);
+    if (!marked) throw await missing(`is gone from ${entry.id}`);
+    const unmarked = async (why: string) => {
+      await locator.mark(null).catch(() => {});
+      return missing(why);
+    };
+    // A frame can go the moment its control is marked, before anything in it could say so, so Hush asks WebKit whether it still exists.
+    const went = async () => marked.frame !== null
+      && (await entry.page.call("stage", { gone: true, frame: marked.frame }).catch(error => ({ gone: closedPage(error) }))).gone === true
+      && new ToolError("approval_lost", stageLost, await this.proof(), await this.drain());
+    if (!(await this.shows(entry, locator, marked.frame))) {
+      throw (await went()) || await unmarked(`sits in a part of its frame that ${entry.id} doesn't show, so the user can't click it`);
+    }
+    const { armed, lost } = await entry.page.call("stage", { mark, frame: marked.frame ?? undefined })
+      .catch(error => { if (closedPage(error)) return { armed: false, lost: true }; throw error; });
+    if (lost) throw new ToolError("approval_lost", stageLost, await this.proof(), await this.drain());
+    if (!armed) {
+      // Only the agent's ref can tell a control the arm can't reach from one that left, so its undo decides the answer.
+      const held = await locator.mark(null).catch(() => null);
+      throw (await went()) || (!held && new ToolError("approval_lost", stageLost, await this.proof(), await this.drain()))
+        || await missing("sits where approve can't outline it");
+    }
+    this.staged = { entry, ref };
+  }
+
+  // The user can only click what the page shows, and a frame can hold its control outside the part its page shows.
+  private async shows(entry: Entry, locator: Locator, frame: string | null): Promise<boolean> {
+    if (!frame) return true;
+    await entry.page.revealFrame(frame).catch(() => {});
+    const box = await locator.boundingBox().catch(() => null);
+    if (!box) return false;
+    const view = await entry.page.hush(null, "return { w: innerWidth, h: innerHeight }");
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    return x >= 0 && y >= 0 && x <= view.w && y <= view.h;
+  }
+
+  private async unstage() {
+    const stage = this.staged;
+    this.staged = undefined;
+    if (!stage || stage.entry.page.closed) return;
+    await stage.entry.page.call("stage", { off: true }).catch(() => {});
+  }
+
+  async drain(): Promise<TaskEvent[]> {
+    const held: any[] = await this.control.call("task.events", { name: this.name, settle_ms: 5000 })
+      .then((reply: any) => reply.events ?? [], () => []);
+    for (const event of held) this.fromHush(event);
+    if (held.some(event => ["approval_done", "approval_rejected", "approval_lost"].includes(event.type))) await this.unstage();
+    const events: TaskEvent[] = this.dropped ? [{ type: "dropped", count: this.dropped }, ...this.queue] : this.queue;
+    this.queue = [];
+    this.dropped = 0;
+    return events;
+  }
+
+  private fromHush(event: any) {
+    const text = (value: unknown) => clip(String(value ?? ""), textCap);
+    switch (event.type) {
+      case "blocked":
+        return this.push({ type: "blocked", url: text(event.url) });
+      case "owned":
+        return this.push({ type: "owned", host: text(event.host), space: text(event.space) });
+      case "crashed": {
+        const url = String(event.url ?? "");
+        const page = this.closedAt.get(url);
+        // The page's close came first and says less, so the crash takes its place.
+        if (page) this.queue = this.queue.filter(e => !(e.type === "closed" && e.page === page));
+        return this.push({ type: "crashed", ...(page ? { page } : {}), url: text(url),
+          reason: event.reason === "out_of_memory" ? "out_of_memory" : "crashed" });
+      }
+      case "refused":
+        return this.push({ type: "refused", kind: event.kind, ...(event.detail ? { detail: text(event.detail) } : {}),
+          ...(event.origin ? { origin: text(event.origin) } : {}) });
+      case "download":
+        return this.push({ type: "download", state: event.state, url: text(event.url), path: String(event.path ?? ""),
+          ...(event.reason ? { reason: String(event.reason) } : {}) });
+      case "paused":
+        return this.push({ type: "paused", reason: text(event.reason) });
+      case "resumed":
+        return this.push({ type: "resumed" });
+      case "handoff_done":
+      case "handoff_cancelled":
+        return this.push({ type: "handoff", answer: event.type === "handoff_done" ? "done" : "cancelled" });
+      case "approval_done":
+      case "approval_rejected":
+      case "approval_lost":
+        return this.push({ type: "approval", answer: event.type === "approval_done" ? "approved" : event.type === "approval_lost" ? "lost" : "rejected" });
+      case "dialog_timeout": {
+        const kind = String(event.kind).toLowerCase();
+        const page = this.timedOut.shift();
+        return this.push({ type: "dialog_timeout", ...(page ? { page } : {}), kind, message: text(event.message) });
+      }
+    }
+  }
+
+  // Every pushed line for this task lands here, and its effects come before any wait hears it.
+  private heard(line: Record<string, any>) {
+    const entry = typeof line.page === "string" ? this.byAgent.get(line.page) : undefined;
+    // A lent tab is the user's, so the session never adopts a tab it opens and its dialogs stay with the user.
+    if (this.started.lent && (line.type === "page" || line.type === "dialog")) return;
+    switch (line.type) {
+      case "page":
+        this.track(line.page, true);
+        break;
+      case "closed":
+        if (entry) this.forget(entry);
+        break;
+      case "nav":
+        if (!entry) break;
+        entry.page.heard(line as WkEvent);
+        if (line.phase === "commit" && entry !== this.current) this.push({ type: "navigated", page: entry.id, url: clip(String(line.url ?? ""), textCap) });
+        break;
+      case "url":
+        entry?.page.heard(line as WkEvent);
+        break;
+      case "dialog":
+        if (entry) this.held(entry, line);
+        break;
+      case "dialog_closed":
+        if (entry?.dialog) {
+          entry.dialog = undefined;
+          if (line.timeout) this.timedOut.push(entry.id);
+        }
+        break;
+      case "console":
+        // The page can post to its own world's handler, so only error levels count and the text stays a console line.
+        if (entry && line.world === "page" && line.level === "error") {
+          this.push({ type: "console", page: entry.id, text: clip(String(line.text ?? ""), textCap) });
+        }
+        break;
+      case "pageerror":
+        if (entry && line.world === "hush") this.push({ type: "pageerror", page: entry.id, text: clip(String(line.message ?? ""), textCap) });
+        break;
+      case "request":
+      case "response":
+      case "requestfinished":
+      case "requestfailed":
+        // A page loads hundreds of these and no wait reads them from the feed, so they skip it and leave room for the lines waits need.
+        entry?.page.network.heard(line);
+        return;
+    }
+    this.feed.push(line);
+  }
+
+  private track(agent: string, announce: boolean): Entry {
+    const known = this.byAgent.get(agent);
+    if (known) return known;
+    const page = new Page(this, agent, "about:blank");
+    // A page that opened mid-load already has an address, which the next report only repeats.
+    const seeded = page.call("state").then(state => { if (state?.url && page.address === "about:blank") page.address = state.url; }, () => {});
+    const entry: Entry = { id: `p${this.pageCount++}`, agent, page, seeded };
+    entry.page.defaultTimeout = this.defaultTimeout;
+    entry.page.navigationTimeout = this.navigationTimeout;
+    this.byAgent.set(agent, entry);
+    this.byId.set(entry.id, entry);
+    if (announce) {
+      this.current = entry;
+      this.push({ type: "page", page: entry.id });
+    }
+    return entry;
+  }
+
+  private forget(entry: Entry) {
+    entry.page.heard({ type: "closed", seq: 0 });
+    this.byAgent.delete(entry.agent);
+    this.byId.delete(entry.id);
+    this.closedAt.set(entry.page.url(), entry.id);
+    if (this.closedAt.size > 20) this.closedAt.delete(this.closedAt.keys().next().value!);
+    this.push({ type: "closed", page: entry.id });
+    if (this.current === entry) this.current = [...this.byId.values()].at(-1);
+    if (this.staged?.entry === entry) this.staged = undefined;
+  }
+
+  // The agent's own handler gets the first try, as with Playwright's, and a dialog it leaves waits for the dialog tool.
+  private held(entry: Entry, line: Record<string, any>) {
+    const kind = String(line.kind ?? "alert");
+    const message = String(line.message ?? "");
+    let answered: "accepted" | "dismissed" | undefined;
+    const dialog = new WkDialog(entry.page, kind, message, String(line.default ?? ""), how => { answered ??= how; });
+    const event = { type: "dialog" as const, page: entry.id, kind, message: clip(message, textCap),
+      ...(kind === "prompt" ? { default: clip(String(line.default ?? ""), textCap) } : {}) };
+    entry.page.emit("dialog", dialog);
+    setTimeout(() => {
+      if (answered) return this.push({ ...event, answered });
+      entry.dialog = { dialog, kind, message };
+      this.push(event);
+      for (const waiter of [...this.dialogWaiters]) waiter(entry);
+    }, 0);
+  }
+
+  async end() {
+    await this.detach();
+    return this.control.call("task.end", { name: this.name });
+  }
+
+  async detach() {
+    this.gone = true;
+    this.stop();
+    this.unclose();
+  }
+
+  setTimeouts(timeout?: number, navigation?: number) {
+    if (timeout !== undefined) this.defaultTimeout = timeout;
+    if (navigation !== undefined) this.navigationTimeout = navigation;
+    for (const entry of this.byId.values()) {
+      if (timeout !== undefined) entry.page.defaultTimeout = timeout;
+      if (navigation !== undefined) entry.page.navigationTimeout = navigation;
+    }
+  }
+
+  allPages(): Page[] {
+    return [...this.byId.values()].map(entry => entry.page.proxy);
+  }
+
+  private use(id: string): Page {
+    const entry = this.pick(id);
+    this.current = entry;
+    return entry.page.proxy;
+  }
+
+  private ref(id: string, entry = this.pick()): Locator {
+    const want = this.replayRefs?.[id];
+    if (!want) {
+      this.note(id, entry);
+      return entry.page.locator(`aria-ref=${id}`);
+    }
+    const found = entry.snapshot ? findRef(entry.snapshot, want) : null;
+    if (!found) throw new ToolError("ref_gone", `the ${want.role}${want.name ? ` "${want.name}"` : ""} is gone`);
+    return entry.page.locator(`aria-ref=${found}`);
+  }
+
+  private note(id: string, entry: Entry) {
+    if (this.notes && !this.notes.has(id)) this.notes.set(id, entry.snapshot ? describeRef(entry.snapshot, id) : null);
+  }
+
+  private pick(id?: string): Entry {
+    this.check();
+    const entry = id ? this.byId.get(id) : this.current;
+    if (entry) return entry;
+    if (!id) throw new ToolError("no_page", `task ${this.name} has no open page, so open one with context.newPage()`);
+    const known = [...this.byId.keys()].join(", ") || "none";
+    throw new ToolError("unknown_page", `task ${this.name} has no page ${id}, its pages are ${known}`);
+  }
+
+  private check() {
+    if (this.gone && this.started.lent) throw new ToolError("unknown_task", `${this.name} went back to the user, so check task_list for lent tabs`);
+    if (this.slept) throw new ToolError("hush_gone", `task ${this.name} went to sleep after sitting idle, so call task_start again to wake it with its pages`);
+    if (this.gone) throw new ToolError("hush_gone", `task ${this.name} lost its connection to Hush, so call task_start again`);
+  }
+
+  private refuseDialog(entry: Entry) {
+    if (entry.dialog) throw new ToolError("dialog_open", `${entry.id} has a ${entry.dialog.kind} open, so answer it with the dialog tool first`);
+  }
+
+  private push(event: TaskEvent) {
+    if (this.queue.length >= eventCap) {
+      this.queue.shift();
+      this.dropped++;
+    }
+    this.queue.push(event);
+  }
+
+  private log(entry: Record<string, unknown>) {
+    this.control.call("task.log", { name: this.name, entry }).catch(() => {});
+  }
+}
+
+// The parts of Playwright's BrowserContext that execute code reaches for.
+class Context {
+  readonly proxy: Context;
+  constructor(private readonly session: WebKitSession) {
+    this.proxy = strict(this, "context");
+  }
+  pages() { return this.session.allPages(); }
+  newPage() { return this.session.newPage(); }
+  setDefaultTimeout(ms: number) { this.session.setTimeouts(ms); }
+  setDefaultNavigationTimeout(ms: number) { this.session.setTimeouts(undefined, ms); }
+  route(): never { throw noRouting("context.route"); }
+  unroute(): never { throw noRouting("context.unroute"); }
+  unrouteAll(): never { throw noRouting("context.unrouteAll"); }
+  routeFromHAR(): never { throw noRouting("context.routeFromHAR"); }
+  routeWebSocket(): never { throw noRouting("context.routeWebSocket"); }
+  setExtraHTTPHeaders(): never { throw noRouting("context.setExtraHTTPHeaders"); }
+  setOffline(): never { throw noRouting("context.setOffline"); }
+  async waitForEvent(name: string, options: { timeout?: number } = {}) {
+    if (name !== "page") throw new MissingError(`context.waitForEvent("${name}") isn't available in Hush's WebKit engine`);
+    return this.session.nextPage(this.session.feed.seq, options.timeout ?? this.session.defaultTimeout);
+  }
+  on(name: string): never {
+    if (["request", "response", "requestfinished", "requestfailed"].includes(name)) {
+      throw new MissingError(`context.on("${name}") isn't available in Hush's WebKit engine, so listen on each page with page.on("${name}")`);
+    }
+    throw new MissingError(`context.on("${name}") isn't available in Hush's WebKit engine, so read the page events in each result or use context.waitForEvent("page")`);
+  }
+}
+
+// A page that closed answers unknown_page or no_page, so a stage that fails that way lost its control with the page.
+function closedPage(error: unknown): boolean {
+  return error instanceof Error && /^(unknown_page|no_page): /.test(error.message);
+}
+
+async function lentInfo(control: ControlClient, name: string): Promise<{ space: string; mode: string; page?: string | null }> {
+  try {
+    return await control.call("task.lent", withRun({ name }));
+  } catch (error) {
+    if (error instanceof ControlError) throw new ToolError(error.code, error.reason);
+    throw error;
+  }
+}
+
+async function capture(page: Page): Promise<string> {
+  const take = () => within(6000, page.ariaSnapshot({ mode: "ai" }), () => new Error("the snapshot took over 6 s"));
+  try {
+    return await take();
+  } catch (error) {
+    // A navigation that lands mid-snapshot takes the document away, so wait for the new one once.
+    if (/dialog_open/.test(String(error)) || error instanceof ToolError) throw error;
+    await page.waitForLoadState("load", { timeout: 5000 }).catch(() => {});
+    return take();
+  }
+}

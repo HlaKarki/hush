@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Hush Verify",
+  "version": "1.0",
+  "description": "The extension S33 installs.",
+  "action": { "default_popup": "popup.html", "default_title": "Hush Verify Action" },
+  "background": { "service_worker": "bg.js" },
+  "permissions": ["nativeMessaging"],
+  "optional_permissions": ["bookmarks", "topSites", "cookies", "webNavigation", "clipboardWrite"],
+  "content_scripts": [{ "matches": ["http://*/*"], "js": ["cs.js"], "run_at": "document_end" }],
+  "web_accessible_resources": [{ "resources": ["frame.html"], "matches": ["http://*/*"] }]
+}

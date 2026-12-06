@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Hush Face",
+  "version": "1.0",
+  "description": "The Web Store build the Chrome face scenario installs.",
+  "action": { "default_title": "Hush Face Action" },
+  "background": { "service_worker": "bg.js" },
+  "permissions": ["notifications", "idle", "offscreen", "storage", "clipboardWrite", "clipboardRead", "sidePanel", "management", "scripting"],
+  "side_panel": { "default_path": "page.html" },
+  "web_accessible_resources": [{ "resources": ["frame.html", "frame.js"], "matches": ["<all_urls>"] }]
+}

@@ -1,0 +1,1046 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Hush, expectQuit, macprobe } from "../lib/hush";
+import { serveFixtures } from "../lib/fixtures";
+import { cover, drawn, occlusionArgs, settled } from "../lib/frames";
+import { Mcp } from "../lib/mcp";
+import { pageScripts } from "../../agent/src/webkit/injected";
+import { networkCheck, networkSeen } from "../lib/network";
+import { center } from "../lib/sidebar";
+
+// S4 one agent step, with the task claim and the allow list: hush-agent drives a task's pages over MCP, every result
+// carries proof, and the user's tabs never notice. An alert on the user's tab stays up unless
+// something answers it. The fixtures serve 127.0.0.1, so localhost is the same server on a host the task may not visit.
+const fixtures = serveFixtures();
+let hush: Hush;
+let mcp: Mcp;
+
+const away = (path: string) => fixtures.url(path).replace("127.0.0.1", "localhost");
+const refOf = (text: string, line: RegExp) => text.match(new RegExp(`${line.source}.*?\\[ref=(e\\d+)\\]`))?.[1];
+// WebKit's page has no title while its alert holds the load, so it shows its address the way Chromium titles a page with none.
+const alertTitle = fixtures.url("/alert").replace("http://", "");
+const userTab = async () => {
+  const state = await hush.state();
+  return { sheet: state.sheet !== null, title: state.page.title };
+};
+
+beforeAll(async () => {
+  hush = await Hush.launch("agent", { cdp: false, args: [...occlusionArgs, "--hush-unclaimed-after", "1", "--hush-dialog-timeout", "3", "--hush-awake-for", "2",
+    "--host-resolver-rules=MAP wrap.test 127.0.0.1, MAP pay.test 127.0.0.1"] });
+  await cover(hush, false);
+  await hush.open(fixtures.url("/alert"));
+  await hush.waitFor("the user's alert", s => s.sheet !== null, 5000);
+  mcp = await Mcp.start(join(hush.dir, "control.sock"));
+});
+
+afterAll(async () => {
+  fixtures.stop();
+  mcp?.kill();
+  if (hush?.alive()) await hush.quit();
+});
+
+test("hush-agent lists its tools and starts a task with its first page", async () => {
+  // An older hush-agent drives pages through Hush's own verbs only when hello names no cdp.sock, so hello must name none.
+  expect(hush.control.hello.cdp).toBe(null);
+  const { tools } = await mcp.request("tools/list");
+  expect(tools.map((t: any) => t.name)).toEqual(
+    ["spaces_list", "tabs_list", "history_search", "space_create", "space_update", "space_delete", "sidebar_add",
+     "sidebar_update", "sidebar_remove", "task_start", "task_list", "task_end", "execute", "dialog", "handoff", "approve", "snapshot", "screenshot", "events"]);
+
+  const started = await mcp.tool("task_start", { name: "form", space: "general", allow: ["127.0.0.1"] });
+  expect(started.isError).toBe(false);
+  expect(started.text).toStartWith("task form in general, started\npages:\n  p1 about:blank (current)\npage p1:");
+});
+
+test("execute returns the value with the page, URL and full snapshot after a navigation", async () => {
+  const result = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/form"))}); return 42` });
+  expect(result.isError).toBe(false);
+  expect(result.text).toStartWith(`value: 42\npage p1: Form\nurl: ${fixtures.url("/form")}\nsnapshot:\n`);
+  expect(result.text).toContain(`heading "Sign in" [level=1]`);
+});
+
+test("a long page's snapshot is cut at 40,000 characters, and at 4,000 when the code returns a value", async () => {
+  const bare = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/long"))})` });
+  expect(bare.text).toMatch(/\n\[40000 of \d+ characters shown/);
+  await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/form"))})` });
+  const valued = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/long"))}); return 7` });
+  expect(valued.text).toStartWith(`value: 7\npage p1: Long\n`);
+  expect(valued.text).toMatch(/\n\[4000 of \d+ characters shown/);
+  expect(valued.text.length).toBeLessThan(4400);
+  await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/form"))})` });
+});
+
+// A hidden page runs its timers late and draws no animation frame, so an acting call keeps the task's pages visible for a while.
+test("an acting call wakes the task's pages, so their timers run on time and they draw, they go hidden again after, and a started or opened page takes the same lease", async () => {
+  const timers = `return await page.evaluate(async () => { const out = []; for (let i = 0; i < 6; i++) { const t = performance.now(); await new Promise(r => setTimeout(r, 50)); out.push(performance.now() - t); } return Math.round(out.sort((a, b) => a - b)[3]); })`;
+  // Under load a 2 s lease can end before the reads that expect it, so the calls those reads follow take a lease that can't.
+  await hush.call("debug.awakeFor", { seconds: 60 });
+  // One failed expect would run the rest of the file under a 60 s lease, so the 2 s lease comes back whatever happens.
+  try {
+    const result = await mcp.tool("execute", { task: "form", code: timers });
+    expect(result.isError).toBe(false);
+    expect(Number(result.text.split("\n")[0]!.slice("value: ".length))).toBeLessThan(120);
+    const leasing = (await hush.state()).tasks[0];
+    expect(leasing.pages.map((p: any) => p.visibility)).toEqual(["visible"]);
+    // WebKit draws only in a window that answers it is ordered in, so only its lease makes the hidden panel claim that.
+    expect(leasing.claims).toBe(true);
+    const form = { page: (await hush.state()).pages.find((p: any) => p.tab === null && p.url.endsWith("/form")).id as number };
+    const leased = await drawn(hush, form);
+    expect(leased.visibility).toBe("visible");
+    expect(leased.frames).toBeGreaterThan(5);
+    // A new acting call's lease takes the long one's place, so the page goes hidden once its 2 s run out.
+    await hush.call("debug.awakeFor", { seconds: 2 });
+    await hush.call("task.act", { name: "form" });
+    const rested = await hush.waitFor("the page hidden after the lease", s => s.tasks[0].pages.every((p: any) => p.visibility === "hidden"), 6000);
+    expect(rested.tasks[0].claims).toBe(false);
+    await settled(hush, form, "hidden");
+    expect(await drawn(hush, form)).toEqual({ frames: 0, visibility: "hidden" });
+
+    // A lazy list stops loading in a hidden page and no error says so, so a call that outlasts the lease keeps the pages visible.
+    const long = await mcp.tool("execute", { task: "form", code: "return await page.evaluate(async () => { await new Promise(r => setTimeout(r, 4500)); return document.visibilityState; })" });
+    expect(long.text).toStartWith("value: visible\n");
+    await hush.waitFor("the page hidden once the long call's lease ran out", s => s.tasks[0].pages.every((p: any) => p.visibility === "hidden"), 6000);
+
+    // Without a lease a new page's first commit hides it at once, so its renderer stays at background priority while hush-agent attaches.
+    const born = (s: any) => s.tasks.find((t: any) => t.name === "born")?.pages ?? [];
+    await hush.call("task.start", { name: "born", space: "general", allow: ["127.0.0.1"] });
+    // The blank page commits within a few ms, so half a second later only a lease still holds it visible.
+    await Bun.sleep(500);
+    expect(born(await hush.state()).map((p: any) => p.visibility)).toEqual(["visible"]);
+    await hush.waitFor("the started page hidden after its lease", s => born(s).every((p: any) => p.visibility === "hidden"), 6000);
+    await hush.call("task.open", { name: "born", url: fixtures.url("/form") });
+    const opened = await hush.waitFor("the opened page loaded", s => born(s).length === 2 && born(s)[1].title === "Form", 5000);
+    expect(born(opened).map((p: any) => p.visibility)).toEqual(["visible", "visible"]);
+    await hush.waitFor("both pages hidden after the lease", s => born(s).every((p: any) => p.visibility === "hidden"), 6000);
+    // A lease keeps only driven pages drawing, so the last page's close ends the claim long before this lease runs out.
+    const claims = (s: any) => s.tasks.find((t: any) => t.name === "born").claims;
+    await hush.call("debug.awakeFor", { seconds: 60 });
+    await hush.call("task.act", { name: "born" });
+    expect(claims(await hush.state())).toBe(true);
+    for (const page of (await hush.call("task.pages", { name: "born" })).targetIDs) await hush.call("wk.close", { name: "born", page });
+    expect(claims(await hush.waitFor("the started task's pages closed", s => born(s).length === 0))).toBe(false);
+    await hush.call("task.end", { name: "born" });
+  } finally {
+    await hush.call("debug.awakeFor", { seconds: 2 });
+  }
+});
+
+// WebKit stops drawing the user's pages in a covered window, and AppKit calls a task's offscreen panel covered, so a task page
+// keeps its check off and draws while the user peeks at it.
+test("a task page draws nothing in its hidden window once its lease ends, and keeps drawing in the card, which AppKit calls covered", async () => {
+  const task = (s: any) => s.tasks.find((t: any) => t.name === "drawn");
+  expect((await mcp.tool("task_start", { name: "drawn", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "drawn", code: `await page.goto(${JSON.stringify(fixtures.url("/second"))})` })).isError).toBe(false);
+  const page = { page: (await hush.state()).pages.find((p: any) => p.tab === null && p.url.endsWith("/second")).id as number };
+  await hush.waitFor("the lease's end", s => task(s).pages.every((p: any) => p.visibility === "hidden"), 6000);
+  await settled(hush, page, "hidden");
+  expect(await drawn(hush, page)).toEqual({ frames: 0, visibility: "hidden" });
+  await hush.key("e", "cmd");
+  await hush.waitFor("the task's row", s => s.answerCard.open && s.tasks.some((t: any) => t.name === "drawn"));
+  await hush.click(...center((await hush.chatRow("drawn")).frame));
+  await hush.waitFor("the card", s => task(s)?.shownInCard && task(s).pages.some((p: any) => p.shown && p.visibility === "visible"));
+  const peeked = await drawn(hush, page);
+  expect(peeked.visibility).toBe("visible");
+  expect(peeked.frames).toBeGreaterThan(5);
+  // An acting call during the card leaves no lease claim on the hidden panel, so the panel's claim has to stay off there.
+  await hush.call("task.act", { name: "drawn" });
+  expect(task(await hush.state()).claims).toBe(false);
+  // Leaving gives the agent's next read a lease, so the hidden page must still draw through it.
+  await hush.call("debug.awakeFor", { seconds: 60 });
+  await hush.panel("drawn").key("w", "cmd");
+  const left = await hush.waitFor("the card's end", s => !task(s)?.shownInCard);
+  expect(task(left).claims).toBe(true);
+  const kept = await drawn(hush, page);
+  expect(kept.visibility).toBe("visible");
+  expect(kept.frames).toBeGreaterThan(5);
+  await hush.call("debug.awakeFor", { seconds: 2 });
+  await hush.key("e", "cmd");
+  await hush.waitFor("the Ask Claude panel closed", s => !s.answerCard.open);
+  expect((await mcp.tool("task_end", { task: "drawn" })).isError).toBe(false);
+});
+
+// WebKit draws about:blank white, so Hush keeps the page view clear there and the card's own blank shows, [23,23,23] in a dark window.
+test("a task page in the card on about:blank draws white in a light window and the card's dark blank in a dark one", async () => {
+  const task = (s: any) => s.tasks.find((t: any) => t.name === "blank");
+  await hush.call("debug.appearance", { name: "light" });
+  expect((await mcp.tool("task_start", { name: "blank", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  await hush.key("e", "cmd");
+  await hush.waitFor("the task's row", s => s.answerCard.open && s.tasks.some((t: any) => t.name === "blank"));
+  await hush.click(...center((await hush.chatRow("blank")).frame));
+  const state = await hush.waitFor("the card on about:blank", s => task(s)?.shownInCard &&
+    task(s).pages.some((p: any) => p.shown && p.url === "about:blank" && p.visibility === "visible"));
+  const t = task(state);
+  const middle = async (name: string) => {
+    await hush.call("debug.appearance", { name });
+    const shot = await hush.panel("blank").capture(`blank page ${name}`);
+    const k = readFileSync(shot).readUInt32BE(16) / state.window.frame.w;
+    const x = String(Math.round((t.card.frame.x + t.card.frame.w / 2) * k));
+    return macprobe("row", shot, String(Math.round((t.card.frame.y + t.card.frame.h / 2) * k)), x, x).rgbs[0];
+  };
+  const light = await middle("light"), dark = await middle("dark");
+  await hush.panel("blank").key("w", "cmd");
+  await hush.waitFor("the card's end", s => !task(s)?.shownInCard);
+  await hush.key("e", "cmd");
+  await hush.waitFor("the Ask Claude panel closed", s => !s.answerCard.open);
+  await hush.call("debug.appearance", process.env.HUSH_APPEARANCE ? { name: process.env.HUSH_APPEARANCE } : {});
+  expect((await mcp.tool("task_end", { task: "blank" })).isError).toBe(false);
+  expect([light, dark]).toEqual([[255, 255, 255], [23, 23, 23]]);
+});
+
+test("hush-agent listens on no TCP port", async () => {
+  const listening = Bun.spawnSync(["lsof", "-a", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fn", "-p", String(mcp.pid)]).stdout.toString();
+  const ports = [...listening.matchAll(/^n127\.0\.0\.1:(\d+)$/gm)].map(m => m[1]);
+  expect(ports).toEqual([]);
+});
+
+test("a ref fill and a ref click each come back as only the snapshot lines that changed", async () => {
+  const full = (await mcp.tool("snapshot", { task: "form", full: true })).text;
+  const email = refOf(full, /textbox "Email"/);
+  const send = refOf(full, /button "Send"/);
+  expect(email && send).toBeTruthy();
+
+  const filled = await mcp.tool("execute", { task: "form", code: `await ref("${email}").fill("sam@example.edu")` });
+  expect(filled.text).toContain("snapshot changes:");
+  expect(filled.text).toMatch(new RegExp(`\\+ +- textbox "Email" .*\\[ref=${email}\\]: sam@example\\.edu`));
+  expect(filled.text).not.toContain("Sign in");
+
+  const clicked = await mcp.tool("execute", { task: "form", code: `await ref("${send}").click()` });
+  expect(clicked.text).toContain("sent sam@example.edu");
+  // A step's proof leaves out what it already showed, and a call for the snapshot alone gets the whole tree each time.
+  for (let i = 0; i < 2; i++) expect((await mcp.tool("snapshot", { task: "form" })).text).toMatch(/^page p1\nsnapshot:\n[^]*textbox "Email"[^]*button "Send"/);
+});
+
+test("a goto a site's own redirect cancels ends on the page that replaced it, and one nothing replaces fails", async () => {
+  expect((await mcp.tool("task_start", { name: "hop", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  const go = (path: string) => mcp.tool("execute", { task: "hop", code: `await page.goto(${JSON.stringify(fixtures.url(path))}); return await page.title()` });
+  try {
+    expect((await go("/hop")).text).toStartWith("value: Second\n");
+
+    // The page the goto leaves goes elsewhere on its own, which cancels the goto's load before it commits.
+    await go("/hop-late");
+    const replaced = await go("/stalls");
+    expect(replaced.text).toStartWith("value: Second\n");
+    expect(replaced.isError).toBe(false);
+
+    for (const stops of ["/hop?stop", `/hop?${encodeURI(fixtures.url("/hop?stop"))}`]) {
+      const began = performance.now();
+      const stopped = await go(stops);
+      expect(stopped.isError).toBe(true);
+      expect(stopped.text).toStartWith("code_failed: page.goto: ");
+      expect(performance.now() - began).toBeLessThan(5000);
+    }
+
+    expect((await go(`/hop?${encodeURI(fixtures.url("/second").replace("127.0.0.1", "localhost"))}`)).text).toStartWith("blocked_origin: ");
+  } finally {
+    await hush.call("task.end", { name: "hop" });
+  }
+});
+
+test("locator.evaluate runs on the page's own element, in a frame and in an open shadow root too, and leaves nothing in the page", async () => {
+  expect((await mcp.tool("task_start", { name: "switch", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  const run = (code: string) => mcp.tool("execute", { task: "switch", code });
+  const value = async (code: string) => JSON.parse((await run(code)).text.match(/^value: (.*)$/m)![1]!);
+  const up = `el => { const texts = []; for (let at = el.parentElement; at; at = at.parentElement) texts.push(at.innerText.trim()); return texts; }`;
+  try {
+    await run(`await page.goto(${JSON.stringify(fixtures.url("/switch"))})`);
+    const texts = await value(`return await page.locator("[role=switch]").evaluate(${up})`);
+    expect(texts[0]).toBe("Tell search engines");
+    expect(texts).toHaveLength(5);
+    expect(texts.every((text: string) => text.includes("Tell search engines"))).toBe(true);
+
+    const box = await value(`return await page.locator("[role=switch]").evaluate((el, n) => { const r = el.getBoundingClientRect(); return [r.width, r.height, window.pageMark, n + 1]; }, 41)`);
+    expect(box).toEqual([50, 20, "from the page", 42]);
+    expect(await value(`return await page.locator("#host p").evaluate(el => [el.textContent, el.getRootNode().host.id])`)).toEqual(["in the shadow", "host"]);
+    expect(await value(`return [await page.evaluate(() => [attributeChanges, Object.keys(window).filter(k => k.startsWith("node-")).length])]`)).toEqual([[0, 0]]);
+
+    await run(`await page.locator("[role=switch]").evaluate(el => el.click())`);
+    expect(await value(`return [await page.locator("[role=switch]").getAttribute("aria-checked")]`)).toEqual(["true"]);
+
+    const both = await value(`return await Promise.all(["[role=switch]", "main", "#host p"].map(s => page.locator(s).evaluate(el => el.tagName)))`);
+    expect(both).toEqual(["BUTTON", "MAIN", "P"]);
+
+    const thrown = await run(`await page.locator("main").evaluate(() => { throw new Error("from fn") })`);
+    expect(thrown.isError).toBe(true);
+    expect(thrown.text).toContain("from fn");
+    const none = await run(`page.setDefaultTimeout(400); await page.locator("#missing").evaluate(el => el)`);
+    expect(none.isError).toBe(true);
+    expect(none.text).toContain("no element matches");
+
+    const shut = await run(`await page.locator("#shut b").evaluate(el => el.tagName)`);
+    expect(shut.isError).toBe(true);
+    expect(shut.text).toContain("no element matches");
+
+    // A page that takes no listener can't keep the call waiting past its own limit.
+    const began = performance.now();
+    const refused = await run(`page.setDefaultTimeout(10000); await page.evaluate(() => { window.addEventListener = () => {}; }); await page.locator("main").evaluate(el => el.tagName)`);
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("the page didn't take the element");
+    expect(performance.now() - began).toBeLessThan(9000);
+
+    await run(`await page.goto(${JSON.stringify(fixtures.url("/switch-frame"))})`);
+    expect((await value(`return await page.frameLocator("iframe").locator("[role=switch]").evaluate(${up})`))[0]).toBe("Tell search engines");
+  } finally {
+    await hush.call("task.end", { name: "switch" });
+  }
+});
+
+// A button the user holds anywhere on the Mac would drag in the page, so the stand-in holds the left one and the move must carry none.
+test("a hover reaches the page as a trusted pointer move, so :hover styles apply and a menu that opens on hover takes a click", async () => {
+  expect(await hush.call("debug.mouseButtons", { held: 1 })).toEqual({ held: 1 });
+  const hovered = await mcp.tool("execute", { task: "form", code: `await page.evaluate(() => {
+      const style = document.createElement("style"); style.id = "hs";
+      style.textContent = "#menu{position:fixed;left:0;bottom:0;width:200px;height:80px;background:#ccc} #menu .items{display:none} #menu:hover .items{display:block} #menu:hover{background:rgb(0, 128, 0)}";
+      const menu = document.createElement("div"); menu.id = "menu"; menu.innerHTML = "Menu <div class=items><button id=item>Item</button></div>";
+      menu.querySelector("#item").onclick = e => window.picked = e.isTrusted;
+      window.seen = [];
+      for (const type of ["mouseover", "mouseenter", "mousemove", "mouseleave"]) menu.addEventListener(type, e => seen.push(type + " " + e.isTrusted));
+      window.held = []; menu.addEventListener("mousemove", e => held.push(e.buttons));
+      document.head.append(style); document.body.append(menu); });
+    await page.hover("#menu");
+    const on = await page.evaluate(() => [document.querySelector("#menu").matches(":hover"), getComputedStyle(document.querySelector("#menu")).backgroundColor].join(" "));
+    await page.locator("#item").click({ timeout: 3000 });
+    await page.mouse.move(400, 10);
+    const off = await page.evaluate(() => [window.picked, document.querySelector("#menu").matches(":hover"), [...new Set(seen)].join(", ")].join(" | "));
+    const shown = await page.locator("#item").isVisible();
+    const buttons = await page.evaluate(() => [...new Set(held)].join());
+    await page.evaluate(() => { document.querySelector("#menu").remove(); document.querySelector("#hs").remove(); });
+    return [on, off, shown, buttons].join(" | ")` }).finally(() => hush.call("debug.mouseButtons", {}));
+  expect(hovered.text).toStartWith("value: true rgb(0, 128, 0) | true | false | mouseover true, mouseenter true, mousemove true, mouseleave true | false | 0\n");
+});
+
+test("a throw, a stale ref and a timeout come back as tool errors with the page they left", async () => {
+  const thrown = await mcp.tool("execute", { task: "form", code: `const a = 1\nthrow new Error("boom")` });
+  expect(thrown.isError).toBe(true);
+  expect(thrown.text).toStartWith("code_failed: boom\nat line 2 of the code\npage p1: Form\n");
+
+  const stale = await mcp.tool("execute", { task: "form", code: `await ref("e999").click({ timeout: 300 })` });
+  expect(stale.isError).toBe(true);
+  expect(stale.text).toContain("take a new snapshot");
+
+  const slow = await mcp.tool("execute", { task: "form", code: `await new Promise(r => setTimeout(r, 3000))`, timeout_ms: 200 });
+  expect(slow.isError).toBe(true);
+  expect(slow.text).toStartWith("timeout: the code ran past 200 ms");
+  expect(slow.text).toContain("page p1: Form");
+});
+
+test("a screenshot lands in the task folder and comes back as an image", async () => {
+  const shot = await mcp.tool("screenshot", { task: "form" });
+  expect(shot.text).toBe(join(hush.dir, "tasks/form/shots/1.png"));
+  expect(readFileSync(shot.text).subarray(1, 4).toString()).toBe("PNG");
+  expect(shot.images).toHaveLength(1);
+});
+
+// sips writes the cropped pixel as a bottom-up BMP, whose last row holds it as blue, green, red.
+const pixel = (png: string, x: number, y: number) => {
+  const out = join(hush.dir, "pixel.bmp");
+  Bun.spawnSync(["sips", "-c", "1", "1", "--cropOffset", String(y), String(x), "-s", "format", "bmp", png, "--out", out]);
+  const bmp = readFileSync(out);
+  return [...bmp.subarray(bmp.readUInt32LE(10), bmp.readUInt32LE(10) + 3)].reverse();
+};
+const pngSize = (path: string) => { const png = readFileSync(path); return [png.readUInt32BE(16), png.readUInt32BE(20)]; };
+
+test("page.setViewportSize sizes that page alone, past the display too, and a shot and a click reach its far corner", async () => {
+  const sized = (code: string) => mcp.tool("execute", { task: "sized", code });
+  const value = async (code: string) => {
+    const result = await sized(code);
+    expect(result.text).toStartWith("value: ");
+    return JSON.parse(result.text.split("\n")[0]!.slice("value: ".length));
+  };
+  const inner = "await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])";
+  await mcp.tool("task_start", { name: "sized", space: "general", allow: ["127.0.0.1"] });
+  const [, , scale] = await value(`await page.goto(${JSON.stringify(fixtures.url("/third"))}); await page.evaluate(() => {
+    const corner = document.createElement("div"); corner.style.cssText = "position:fixed;right:0;bottom:0;width:40px;height:40px;background:#0a0";
+    corner.onclick = e => document.title = "corner " + e.isTrusted; document.body.append(corner); }); return ${inner}`);
+  for (const [width, height] of [[1440, 900], [390, 844], [3000, 1700]] as const) {
+    const seen = await value(`await page.evaluate(() => document.title = "waiting"); await page.setViewportSize({ width: ${width}, height: ${height} });
+      const size = ${inner}; await page.mouse.click(${width - 20}, ${height - 20});
+      await page.waitForFunction(() => document.title !== "waiting", null, { timeout: 3000 }); return [size, await page.title(), await screenshot({})]`);
+    expect(seen.slice(0, 2)).toEqual([[width, height, scale], "corner true"]);
+    expect(pngSize(seen[2])).toEqual([width * scale, height * scale]);
+    const green = pixel(seen[2], (width - 20) * scale, (height - 20) * scale);
+    expect(green[1]! - Math.max(green[0]!, green[2]!)).toBeGreaterThan(90);
+  }
+  expect(await value(`const other = await context.newPage(); return await other.evaluate(() => [innerWidth, innerHeight])`)).toEqual([1280, 800]);
+  expect(await value(`await page.close(); return await use("p1").evaluate(() => [innerWidth, innerHeight])`)).toEqual([3000, 1700]);
+  for (const bad of ["{ width: 100, height: 800 }", "{ width: 1280, height: 5000 }", "{ width: 1280 }"]) {
+    expect((await sized(`await page.setViewportSize(${bad})`)).text).toStartWith("code_failed: bad_args: a page is 240 to 3840 wide and 240 to 2400 high");
+  }
+  const log = readFileSync(join(hush.dir, "tasks/sized/log.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(l => l.event === "sized");
+  expect(log.map(l => [l.width, l.height])).toEqual([[1440, 900], [390, 844], [3000, 1700]]);
+  await mcp.tool("task_end", { task: "sized" });
+});
+
+test("a page leaving the allow list stays where it was and the block is reported, while frames from other hosts load", async () => {
+  const bad = await mcp.tool("task_start", { name: "form", space: "general", allow: ["127.0.0.1", "localhost/x"] });
+  expect(bad.text).toStartWith("bad_allow: localhost/x isn't a host");
+
+  const goto = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(away("/third"))})` });
+  expect(goto.isError).toBe(true);
+  expect(goto.text).toStartWith(`blocked_origin: ${away("/third")} isn't on task form's allow list (127.0.0.1), so Hush stopped the navigation\npage p1: Form\n`);
+  const hop = fixtures.url(`/redirect?to=${encodeURIComponent(away("/second"))}`);
+  const redirect = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(hop)})` });
+  expect(redirect.text).toStartWith(`blocked_origin: ${away("/second")} isn't on task form's allow list`);
+  expect(redirect.text).toContain(`url: ${fixtures.url("/form")}\n`);
+
+  const link = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/leave"))}); await page.click("#link"); await page.click("#js")` });
+  expect(link.isError).toBe(false);
+  expect(link.text).toContain(`url: ${fixtures.url("/leave")}\n`);
+  expect(link.text).toContain(`events:\n  blocked ${away("/second")}, which isn't on the allow list\n  blocked ${away("/second")}, which isn't on the allow list`);
+
+  const frame = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/frame"))}); return await page.frameLocator("#f").locator("h1").textContent()` });
+  expect(frame.text).toStartWith("value: third page\n");
+  const log = readFileSync(join(hush.dir, "tasks/form/log.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+  expect(log.filter(l => l.event === "blocked").map(l => l.url)).toEqual([away("/third"), away("/second"), away("/second"), away("/second")]);
+});
+
+// WebKit holds no input before a page's first paint, so the click lands without one.
+test("the first click into a page that draws only frames lands", async () => {
+  const clicked = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/only-frames"))});
+    await page.frameLocator("#f").locator("#pad").click(); return await page.frameLocator("#f").locator("#pad").evaluate(() => log.map(l => l.split(" ").slice(0, 2).join(" ")))` });
+  expect(clicked.text).toStartWith('value: ["mousedown true","mouseup true"]\n');
+});
+
+// A wait on DOMContentLoaded would send the click 2.7 s in.
+test("the first click into a frames-only page whose DOMContentLoaded comes 2 s late lands within 1.2 s", async () => {
+  const clicked = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/only-frames-held"))}, { waitUntil: "commit" });
+    await page.frameLocator("#f").locator("#pad").click();
+    const landed = await page.frameLocator("#f").locator("#pad").evaluate(() => log.map(l => l.split(" ")));
+    await page.waitForLoadState("domcontentloaded");
+    const { start, loaded } = await page.evaluate(() => ({ start: performance.timeOrigin, loaded: performance.getEntriesByType("navigation")[0].domContentLoadedEventStart }));
+    return { kinds: landed.map(l => l[0] + " " + l[1]), click: Math.round(Number(landed[0]?.[2]) - start), loaded: Math.round(loaded) }` });
+  const value = JSON.parse(clicked.text.split("\n")[0]!.slice("value: ".length));
+  expect(value.kinds).toEqual(["mousedown true", "mouseup true"]);
+  expect(value.loaded).toBeGreaterThanOrEqual(1900);
+  expect(value.click).toBeLessThan(1200);
+});
+
+test("a site another Space owns gets a note at task_start and an event when a page lands there, once per host", async () => {
+  const owned = "localhost belongs to the Campus Space, so a sign-in it needs lives there";
+  expect((await mcp.tool("space_update", { space: "campus", sites: ["example.edu", "localhost"] })).isError).toBe(false);
+  try {
+    expect((await mcp.tool("task_start", { name: "signin", space: "general", allow: ["127.0.0.1"] })).text)
+      .toStartWith("task signin in general, started\npages:\n");
+    const home = await mcp.tool("execute", { task: "signin", code: `await page.goto(${JSON.stringify(fixtures.url("/form"))})` });
+    expect(home.text).not.toContain("belongs to");
+
+    const widened = await mcp.tool("task_start", { name: "signin", space: "general", allow: ["127.0.0.1", "localhost"] });
+    expect(widened.text).toStartWith(`task signin in general, resumed\nnote: ${owned}. Start the job in Campus if it needs that ` +
+      "account, rather than asking the user to sign in\npages:\n");
+    const there = await mcp.tool("execute", { task: "signin", code: `await page.goto(${JSON.stringify(away("/form"))})` });
+    expect(there.text.split("\nevents:\n")[1]).toContain(`  ${owned}: run the job in Campus rather than asking the user to sign in`);
+    const again = await mcp.tool("execute", { task: "signin", code: `await page.goto(${JSON.stringify(away("/second"))})` });
+    expect(again.text).not.toContain("belongs to");
+    const log = readFileSync(join(hush.dir, "tasks/signin/log.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+    expect(log.filter(l => l.event === "owned")).toEqual([{ at: expect.any(String), event: "owned", url: away("/form"), host: "localhost", space: "Campus" }]);
+
+    expect((await mcp.tool("task_start", { name: "signin-campus", space: "campus", allow: ["localhost"] })).text)
+      .toStartWith("task signin-campus in campus, started\npages:\n");
+    const own = await mcp.tool("execute", { task: "signin-campus", code: `await page.goto(${JSON.stringify(away("/form"))})` });
+    expect(own.isError).toBe(false);
+    expect(own.text).not.toContain("belongs to");
+    // The user's own tab is on 127.0.0.1 in General, while only the agent's pages went to localhost there.
+    const used = await mcp.tool("task_start", { name: "signin-campus", space: "campus", allow: ["localhost", "127.0.0.1"] });
+    expect(used.text).toStartWith("task signin-campus in campus, resumed\nnote: the user used 127.0.0.1 in the General Space (today), so a sign-in " +
+      "it needs may be in General. If a page lands signed out, start the job there rather than asking the user to sign in\npages:\n");
+    expect(readFileSync(join(hush.dir, "tasks/signin-campus/log.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(l => l.event === "used"))
+      .toEqual([{ at: expect.any(String), event: "used", site: "127.0.0.1", spaces: ["General"] }]);
+    expect((await mcp.tool("task_end", { task: "signin-campus" })).text).toBe("ended signin-campus");
+    expect((await mcp.tool("task_end", { task: "signin" })).text).toBe("ended signin");
+  } finally {
+    await mcp.tool("space_update", { space: "campus", sites: [] });
+  }
+});
+
+test("a saved password fills a sign-in for the agent, and no result shows a password, saved or typed", async () => {
+  const pass = "s4-pass-Zq81";
+  const typed = ["typed-secret-42", "framed-secret-77"];
+  expect((await mcp.tool("task_start", { name: "keys", space: "general", allow: ["127.0.0.1", "localhost"] })).isError).toBe(false);
+  const results: string[] = [];
+  const run = async (tool: string, args: object) => {
+    const result = await mcp.tool(tool, args);
+    results.push(result.text);
+    return result;
+  };
+
+  // These stand in for a password the user types during a handoff.
+  const own = await run("execute", { task: "keys", code: `await page.goto(${JSON.stringify(away("/password"))}); await page.fill("#p", "${typed[0]}"); return await page.inputValue("#p")` });
+  expect(own.text).toStartWith("value: (hidden password)\n");
+  expect(own.text).not.toContain("saved password");
+  const framed = await run("execute", { task: "keys", code: `await page.goto(${JSON.stringify(fixtures.url("/password-framed"))});
+    const field = page.frameLocator("iframe").locator("#p"); await field.fill("${typed[1]}"); return await field.inputValue()` });
+  expect(framed.text).toStartWith("value: (hidden password)\n");
+  expect(framed.text).toMatch(/textbox "Password" (\[active\] )?\[ref=f\d+e\d+\]: \(hidden password\)/);
+
+  for (const secret of [pass, ...typed]) expect(results.filter(text => text.includes(secret))).toEqual([]);
+  expect(readFileSync(join(hush.dir, "tasks/keys/log.jsonl"), "utf8")).not.toContain(pass);
+  expect((await mcp.tool("task_end", { task: "keys" })).text).toBe("ended keys");
+});
+
+test("tabs, popups and new pages from the task stay in it and become the current page", async () => {
+  const tab = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/popup"))}); await Promise.all([context.waitForEvent("page"), page.click("#open")])` });
+  expect(tab.isError).toBe(false);
+  expect(tab.text).toContain("events:\n  p2 opened");
+  const popup = await mcp.tool("execute", { task: "form", code: `await Promise.all([context.waitForEvent("page"), use("p1").click("#window")])` });
+  expect(popup.isError).toBe(false);
+  expect(popup.text).toContain("  p3 opened");
+  const opened = await mcp.tool("execute", { task: "form", code: `const p = await context.newPage(); await p.goto(${JSON.stringify(fixtures.url("/third"))}); return pages()` });
+  expect(opened.text).toContain("page p4: Third");
+  expect(JSON.parse(opened.text.split("\n")[0]!.slice("value: ".length)).map((p: any) => p.id)).toEqual(["p1", "p2", "p3", "p4"]);
+
+  // A popup whose first URL is blocked never commits, and it still has to stop drawing like the rest.
+  const away2 = JSON.stringify(away("/second"));
+  // WebKit asks Hush before it makes a popup's page, so a blocked first URL opens no page.
+  const stuck = await mcp.tool("execute", { task: "form", code: `await use("p1").evaluate(u => { window.open(u, "away", "width=480,height=360") }, ${away2}); await use("p1").waitForTimeout(300); use("p4")` });
+  expect(stuck.text).toContain(`  blocked ${away("/second")}, which isn't on the allow list`);
+  const state = await hush.waitFor("every task page hidden", s => s.tasks[0]?.pages.length === 4 && s.tasks[0].pages.every((p: any) => p.visibility === "hidden"), 5000);
+  expect(state.popups).toEqual([]);
+  expect(state.tasks[0]).toMatchObject({ name: "form", shownInCard: false, key: false });
+});
+
+// Hush answers what WebKit lacks from hush-agent itself, so the reason comes at once and never as a stack.
+const lacks = async (call: Promise<{ text: string; isError: boolean }>, reason: string) => {
+  const at = Date.now();
+  const result = await call;
+  expect(result.text).toStartWith(reason);
+  expect(result.isError).toBe(true);
+  expect(result.text).not.toMatch(/^\s+at /m);
+  expect(Date.now() - at).toBeLessThan(1_000);
+  return result;
+};
+const noCDP = "not_on_webkit: this Hush runs its pages on WebKit, which has no CDP, so do it in execute with page.evaluate or a locator, and to see the network, watch loads with";
+
+test("events reach the task's pages, and raw CDP is refused", async () => {
+  await mcp.tool("execute", { task: "form", code: `await page.evaluate(() => setTimeout(() => console.error("late trouble"), 50))` });
+  // A hidden task page runs its timers late, about 250 ms for this 50 ms one, so the check waits for the line.
+  let text = "";
+  const end = performance.now() + 5000;
+  while (!text.includes("late trouble") && performance.now() < end) {
+    await Bun.sleep(100);
+    text = (await mcp.tool("events", { task: "form" })).text;
+  }
+  expect(text).toBe("events:\n  p4 console error: late trouble");
+  await lacks(mcp.tool("execute", { task: "form", code: `return await cdp("Runtime.evaluate", { expression: "1" })` }), noCDP);
+});
+
+// WebKit has no network domain, so Hush reports each load itself.
+test("network waits and listeners see a load's address, method, kind and status, a redirect's hops and a failure", async () => {
+  const closed = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+  const port = closed.port;
+  closed.stop(true);
+  const result = await mcp.tool("execute", { task: "form", code: networkCheck(fixtures.url("/redirect?to=/hello"), port) });
+  expect(result.isError).toBe(false);
+  expect(JSON.parse(result.text.split("\n")[0]!.slice("value: ".length))).toEqual(networkSeen(fixtures.url("/hello"), port));
+  // A load that ended before the wait began never answers it.
+  const late = await mcp.tool("execute", { task: "form", code: `return await page.waitForResponse("**/hello", { timeout: 500 }).then(() => "heard", e => e.name)` });
+  expect(late.text).toStartWith("value: TimeoutError\n");
+  await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/third"))})` });
+  const body = await mcp.tool("execute", { task: "form", code: `const [r] = await Promise.all([page.waitForResponse("**/nothing"), page.evaluate(() => fetch("/nothing").then(() => {}))]); return await r.text()` });
+  expect(body.text).toStartWith("not_on_webkit: response.text() isn't available in Hush's WebKit engine, which sees a load's status and headers but not its body, so fetch the URL in page.evaluate to read it");
+  await lacks(mcp.tool("execute", { task: "form", code: `await page.route("**/*.png", r => r.abort())` }),
+    "not_on_webkit: page.route() isn't available in Hush's WebKit engine, which can't stop, change or answer a request, so watch loads with");
+  await lacks(mcp.tool("execute", { task: "form", code: `await context.route("**", r => r.continue())` }),
+    "not_on_webkit: context.route() isn't available in Hush's WebKit engine, which can't stop");
+  const down = await mcp.tool("execute", { task: "form", code: `await page.mouse.down({ button: "middle" })` });
+  expect(down.text).toStartWith(`not_on_webkit: page.mouse.down with button "middle" isn't available in Hush's WebKit engine, which sends the left and right buttons only`);
+});
+
+test("page.frames() names frameLocator, a locator names its page, a frameLocator picks among iframes and names what it lacks", async () => {
+  await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/frame"))})` });
+  await lacks(mcp.tool("execute", { task: "form", code: `return page.frames().length` }),
+    "not_on_webkit: page.frames() isn't available in Hush's WebKit engine, so reach into a frame with page.frameLocator(selector)");
+  await lacks(mcp.tool("execute", { task: "form", code: `return page.frameLocator("#f").owner()` }),
+    "not_on_webkit: frameLocator.owner() isn't available in Hush's WebKit engine");
+  const reached = await mcp.tool("execute", { task: "form", code: `return [page.locator("#f").page().url(), await page.frameLocator("iframe").first().locator("h1").textContent(),
+    await page.frameLocator("iframe").last().getByTitle("none").count()]` });
+  expect(reached.text).toStartWith(`value: ${JSON.stringify([fixtures.url("/frame"), "third page", 0])}\n`);
+});
+
+test("an image that fails to load is no uncaught error, and an uncaught error is", async () => {
+  const result = await mcp.tool("execute", { task: "form", code: `await page.evaluate(async () => {
+      const image = new Image(); const failed = new Promise(r => image.onerror = r); image.src = "/nothing"; document.body.append(image); await failed;
+      const thrown = new Promise(r => addEventListener("error", r, { once: true })); setTimeout(() => { throw new Error("spilled") }); await thrown;
+    }); await page.waitForTimeout(200)` });
+  expect(result.text.match(/uncaught:.*/g)).toEqual(["uncaught: Error: spilled"]);
+});
+
+// Playwright's headers() leaves the cookie headers out, so code that dumps them on the user's lent tab hands Claude no session cookie.
+// WebKit hands Hush no cookie header at all, so there the page's own cookie is what shows the crumb was set.
+test("headers() leaves out a request's cookie and a response's set-cookie, and allHeaders() and headerValue() keep them", async () => {
+  const crumb = JSON.stringify(fixtures.url("/crumb"));
+  const result = await mcp.tool("execute", { task: "form", code: `
+    const at = r => new URL(r.url()).pathname === "/crumb";
+    const [set] = await Promise.all([page.waitForResponse(at), page.evaluate(u => fetch(u).then(() => {}), ${crumb})]);
+    const [sent] = await Promise.all([page.waitForRequest(at), page.evaluate(u => fetch(u).then(() => {}), ${crumb})]);
+    const named = headers => Object.keys(headers).filter(name => name.includes("cookie"));
+    return { set: [named(set.headers()), (await set.allHeaders())["set-cookie"] ?? null, await set.headerValue("set-cookie")],
+      sent: [named(sent.headers()), (await sent.allHeaders()).cookie ?? null, await sent.headerValue("cookie")],
+      jar: await page.evaluate(() => document.cookie.includes("hushcrumb=crumb1")) };` });
+  expect(result.isError).toBe(false);
+  expect(JSON.parse(result.text.split("\n")[0]!.slice("value: ".length))).toEqual({ set: [[], null, null], sent: [[], null, null], jar: true });
+});
+
+// A page menu from a task page would pop up over the user's screen, so an agent's right click reaches only the page.
+test("a right click and a Control click fire the page's own contextmenu, and no page menu opens", async () => {
+  const helds = () => hush.log().split("held back the page menu").length - 1;
+  const clicked = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/pointer"))});
+    await page.click("#pad", { button: "right" }); await page.waitForTimeout(300); return await page.evaluate(() => log.pad.join(", "))` });
+  expect(clicked.text).toStartWith("value: mousedown true 2, contextmenu true 2, mouseup true 2\n");
+  // The page left the event alone, so the engine went on to ask for its menu, and Hush is what kept it shut.
+  await hush.waitFor("the held-back menu", () => helds() === 1);
+  // A Control click is the Mac's other way to ask for a menu, and it comes as the left button.
+  const control = await mcp.tool("execute", { task: "form", code: `await page.evaluate(() => { log.pad.length = 0; });
+    await page.click("#pad", { modifiers: ["Control"] }); await page.waitForTimeout(300); return await page.evaluate(() => log.pad.join(", "))` });
+  expect(control.text).toStartWith("value: mousedown true 0, contextmenu true 0, mouseup true 0\n");
+  await hush.waitFor("the second held-back menu", () => helds() === 2);
+  expect(hush.log()).not.toContain("FAIL native menu");
+  const state = await hush.state();
+  expect(state.pageMenu ?? null).toBeNull();
+  expect(state.nativeMenus).toEqual([]);
+});
+
+// WebKit asks for a clipboard read and a PDF's menu with menus of its own, past the delegate a page menu takes.
+test("a task page's clipboard read is refused, and a right click on a PDF opens no menu", async () => {
+  await hush.call("debug.clipboard", { text: "from the user" });
+  const read = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/clipread"))});
+    await page.click("#read"); await page.waitForFunction(() => document.title !== "Clip read"); return await page.title()` });
+  expect(read.text).toStartWith("value: Refused NotAllowedError\n");
+  expect(read.text).toContain(`refused clipboard for ${fixtures.url("/")}`);
+  // A page that keeps its menu shut leaves no menu to end the right click's claim, so the reads inside that click and after it still get their answer.
+  const right = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/pointer?prevent"))});
+    await page.click("#pad", { button: "right" }); await page.waitForFunction(() => log.reads.length === 1); return await page.evaluate(() => log.reads.join(", "))` });
+  expect(right.text).toStartWith("value: Refused NotAllowedError\n");
+  const left = await mcp.tool("execute", { task: "form", code: `await page.click("#pad"); await page.waitForFunction(() => log.reads.length === 2);
+    return await page.evaluate(() => log.reads.join(", "))` });
+  expect(left.text).toStartWith("value: Refused NotAllowedError, Refused NotAllowedError\n");
+  const refusals = (text: string) => text.split(`refused clipboard for ${fixtures.url("/")}`).length - 1;
+  // WebKit refuses a read in a contextmenu handler before any Paste menu, since no press's gesture runs there.
+  expect([refusals(right.text), refusals(left.text)]).toEqual([0, 1]);
+  // The Paste menu goes the way of any menu no press opened on a task window, and the log names it by its class.
+  expect(hush.log()).toMatch(/closed a menu no press opened on a task window, \w+, delegate \w*DOMPaste\w*/);
+  const pdf = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/doc.pdf"))});
+    await page.mouse.click(200, 150, { button: "right" }); return page.url()` });
+  expect(pdf.isError).toBe(false);
+  // WebKit's PDF view asks for its menu a moment after the press, so the held-back line is what says it asked.
+  await hush.waitFor("the PDF's held-back menu", () => hush.log().includes("held back a page menu an agent's press asked for"));
+  expect(hush.log()).not.toContain("FAIL native menu");
+  expect((await hush.state()).nativeMenus).toEqual([]);
+  expect((await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/pointer"))})` })).isError).toBe(false);
+});
+
+// A native drag would follow the user's own pointer, so WebKit never starts one for an agent's press.
+test("a drag the page hands to macOS never starts, and the agent hears why", async () => {
+  const native = await mcp.tool("execute", { task: "form", code: `await page.locator("#card").dragTo(page.locator("#bin"))` });
+  expect(native.text).toStartWith("not_on_webkit: the page began a native drag there");
+  const after = await mcp.tool("execute", { task: "form", code: `await page.waitForTimeout(200); const drags = await page.evaluate(() => log.drags.join());
+    await page.locator("#knob").dragTo(page.locator("#pad")); const knob = await page.evaluate(() => log.knob);
+    await page.goto(${JSON.stringify(fixtures.url("/pointer"))}); return drags + " " + knob` });
+  // The page hears its drag end with no drop, and the next press drags again.
+  expect(after.text).toStartWith("value: dragstart,dragend 80\n");
+  // WebKit answers a hover only once the page draws, and this page draws nothing until its stylesheet comes 1 s later, so the drag's up has to wait for its moves.
+  const asked = fixtures.held();
+  expect((await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/pointer?held"))}, { waitUntil: "commit" })` })).isError).toBe(false);
+  await hush.waitFor("the pointer page's held stylesheet", () => fixtures.held() > asked, 5000);
+  const release = setTimeout(() => fixtures.release(), 1000);
+  const loading = await mcp.tool("execute", { task: "form", code: `await page.locator("#card").dragTo(page.locator("#bin"))` });
+  clearTimeout(release);
+  fixtures.release();
+  expect(loading.text).toStartWith("not_on_webkit: the page began a native drag there");
+  expect((await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/pointer"))})` })).isError).toBe(false);
+});
+
+test("a held button drags what the page moves with its own mouse handlers", async () => {
+  const dragged = await mcp.tool("execute", { task: "form", code: `await page.hover("#knob"); await page.mouse.down();
+    await page.mouse.move(220, 120, { steps: 4 }); await page.mouse.up();
+    return await page.evaluate(() => [log.knob, log.moves > 1, [...new Set(log.held)].join()].join(" "))` });
+  // Each move reached the page with the left button held, where WebKit merges moves sent in one go into the last.
+  expect(dragged.text).toStartWith("value: 180 true 1\n");
+  const dropped = await mcp.tool("execute", { task: "form", code: `await page.locator("#knob").dragTo(page.locator("#stop"));
+    const knob = await page.evaluate(() => log.knob); await page.goto(${JSON.stringify(fixtures.url("/third"))}); return knob` });
+  expect(dropped.text).toStartWith("value: 300\n");
+});
+
+// A frame's content starts where its iframe's box does, so a press in a nested frame lands only if every frame's place adds up.
+test("a right click and a drag land on their controls in a frame from a third site, inside a frame from another", async () => {
+  const helds = () => hush.log().split("held back the page menu").length - 1;
+  const before = helds();
+  const frame = 'page.frameLocator("#f").frameLocator("#f")';
+  const clicked = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/nest?wrap.test,pay.test"))});
+    await ${frame}.locator("#pad").click({ button: "right" }); await page.waitForTimeout(300);
+    return await ${frame}.locator("#pad").evaluate(() => [location.host.split(":")[0], ...log.pad].join(", "))` });
+  expect(clicked.text).toStartWith("value: pay.test, mousedown true 2, contextmenu true 2, mouseup true 2\n");
+  await hush.waitFor("the frame's held-back menu", () => helds() === before + 1);
+  const dragged = await mcp.tool("execute", { task: "form", code: `await ${frame}.locator("#knob").dragTo(${frame}.locator("#stop"));
+    const knob = await ${frame}.locator("#knob").evaluate(() => log.knob); await page.goto(${JSON.stringify(fixtures.url("/third"))}); return knob` });
+  expect(dragged.text).toStartWith("value: 300\n");
+  expect(hush.log()).not.toContain("FAIL native menu");
+  expect((await hush.state()).nativeMenus).toEqual([]);
+});
+
+// S5 and S6: dialogs pause the code until the agent answers, prompts Hush refuses come back as events, uploads stay
+// inside the user's folders and Hush's task folders, and downloads land in the task's folder. "paperwork" lists after "form" while both run.
+test("a confirm and a prompt pause the code, and answering them returns the code's result", async () => {
+  await mcp.tool("task_start", { name: "paperwork", space: "general", allow: ["127.0.0.1"] });
+  const paused = await mcp.tool("execute", { task: "paperwork", code: `await page.goto(${JSON.stringify(fixtures.url("/ask"))}); await page.click("#ask"); return await page.title()` });
+  expect(paused.isError).toBe(false);
+  expect(paused.text).toStartWith("paused: a dialog is open, so answer it with the dialog tool, which returns this code's result\npage p1: ");
+  expect(paused.text).toContain(`snapshot skipped: p1 has a confirm open\nevents:\n  p1 confirm "Delete the draft?", open`);
+  const busy = await mcp.tool("execute", { task: "paperwork", code: "return 1" });
+  expect(busy.text).toStartWith("dialog_open: p1 has a confirm open, so answer it with the dialog tool first");
+
+  const accepted = await mcp.tool("dialog", { task: "paperwork", accept: true });
+  expect(accepted.text).toStartWith("value: answer true\npage p1: answer true\n");
+  expect(accepted.text).not.toContain("the paused code");
+  expect((await mcp.tool("dialog", { task: "paperwork", accept: true })).text).toStartWith("no_dialog:");
+
+  await mcp.tool("execute", { task: "paperwork", code: `await page.click("#name"); return await page.title()` });
+  const named = await mcp.tool("dialog", { task: "paperwork", accept: true, text: "Sam" });
+  expect(named.text).toStartWith("value: name Sam\n");
+});
+
+// A goto nothing ends rejects too once its 25 s run out, so only an ERR_ABORTED reads as stayed.
+const leaveFor = (url: string) =>
+  `return await page.goto(${JSON.stringify(url)}).then(() => "left", e => /ERR_ABORTED/.test(e.message) ? "stayed" : e.message.split("\\n")[0])`;
+
+test("a beforeunload the agent dismisses keeps the page where it was, and one it accepts leaves", async () => {
+  const leave = leaveFor(fixtures.url("/third"));
+  // A click before the page's first paint can go missing, and the page then never arms its Leave this page?.
+  const leaving = await mcp.tool("execute", { task: "paperwork",
+    code: `await page.goto(${JSON.stringify(fixtures.url("/beforeunload"))}); await page.waitForFunction(() => document.title === "Unload ready"); await page.click("p"); ${leave}` });
+  expect(leaving.text).toStartWith("paused: ");
+  expect(leaving.text).toContain(`  p1 beforeunload "", open`);
+  const stayed = await mcp.tool("dialog", { task: "paperwork", accept: false });
+  expect(stayed.text).toStartWith(`value: stayed\npage p1: Unload armed\nurl: ${fixtures.url("/beforeunload")}\n`);
+  await mcp.tool("execute", { task: "paperwork", code: leave });
+  expect((await mcp.tool("dialog", { task: "paperwork", accept: true })).text).toStartWith("value: left\npage p1: Third\n");
+});
+
+// WebKit runs no beforeunload on a load to another site, so a task page takes Hush's own ask there, as the user's tabs do.
+test("a goto to another site from a page the agent clicked asks Leave this page? too", async () => {
+  await mcp.tool("task_start", { name: "crossing", space: "general", allow: ["127.0.0.1", "pay.test"] });
+  const away = fixtures.url("/third").replace("127.0.0.1", "pay.test");
+  const leave = leaveFor(away);
+  const leaving = await mcp.tool("execute", { task: "crossing",
+    code: `await page.goto(${JSON.stringify(fixtures.url("/beforeunload"))}); await page.waitForFunction(() => document.title === "Unload ready"); await page.click("p"); ${leave}` });
+  expect(leaving.text).toStartWith("paused: ");
+  expect(leaving.text).toContain(`  p1 beforeunload "", open`);
+  const stayed = await mcp.tool("dialog", { task: "crossing", accept: false });
+  expect(stayed.text).toStartWith(`value: stayed\npage p1: Unload armed\nurl: ${fixtures.url("/beforeunload")}\n`);
+  await mcp.tool("execute", { task: "crossing", code: leave });
+  expect((await mcp.tool("dialog", { task: "crossing", accept: true })).text).toStartWith(`value: left\npage p1: Third\nurl: ${away}\n`);
+  expect((await mcp.tool("task_end", { task: "crossing" })).isError).toBe(false);
+});
+
+test("a dialog nobody answers is dismissed by Hush, and the next execute runs", async () => {
+  await mcp.tool("execute", { task: "paperwork", code: `await page.goto(${JSON.stringify(fixtures.url("/ask"))}); await page.click("#ask")` });
+  await Bun.sleep(3800);
+  const events = (await mcp.tool("events", { task: "paperwork" })).text;
+  // The confirm and beforeunload answered earlier settled Hush's own wait, so only this confirm times out.
+  expect(events.match(/Hush dismissed/g)).toHaveLength(1);
+  expect(events).toContain(`  Hush dismissed the confirm "Delete the draft?" on p1, which nobody answered in time`);
+  expect(events).toContain("  the paused code finished");
+  expect((await mcp.tool("execute", { task: "paperwork", code: "return await page.title()" })).text).toStartWith("value: answer false\n");
+});
+
+test("a Leave this page? nobody answers is dismissed by Hush, so the page stays and the next execute runs", async () => {
+  const unload = fixtures.url("/beforeunload");
+  const leave = leaveFor(fixtures.url("/third"));
+  const leaving = await mcp.tool("execute", { task: "paperwork",
+    code: `await page.goto(${JSON.stringify(unload)}); await page.waitForFunction(() => document.title === "Unload ready"); await page.click("p"); ${leave}` });
+  expect(leaving.text).toStartWith("paused: ");
+  expect(leaving.text).toContain(`  p1 beforeunload "", open`);
+  await Bun.sleep(3800);
+  // The timeout quotes the dialog as its open line did, and the page's handler kept the page, so the paused goto failed.
+  expect((await mcp.tool("events", { task: "paperwork" })).text).toBe(
+    `events:\n  the paused code finished: stayed\n  Hush dismissed the beforeunload "" on p1, which nobody answered in time`);
+  const after = await mcp.tool("execute", { task: "paperwork", code: "return await page.title()" });
+  expect(after.text).toStartWith(`value: Unload armed\npage p1: Unload armed\nurl: ${unload}\n`);
+  await mcp.tool("execute", { task: "paperwork", code: leave });
+  expect((await mcp.tool("dialog", { task: "paperwork", accept: true })).text).toStartWith("value: left\npage p1: Third\n");
+  await mcp.tool("execute", { task: "paperwork", code: `await page.goto(${JSON.stringify(fixtures.url("/ask"))})` });
+});
+
+test("a permission request, a file chooser and a blocked pop-up come back as refusals, and uploads only come from the user's folders", async () => {
+  const refused = await mcp.tool("execute", { task: "paperwork", code: `await page.click("#geo"); await page.waitForFunction(() => document.title.startsWith("geo ")); await page.click("#file"); await page.waitForTimeout(300); return await page.title()` });
+  expect(refused.text).toStartWith("value: geo 1\n");
+  expect(refused.text).toContain(`events:\n  refused location for ${fixtures.url("/")}\n  a file chooser closed without a panel, so use locator.setInputFiles(path)`);
+  const note = await mcp.tool("execute", { task: "paperwork", code: `await page.click("#note"); await page.waitForFunction(() => document.title.startsWith("note ")); return await page.title()` });
+  expect(note.text).toStartWith("value: note denied\n");
+  expect(note.text).toContain(`events:\n  refused notifications for ${fixtures.url("/")}`);
+  // Only the user's own tab opens the Mac's panel for a file input, so a task's click asked for none.
+  expect((await hush.state()).savePanels).toEqual([]);
+  const popup = await mcp.tool("execute", { task: "paperwork", code: `await page.goto(${JSON.stringify(fixtures.url("/pops"))}); const title = await page.title(); await page.goto(${JSON.stringify(fixtures.url("/ask"))}); return title` });
+  expect(popup.text).toStartWith("value: Pops blocked\n");
+  expect(popup.text).toContain(`  blocked a pop-up from ${new URL(fixtures.url("/")).host} that no click opened, so click the control that opens it`);
+
+  const inside = join(hush.dir, "tasks/paperwork/cv.txt");
+  const outside = join(hush.dir, "secret.txt");
+  writeFileSync(inside, "cv\n");
+  writeFileSync(outside, "key\n");
+  const uploaded = await mcp.tool("execute", { task: "paperwork", code: `await page.setInputFiles("#file", ${JSON.stringify(inside)}); return await page.textContent("#files")` });
+  expect(uploaded.text).toStartWith("value: cv.txt 3\n");
+  const blocked = await mcp.tool("execute", { task: "paperwork", code: `await page.setInputFiles("#file", ${JSON.stringify(outside)})` });
+  expect(blocked.isError).toBe(true);
+  expect(blocked.text).toContain(`path_not_allowed: ${outside} is outside ~/Downloads, ~/Desktop, ~/Documents and Hush's task folders`);
+  expect(blocked.text).toStartWith("path_not_allowed: ");
+});
+
+// A frame from another site opens its pop-up through the page that holds it, so the task hears of a blocked one under that page's site.
+test("a window.open from a frame from another site opens nothing with no click, and opens in the task's window after the agent's click there", async () => {
+  expect((await mcp.tool("task_start", { name: "framepop", space: "general", allow: ["127.0.0.1", "pay.test"] })).isError).toBe(false);
+  const pages = "return [await page.title(), ...context.pages().map(p => p.url())].join(\" \")";
+  const tabs = async () => (await hush.state()).tabs.general.open.map((t: any) => t.url);
+  const theUsers = await tabs();
+  const load = await mcp.tool("execute", { task: "framepop", code: `await page.goto(${JSON.stringify(fixtures.url("/popframe?load"))}); await page.waitForFunction(() => document.title !== "PopFrame"); ${pages}` });
+  expect(load.text).toStartWith(`value: PopFrame blocked ${fixtures.url("/popframe?load")}\n`);
+  expect(load.text).toContain(`  blocked a pop-up from ${new URL(fixtures.url("/")).host} that no click opened, so click the control that opens it`);
+  const opened: string[] = [];
+  for (const kind of ["tab", "window"]) {
+    const popped = fixtures.url(`/hello?popped-${kind}`).replace("127.0.0.1", "pay.test");
+    const clicked = await mcp.tool("execute", { task: "framepop", code: `const top = context.pages()[0]; await top.goto(${JSON.stringify(fixtures.url(`/popframe?${kind}`))});
+      await top.waitForFunction(() => document.title === "PopFrame ready"); await top.frameLocator("#f").locator("#pop").click();
+      await top.waitForFunction(() => document.title === "PopFrame opened"); for (let i = 0; i < 50 && !context.pages().some(p => p.url() === ${JSON.stringify(popped)}); i++) await top.waitForTimeout(100);
+      return [await top.title(), ...context.pages().map(p => p.url())].join(" ")` });
+    opened.push(popped);
+    expect(clicked.text).toStartWith(`value: PopFrame opened ${fixtures.url(`/popframe?${kind}`)} ${opened.join(" ")}\n`);
+  }
+  const s = await hush.state();
+  expect(s.tasks.find((t: any) => t.name === "framepop").pages.map((p: any) => p.url)).toEqual([fixtures.url("/popframe?window"), ...opened]);
+  expect(s.popups).toEqual([]);
+  expect(await tabs()).toEqual(theUsers);
+  expect((await mcp.tool("task_end", { task: "framepop" })).isError).toBe(false);
+});
+
+test("a site whose pop-ups the user allows still opens none from a task page with no click, and the agent's click there still opens one", async () => {
+  const top = fixtures.url("/");
+  await hush.call("debug.popups", { space: "general", url: top });
+  try {
+    expect((await mcp.tool("task_start", { name: "allowpop", space: "general", allow: ["127.0.0.1", "pay.test"] })).isError).toBe(false);
+    const load = await mcp.tool("execute", { task: "allowpop", code: `await page.goto(${JSON.stringify(fixtures.url("/popframe?load"))}); await page.waitForFunction(() => document.title !== "PopFrame");
+      return [await page.title(), ...context.pages().map(p => p.url())].join(" ")` });
+    expect(load.text).toStartWith(`value: PopFrame blocked ${fixtures.url("/popframe?load")}\n`);
+    expect(load.text).toContain(`  blocked a pop-up from ${new URL(top).host} that no click opened, so click the control that opens it`);
+    const popped = fixtures.url("/hello?popped-tab").replace("127.0.0.1", "pay.test");
+    const clicked = await mcp.tool("execute", { task: "allowpop", code: `await page.goto(${JSON.stringify(fixtures.url("/popframe?tab"))});
+      await page.waitForFunction(() => document.title === "PopFrame ready"); await page.frameLocator("#f").locator("#pop").click();
+      await page.waitForFunction(() => document.title === "PopFrame opened"); for (let i = 0; i < 50 && !context.pages().some(p => p.url() === ${JSON.stringify(popped)}); i++) await page.waitForTimeout(100);
+      return [await page.title(), ...context.pages().map(p => p.url())].join(" ")` });
+    expect(clicked.text).toStartWith(`value: PopFrame opened ${fixtures.url("/popframe?tab")} ${popped}\n`);
+    expect((await mcp.tool("task_end", { task: "allowpop" })).isError).toBe(false);
+  } finally {
+    await hush.call("debug.popups", { space: "general", url: top, allow: false });
+  }
+});
+
+test("a download from a task page lands in the task's downloads folder", async () => {
+  const saved = join(hush.dir, "tasks/paperwork/downloads/report.txt");
+  let text = (await mcp.tool("execute", { task: "paperwork", code: `await page.click("#dl"); await page.waitForTimeout(500)` })).text;
+  // The engine can take a few seconds to mark a finished file done, longer than the 5 s Hush waits on a result.
+  const end = performance.now() + 15_000;
+  while (!text.includes("downloaded ") && performance.now() < end) {
+    await Bun.sleep(250);
+    text += (await mcp.tool("events", { task: "paperwork" })).text;
+  }
+  // WebKit names the file's own address, never the page that started the download.
+  const from = fixtures.url("/report.txt");
+  const started = text.indexOf(`  download from ${from} started, saving to ${saved}\n`);
+  expect(started).toBeGreaterThanOrEqual(0);
+  expect(text.indexOf(`  downloaded ${saved} from ${from}`)).toBeGreaterThan(started);
+  expect(readFileSync(saved, "utf8")).toBe("grades\n");
+  expect(existsSync(join(hush.dir, "Downloads/report.txt"))).toBe(false);
+  // The user's sidebar lists only the user's own downloads.
+  expect((await hush.state()).downloads.rows).toEqual([]);
+});
+
+// The engine hands a site's notification to Hush and calls no macOS API, so this Allow can't put a banner on the user's screen.
+test("a task's page on a site the user allowed posts no banner, and the task hears its notification was refused", async () => {
+  const notes = (s: any) => s.notifications.filter((n: any) => n.site !== undefined);
+  const tabIDs = (s: any) => [...s.tabs.general.pinned, ...s.tabs.general.open].map((t: any) => t.id as string);
+  const theUsers = new Set(tabIDs(await hush.state()));
+  const backToAlert = () => hush.waitFor("the user's alert again", s => s.sheet !== null && s.page.title === alertTitle);
+  try {
+    await hush.newTab(away("/notes"));
+    // WebKit answers a load's ask denied without a word to Hush, so the user's click on the page asks again.
+    const loaded = await hush.waitFor("the load's ask turned down", s => s.page?.title === "notes denied" && !s.page.loading);
+    await hush.click(...center(loaded.panes[0].frame));
+    const asking = await hush.waitFor("the notifications prompt", s => s.permission?.lines?.[0] === "Show notifications");
+    await hush.click(...center(asking.permission.allow));
+    await hush.waitFor("the user's banner", s => notes(s).length === 1 && s.page.title === "notes granted show");
+    await hush.key("w", "cmd");
+    await backToAlert();
+
+    expect((await mcp.tool("task_start", { name: "notes", space: "general", allow: ["localhost"] })).isError).toBe(false);
+    // WebKit keeps the user's grant from a task's page, so only the page's own ask inside a click reaches Hush.
+    const asked = await mcp.tool("execute", { task: "notes", code: `await page.goto(${JSON.stringify(away("/noteask"))});
+      await page.waitForFunction(() => document.title.startsWith("asked 1 "));
+      await page.click("div");
+      await page.waitForFunction(() => document.title.startsWith("asked 2 "));
+      return await page.title()` });
+    expect(asked.text).toStartWith("value: asked 2 denied\n");
+    expect(asked.text).toContain(`events:\n  refused notifications for ${away("/")}`);
+    const posted = await mcp.tool("execute", { task: "notes", code: `await page.goto(${JSON.stringify(away("/hello"))});
+      return await page.evaluate(() => new Promise(done => {
+        const read = Notification.permission;
+        const note = new Notification("Task note");
+        note.onclose = () => done(read + " closed");
+        note.onerror = () => done(read + " error");
+        setTimeout(() => done(read + " still up"), 3000);
+      }))` });
+    expect(posted.text).toStartWith("value: denied error\n");
+    expect(notes(await hush.state()).length).toBe(1);
+    expect(hush.log().match(/banner posted: site-\d+/g)).toEqual(["banner posted: site-1"]);
+
+    await hush.newTab(away("/hello"));
+    await hush.waitFor("the user's tab at the task page's address", s => s.page?.url === away("/hello") && !s.page.loading);
+    const shared = await mcp.tool("execute", { task: "notes", code: `return await page.evaluate(() => new Promise(done => {
+        const note = new Notification("Shared note");
+        note.onclose = () => done("closed");
+        note.onerror = () => done("error");
+        setTimeout(() => done("still up"), 1500);
+      }))` });
+    // WebKit names the page a note comes from, so the user's tab at the same address lets nothing of the task's through.
+    expect(shared.text).toStartWith("value: error\n");
+    expect(notes(await hush.state()).length).toBe(1);
+    expect(hush.log().match(/banner posted: site-\d+/g)).toEqual(["banner posted: site-1"]);
+    await hush.key("w", "cmd");
+    await backToAlert();
+    expect((await mcp.tool("task_end", { task: "notes" })).text).toBe("ended notes");
+  } finally {
+    // A red above leaves its tabs and the task behind, so the tests after it would start on the wrong tab.
+    await mcp.tool("task_end", { task: "notes" }).catch(() => {});
+    const left = tabIDs(await hush.state()).filter(id => !theUsers.has(id));
+    for (const tab of left) await hush.call("debug.close", { tab }).catch(() => {});
+    if (left.length) await backToAlert().catch(() => {});
+  }
+});
+
+test("a second agent can't take a held task, and a task whose agent died suspends and resumes elsewhere", async () => {
+  const other = await Mcp.start(join(hush.dir, "control.sock"));
+  try {
+    const held = await other.tool("task_start", { name: "form", space: "general", allow: ["127.0.0.1"] });
+    expect(held.isError).toBe(true);
+    expect(held.text).toStartWith("task_held:");
+    expect((await other.tool("task_list")).text).toContain("form (general) running\n");
+
+    // A client that starts a hush-agent for each call ends the session after every call, so the next one finds the task with no holder.
+    const first = await Mcp.start(join(hush.dir, "control.sock"));
+    expect((await first.tool("task_start", { name: "relay", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+    await first.tool("execute", { task: "relay", code: `await page.goto(${JSON.stringify(fixtures.url("/second"))})` });
+    expect(await first.close()).toBe(0);
+    const lost = await other.tool("execute", { task: "relay", code: "return 1" });
+    expect(lost.isError).toBe(true);
+    expect(lost.text).toBe("no_session: this session hasn't started task relay, so call task_start with that name first. A task that an ended session left picks up where it was");
+    const picked = await other.tool("task_start", { name: "relay", space: "general", allow: ["127.0.0.1"] });
+    expect(picked.text).toStartWith(`task relay in general, resumed\npages:\n  p1 ${fixtures.url("/second")}`);
+    expect((await other.tool("execute", { task: "relay", code: "return await page.title()" })).text).toStartWith("value: Second\n");
+    expect((await other.tool("task_end", { task: "relay" })).text).toBe("ended relay");
+    const ended = await other.tool("execute", { task: "relay", code: "return 1" });
+    expect(ended.isError).toBe(true);
+    expect(ended.text).toStartWith("no_session:");
+    await hush.waitFor("relay gone from Hush's tasks", s => !s.tasks.some((t: any) => t.name === "relay"));
+
+    mcp.kill();
+    const task = () => JSON.parse(readFileSync(join(hush.dir, "tasks/form/task.json"), "utf8"));
+    const end = performance.now() + 5000;
+    while (task().state !== "suspended" && performance.now() < end) await Bun.sleep(100);
+    expect(task().state).toBe("suspended");
+    const log = readFileSync(join(hush.dir, "tasks/form/log.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+    expect(log.at(-1)).toMatchObject({ event: "suspended", reason: "unclaimed" });
+    expect(log.filter(l => l.event === "execute").every(l => /^[0-9a-f]{12}$/.test(l.code))).toBe(true);
+
+    const resumed = await other.tool("task_start", { name: "form", space: "general", allow: ["127.0.0.1"] });
+    expect(resumed.text).toStartWith("task form in general, resumed\npages:\n  p1 ");
+    expect(resumed.text).toContain(fixtures.url("/third"));
+    expect((await other.tool("task_end", { task: "form" })).text).toBe("ended form");
+    expect(await other.close()).toBe(0);
+    expect(other.stderr).toBe("");
+  } finally {
+    other.kill();
+  }
+});
+
+test("a task left idle sleeps and frees its pages, and task_start wakes it where it was", async () => {
+  const idle = await Mcp.start(join(hush.dir, "control.sock"), { HUSH_AGENT_IDLE_MS: "1500" });
+  try {
+    expect((await idle.tool("task_start", { name: "nap", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+    await idle.tool("execute", { task: "nap", code: `await page.goto(${JSON.stringify(fixtures.url("/second"))})` });
+    const long = await idle.tool("execute", { task: "nap", code: "await new Promise(r => setTimeout(r, 2500)); return 'awake'" });
+    expect(long.text).toStartWith("value: awake\n");
+
+    const task = () => JSON.parse(readFileSync(join(hush.dir, "tasks/nap/task.json"), "utf8"));
+    const end = performance.now() + 5000;
+    while (task().state !== "suspended" && performance.now() < end) await Bun.sleep(100);
+    expect(task()).toMatchObject({ state: "suspended", pages: [fixtures.url("/second")] });
+    expect((await hush.state()).tasks.map((t: any) => t.name)).not.toContain("nap");
+    const log = readFileSync(join(hush.dir, "tasks/nap/log.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+    expect(log.at(-1)).toMatchObject({ event: "suspended", reason: "idle", pages: 1 });
+
+    const slept = await idle.tool("execute", { task: "nap", code: "return 1" });
+    expect(slept.isError).toBe(true);
+    expect(slept.text).toStartWith("hush_gone: task nap went to sleep after sitting idle");
+    const woke = await idle.tool("task_start", { name: "nap", space: "general", allow: ["127.0.0.1"] });
+    expect(woke.text).toStartWith(`task nap in general, resumed\npages:\n  p1 ${fixtures.url("/second")} (current)\n`);
+    expect((await idle.tool("task_end", { task: "nap" })).text).toBe("ended nap");
+    expect(await idle.close()).toBe(0);
+    expect(idle.stderr).toBe("");
+  } finally {
+    idle.kill();
+  }
+});
+
+test("a call that starts while Hush answers an idle suspend gets its own answer, and the task wakes for it", async () => {
+  const idle = await Mcp.start(join(hush.dir, "control.sock"), { HUSH_AGENT_IDLE_MS: "1500" });
+  const task = () => JSON.parse(readFileSync(join(hush.dir, "tasks/doze/task.json"), "utf8"));
+  try {
+    expect((await idle.tool("task_start", { name: "doze", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+    const second = fixtures.url("/second");
+    expect((await idle.tool("execute", { task: "doze", code: `await page.goto(${JSON.stringify(second)})` })).isError).toBe(false);
+    // Hush answers the suspend 3 s after it closes the pages, so a call made in that time starts before hush-agent hears the answer.
+    await hush.call("debug.holdSuspend", { ms: 3000 });
+    const end = performance.now() + 6000;
+    while (task().state !== "suspended" && performance.now() < end) await Bun.sleep(50);
+    expect(task().state).toBe("suspended");
+    await hush.call("debug.holdSuspend", { ms: 0 });
+    const raced = await idle.tool("execute", { task: "doze", code: "return page.url()" });
+    expect({ error: raced.isError, head: raced.text.split("\n")[0] }).toEqual({ error: false, head: `value: ${second}` });
+    const log = readFileSync(join(hush.dir, "tasks/doze/log.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l).event);
+    const slept = log.lastIndexOf("suspended");
+    expect({ state: task().state, events: log.slice(slept, slept + 2) }).toEqual({ state: "running", events: ["suspended", "resumed"] });
+    expect((await idle.tool("task_end", { task: "doze" })).text).toBe("ended doze");
+    expect(await idle.close()).toBe(0);
+    expect(idle.stderr).toBe("");
+  } finally {
+    await hush.call("debug.holdSuspend", { ms: 0 });
+    idle.kill();
+  }
+});
+
+// WebKit's public script calls run as a click in the page, so every other call Hush makes in a task page goes without one.
+test("Hush's own scripts give a task page and its frame no activation, while the agent's own script call does", async () => {
+  const quiet = (s: any) => s.tasks.find((t: any) => t.name === "quiet")?.pages.at(-1)?.title ?? "";
+  const polls = (title: string) => Number(title.split(" ").at(-1));
+  await hush.call("task.start", { name: "quiet", space: "general", allow: ["127.0.0.1"] });
+  const { targetID: page } = await hush.call("task.open", { name: "quiet", url: fixtures.url("/activation") });
+  await hush.waitFor("the page polling", s => /^Idle [1-9]/.test(quiet(s)), 5000);
+  const args = { name: "quiet", page };
+  // hush-agent prepares every task page again at each task_start, so the same scripts go into the page already showing.
+  await hush.call("wk.prepare", pageScripts());
+  expect(await hush.call("wk.frames", args)).toMatchObject([{ name: "f1", main: false }]);
+  await hush.call("wk.fields", args);
+  expect(await hush.call("wk.stage", { ...args, mark: "none", frame: "f1" })).toEqual({ armed: false });
+  expect(await hush.call("wk.stage", { ...args, gone: true, frame: "f1" })).toEqual({ gone: false });
+  const after = polls(quiet(await hush.state()));
+  const read = await hush.waitFor("two polls past Hush's calls", s => polls(quiet(s)) >= after + 2, 5000);
+  expect(quiet(read)).toStartWith("Idle ");
+  await hush.call("wk.js", { ...args, body: "return 1" });
+  await hush.waitFor("the agent's own call gave the page activation", s => quiet(s).startsWith("Active "), 5000);
+  await hush.call("task.end", { name: "quiet" });
+});
+
+test("the user's alert stayed up through all of it, and Hush quits clean", async () => {
+  expect(await userTab()).toEqual({ sheet: true, title: alertTitle });
+  expect(existsSync(join(hush.dir, "tasks/form/task.json"))).toBe(true);
+  const quit = await hush.quit();
+  expectQuit(quit);
+  hush.dropProfile();
+});

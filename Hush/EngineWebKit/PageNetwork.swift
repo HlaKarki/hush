@@ -2,18 +2,14 @@ import Foundation
 import HushCore
 import WebKit
 
-// WebKit has no network domain for hush-agent, so a driven page reports each load through WebKit's private resource load delegate.
+// WebKit has no network domain for hush-agent, so a page an agent is attached to hears its loads through WebKit's private resource load delegate.
 @MainActor
 final class PageNetwork: NSObject {
-    private let send: ([String: JSON]) -> Void
-    private let listening: () -> Bool
+    private var forward: (([String: JSON]) -> Void)?
+    private var listening: () -> Bool = { false }
     // A redirect sends a new request for the same load, so each load answers under the id of its newest hop.
     private var hops: [UInt64: Int] = [:]
-
-    init(send: @escaping ([String: JSON]) -> Void, listening: @escaping () -> Bool) {
-        self.send = send
-        self.listening = listening
-    }
+    private(set) var failed = FailedLoads()
 
     private static let setter = NSSelectorFromString("_setResourceLoadDelegate:")
 
@@ -22,17 +18,23 @@ final class PageNetwork: NSObject {
         let info: AnyClass? = NSClassFromString("_WKResourceLoadInfo")
         let keys = ["resourceLoadID", "resourceType", "originalURL", "originalHTTPMethod", "parentFrame"]
         let present = WKWebView.instancesRespond(to: setter) && info.map { cls in keys.allSatisfy { cls.instancesRespond(to: NSSelectorFromString($0)) } } == true
-        return WebKitSPI.check(present, "WKWebView's resource load delegate", "an agent hears no requests or responses")
+        return WebKitSPI.check(present, "WKWebView's resource load delegate", "pages keep no failed loads and an agent hears no requests or responses")
     }()
 
-    func watch(_ view: WKWebView) {
+    // With a delegate set WebKit sends every load's request and response to this process, up to 0.11 ms a load, so only an agent's page has one.
+    func watch(_ view: WKWebView, send: @escaping ([String: JSON]) -> Void, listening: @escaping () -> Bool) {
+        forward = send
+        self.listening = listening
         guard Self.available else { return }
         view.perform(Self.setter, with: self)
     }
 
     // A load the view still had in flight never completes here, so its hop goes with the view.
     func unwatch(_ view: WKWebView) {
+        forward = nil
+        listening = { false }
         hops = [:]
+        failed.unwatched()
         guard Self.available else { return }
         view.perform(Self.setter, with: nil)
     }
@@ -43,8 +45,17 @@ final class PageNetwork: NSObject {
         return view.perform(getter)?.takeUnretainedValue() != nil
     }
 
+    func committed() {
+        failed.committed()
+    }
+
+    func report() -> JSON {
+        failed.report(now: ProcessInfo.processInfo.systemUptime)
+    }
+
     @objc(webView:resourceLoad:didSendRequest:)
     func sent(_ webView: WKWebView, info: NSObject, request: NSURLRequest) {
+        failed.started(kind: Self.kind(info), main: Self.main(info))
         guard listening(), let load = Self.load(info) else { return }
         hops[load] = 0
         send(request: request, info: info, id: "\(load)", from: nil)
@@ -61,6 +72,9 @@ final class PageNetwork: NSObject {
 
     @objc(webView:resourceLoad:didReceiveResponse:)
     func received(_ webView: WKWebView, info: NSObject, response: URLResponse) {
+        if let status = (response as? HTTPURLResponse)?.statusCode, FailedLoads.failing(status: status), let load = Self.failing(info, url: response.url) {
+            failed.answered(load, status: status, at: ProcessInfo.processInfo.systemUptime)
+        }
         guard listening(), let load = Self.load(info), let hop = hops[load] else { return }
         send(response: response, id: Self.id(load, hop))
     }
@@ -68,7 +82,12 @@ final class PageNetwork: NSObject {
     // A load from the memory cache reports only its end, with no request and no response, so it goes out as a request that finished.
     @objc(webView:resourceLoad:didCompleteWithError:response:)
     func completed(_ webView: WKWebView, info: NSObject, error: NSError?, response: URLResponse?) {
-        guard let load = Self.load(info) else { return }
+        let failing = error.map { FailedLoads.failing(domain: $0.domain, code: $0.code) } ?? false
+        if failing || failed.awaitsEnd, let load = Self.failing(info, url: error?.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? response?.url) {
+            let failure = error.map { FailedLoads.Failure(domain: $0.domain, code: $0.code, text: $0.localizedDescription) }
+            failed.ended(load, error: failure, at: ProcessInfo.processInfo.systemUptime)
+        }
+        guard listening() || !hops.isEmpty, let load = Self.load(info) else { return }
         let hop = hops.removeValue(forKey: load)
         guard listening() else { return }
         let id: String
@@ -79,9 +98,9 @@ final class PageNetwork: NSObject {
             send(request: nil, info: info, id: id, from: nil)
         }
         if let error {
-            send(["type": "requestfailed", "id": JSON(id), "error": JSON(error.localizedDescription)])
+            forward?(["type": "requestfailed", "id": JSON(id), "error": JSON(error.localizedDescription)])
         } else {
-            send(["type": "requestfinished", "id": JSON(id)])
+            forward?(["type": "requestfinished", "id": JSON(id)])
         }
     }
 
@@ -90,8 +109,8 @@ final class PageNetwork: NSObject {
         var event: [String: JSON] = [
             "type": "request", "id": JSON(id), "url": JSON(url?.absoluteString ?? ""),
             "method": JSON(request?.httpMethod ?? info.value(forKey: "originalHTTPMethod") as? String ?? "GET"),
-            "resourceType": JSON(Self.kind((info.value(forKey: "resourceType") as? NSNumber)?.intValue ?? -1)),
-            "main": JSON(info.value(forKey: "parentFrame") == nil),
+            "resourceType": JSON(Self.kind(info)),
+            "main": JSON(Self.main(info)),
             "headers": Self.headers(request?.allHTTPHeaderFields ?? [:]),
         ]
         if let from { event["from"] = JSON(from) }
@@ -99,19 +118,34 @@ final class PageNetwork: NSObject {
         if let body = request?.httpBody {
             if body.count <= 65_536 { event["postData"] = JSON(String(decoding: body, as: UTF8.self)) } else { event["postDataCut"] = true }
         }
-        send(event)
+        forward?(event)
     }
 
     private func send(response: URLResponse, id: String) {
         let http = response as? HTTPURLResponse
         var fields: [String: String] = [:]
         for (key, value) in http?.allHeaderFields ?? [:] { fields["\(key)"] = "\(value)" }
-        send(["type": "response", "id": JSON(id), "url": JSON(response.url?.absoluteString ?? ""), "status": JSON(http?.statusCode ?? 0),
-              "headers": Self.headers(fields), "mime": JSON(response.mimeType)])
+        forward?(["type": "response", "id": JSON(id), "url": JSON(response.url?.absoluteString ?? ""), "status": JSON(http?.statusCode ?? 0),
+                  "headers": Self.headers(fields), "mime": JSON(response.mimeType)])
     }
 
     private static func load(_ info: NSObject) -> UInt64? {
         (info.value(forKey: "resourceLoadID") as? NSNumber)?.uint64Value
+    }
+
+    private static func failing(_ info: NSObject, url: URL?) -> FailedLoads.Load? {
+        guard let id = load(info) else { return nil }
+        let address = url ?? info.value(forKey: "originalURL") as? URL
+        return FailedLoads.Load(id: id, method: info.value(forKey: "originalHTTPMethod") as? String ?? "GET", url: address?.absoluteString ?? "",
+                                kind: kind(info), main: main(info))
+    }
+
+    private static func main(_ info: NSObject) -> Bool {
+        info.value(forKey: "parentFrame") == nil
+    }
+
+    private static func kind(_ info: NSObject) -> String {
+        kind((info.value(forKey: "resourceType") as? NSNumber)?.intValue ?? -1)
     }
 
     private static func id(_ load: UInt64, _ hop: Int) -> String {

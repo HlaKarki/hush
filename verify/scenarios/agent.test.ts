@@ -545,6 +545,15 @@ test("network waits and listeners see a load's address, method, kind and status,
   expect(down.text).toStartWith(`not_on_webkit: page.mouse.down with button "middle" isn't available in Hush's WebKit engine, which sends the left and right buttons only`);
 });
 
+test("a proof names the page's failed data loads after its url, a new document starts over, and a missing image is no failed load", async () => {
+  const due = await mcp.tool("execute", { task: "form", code: `await Promise.all([page.waitForResponse("**/down"), page.goto(${JSON.stringify(fixtures.url("/due"))})])` });
+  expect(due.text).toMatch(new RegExp(`\\nurl: ${fixtures.url("/due")}\\nfailed loads: GET /down 503 \\(\\d+ s ago\\), so what the page shows may be missing data\\nsnapshot:`));
+  const next = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/hello"))})` });
+  expect(next.text).toContain(`\nurl: ${fixtures.url("/hello")}\nsnapshot:`);
+  const image = await mcp.tool("execute", { task: "form", code: `await Promise.all([page.waitForResponse("**/no-image.png"), page.goto(${JSON.stringify(fixtures.url("/broken-image"))})])` });
+  expect(image.text).toContain(`\nurl: ${fixtures.url("/broken-image")}\nsnapshot:`);
+});
+
 test("page.frames() names frameLocator, a locator names its page, a frameLocator picks among iframes and names what it lacks", async () => {
   await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/frame"))})` });
   await lacks(mcp.tool("execute", { task: "form", code: `return page.frames().length` }),

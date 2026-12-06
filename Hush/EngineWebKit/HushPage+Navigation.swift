@@ -77,6 +77,7 @@ extension HushPage: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         commits += 1
+        network.committed()
         loadCommitted = ProcessInfo.processInfo.systemUptime
         shownNavigation = navigation
         documentURL = webView.url

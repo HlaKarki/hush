@@ -31,7 +31,6 @@ final class AgentRig: NSObject {
     // Only a held move starts a drag, so an up with none since the down has nothing to wait for.
     fileprivate var dragged = false
     private var address: String?
-    fileprivate lazy var network = PageNetwork(send: { [weak self] in self?.send($0) }, listening: { [weak self] in self?.onEvent != nil })
 
     fileprivate static let live = NSHashTable<AgentRig>.weakObjects()
 
@@ -253,7 +252,7 @@ extension HushPage: AgentDriven {
             rig?.menuOwed = false
             rig?.ownMenu = true
         }
-        rig.network.watch(view)
+        network.watch(view, send: { [weak rig] in rig?.send($0) }, listening: { [weak rig] in rig?.onEvent != nil })
         let preferences = view.configuration.preferences
         if let scripts = rig.taskScripts {
             // An agent page sits in a window nobody looks at, and WebKit would suspend it there.
@@ -278,7 +277,7 @@ extension HushPage: AgentDriven {
         (view as? PageWebView)?.onRefusedDrag = nil
         (view as? PageWebView)?.onOwnMenuPress = nil
         (view as? PageWebView)?.reachesHidden = false
-        rig.network.unwatch(view)
+        network.unwatch(view)
         rig.dropFrames()
         rig.stage = nil
         rig.buttons = 0
@@ -436,7 +435,7 @@ extension HushPage: AgentDriven {
             return ["armed": JSON(rig.armedFiles?.count ?? 0)]
         case "stage": return try await stage(args)
         case "state":
-            return ["url": JSON(url?.absoluteString), "title": JSON(title), "loading": JSON(isLoading)]
+            return ["url": JSON(url?.absoluteString), "title": JSON(title), "loading": JSON(isLoading), "failed": network.report()]
         case "load":
             guard let target = args["url"]?.string.flatMap(URL.init(string:)) else { throw ControlFailure("bad_args", "args.url must be a URL") }
             load(target)

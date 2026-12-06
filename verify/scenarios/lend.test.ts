@@ -501,3 +501,25 @@ test("a tab lent, read through Hush's own verbs and given back keeps no activati
   expect(title(read)).toStartWith("Idle ");
   await hush.key("w", "cmd");
 });
+
+test("a lent tab names the data loads that failed while Claude read it, and none from before, and an unwatched tab has no load delegate", async () => {
+  await hush.newTab(fixtures.url("/due"));
+  const title = (s: any) => s.page?.url?.endsWith("/due") ? s.page.title : "";
+  await hush.waitFor("the first ask failed", s => title(s) === "Due: 1 failed");
+  const tab = (await hush.state()).tabs.general.open.find((t: any) => t.url.endsWith("/due")).id;
+  expect((await hush.call("debug.agentLeft", { tab }) as any).network).toBe(false);
+  await hush.key("l", "cmd", "shift");
+  const lent = (await hush.waitFor("the lend", s => s.lends.length === 1)).lends[0].name;
+  const first = await mcp.tool("snapshot", { task: lent });
+  expect(first.isError).toBe(false);
+  expect(first.text).toContain('button "Ask again"');
+  expect(first.text).not.toContain("failed loads");
+  const card = (await hush.state()).sidebar.card;
+  await hush.click(card.x + card.w / 2, card.y + card.h / 2);
+  await hush.waitFor("the second ask failed", s => title(s) === "Due: 2 failed");
+  const second = await mcp.tool("snapshot", { task: lent });
+  expect(second.text).toMatch(/^page \S+\nfailed loads: GET \/down 503 \(\d+ s ago\), so what the page shows may be missing data\n/);
+  await hush.key("l", "cmd", "shift");
+  await hush.waitFor("the lend gone", s => s.lends.length === 0);
+  await hush.key("w", "cmd");
+});

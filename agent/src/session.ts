@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import type { SnapshotChange } from "./diff";
+import type { FailedLoad } from "./loads";
 import type { Used } from "./reads";
 
 export type TaskEvent =
@@ -28,6 +29,7 @@ export type Proof = {
   page: string | null;
   url: string;
   title: string;
+  failed?: FailedLoad[];
   snapshot: SnapshotChange | { kind: "error" | "skipped"; text: string };
 };
 

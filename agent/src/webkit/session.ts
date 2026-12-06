@@ -11,6 +11,7 @@ import {
   proofSnapshotCap, render, sha12, stageLost, textCap, toolSnapshotCap, valueSnapshotCap, within,
   type Executed, type Frame, type Proof, type ShotOptions, type StartArgs, type Started, type TaskEvent,
 } from "../session";
+import { failedLoads, type FailedLoad } from "../loads";
 import { shownURL } from "../urls";
 import { pageScripts } from "./injected";
 import { noRouting, watchInstead } from "./network";
@@ -340,7 +341,18 @@ export class WebKitSession implements Wire {
     } catch (error) {
       snapshot = { kind: "error", text: describe(error) };
     }
-    return { page: entry.id, url: entry.page.url(), title, snapshot };
+    return { page: entry.id, url: entry.page.url(), title, failed: await this.failed(entry), snapshot };
+  }
+
+  async failedLoads(page?: string): Promise<{ url: string; failed: FailedLoad[] }> {
+    const entry = this.pick(page);
+    return { url: entry.page.url(), failed: await this.failed(entry) };
+  }
+
+  private async failed(entry: Entry): Promise<FailedLoad[]> {
+    if (entry.page.closed) return [];
+    const state = await within(1500, entry.page.call("state") as Promise<{ failed?: unknown }>, () => new Error("no state")).catch(() => null);
+    return failedLoads(state?.failed);
   }
 
   async frame(): Promise<Frame | null> {

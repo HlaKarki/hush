@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { ControlError } from "./control";
 import { foldRepeats } from "./events";
 import type { HushLink } from "./link";
+import { failedLine } from "./loads";
 import { historyText, lentAccess, tabsText, usedNote } from "./reads";
 import { actingTools, type Step } from "./script";
 import { Secrets } from "./secrets";
@@ -463,7 +464,8 @@ export class Tools {
         case "snapshot": {
           const session = await this.session(want(args, "task"));
           const { page, change } = await session.snapshot({ page: args.page, full: true });
-          return text([`page ${page}`, ...changeLines(change), ...eventLines(await session.drain())].join("\n"));
+          const { url, failed } = await session.failedLoads(page);
+          return text([`page ${page}`, ...lineOf(failedLine(failed, url)), ...changeLines(change), ...eventLines(await session.drain())].join("\n"));
         }
         case "screenshot": {
           const session = await this.session(want(args, "task"));
@@ -691,7 +693,12 @@ function executed(result: Executed): ToolResult {
 
 function proofLines(proof: Proof): string[] {
   if (!proof.page) return ["page: none open"];
-  return [`page ${proof.page}: ${proof.title || "(no title)"}`, `url: ${shownURL(proof.url)}`, ...changeLines(proof.snapshot)];
+  return [`page ${proof.page}: ${proof.title || "(no title)"}`, `url: ${shownURL(proof.url)}`, ...lineOf(failedLine(proof.failed ?? [], proof.url)),
+    ...changeLines(proof.snapshot)];
+}
+
+function lineOf(line: string | null): string[] {
+  return line === null ? [] : [line];
 }
 
 function changeLines(change: Proof["snapshot"]): string[] {

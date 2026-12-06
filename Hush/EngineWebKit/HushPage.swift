@@ -35,6 +35,7 @@ final class HushPage: NSObject {
     // sessionStorage ends with the session in every browser, so a sleep keeps its blob in memory and never in the saved state.
     private var heldStorage: Data?
     private let forms = PageForms()
+    let network = PageNetwork()
     private var buildSoon: DispatchWorkItem?
     var zoomFactor: CGFloat = 1
     private static var sessions = 0

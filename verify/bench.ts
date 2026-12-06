@@ -52,13 +52,15 @@ const allowance: Partial<Metrics> = {
   // The GPU process settles at one of a few sizes on the same code (B2 at 54 or 66.6 MB, B8 at 34 to 40, B9's strip at
   // 76 or 82), so each allowance covers the sizes seen and still fails on one more readback, which costs about 22 MB.
   b2GpuMB: 15, b8GpuMB: 6, b9StripGpuMB: 5, b9CaptureGpuMB: 6,
+  // B1's GPU process reads about 11 or 14 MB on one build at one pressure level, so its allowance covers both sizes.
+  b1GpuMB: 5.5,
   // A renderer's footprint steps by the block list pages it has read (B8 at 46.4, 50.4, 52, 55.1 or 55.6 MB on the same
   // code), so the allowance covers one renderer's lists and still fails on one more renderer, which costs 11 MB or more.
   b8RendererMB: 10,
   // The network and GPU processes each read 2 to 2.5 MB more while macOS reports normal memory pressure than under a
   // warning (network at 9.2 or 11.5 MB on the same code), so the allowance covers both and still fails on
   // one more helper process, which costs 6 MB or more.
-  b1GpuMB: 3.5, b1OtherMB: 3.5, b2OtherMB: 3.5, b8OtherMB: 3.5,
+  b1OtherMB: 3.5, b2OtherMB: 3.5, b8OtherMB: 3.5,
 };
 // One kind of process holds within about 1 MB between runs, so a kind gets less slack than a total.
 const kindSlack = 1.04;

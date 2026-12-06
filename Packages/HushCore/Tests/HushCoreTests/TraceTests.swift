@@ -25,6 +25,21 @@ import Testing
         #expect(ring.since(4).isEmpty)
     }
 
+    @Test func sinceKeepsTheEarlierSamplesOfAStallThatEndsFromTheGivenTimeOn() {
+        let sample = { (at: Double, began: Double) in TraceEntry(at: at, what: .sample(began: began, after: 30, state: .running, cpu: 1, frames: [1])) }
+        var ring = TraceRing()
+        ring.add(sample(1.0, 0.95))
+        ring.add(TraceEntry(at: 1.2, what: .stall(began: 0.95, ms: 250, phase: .work)))
+        ring.add(sample(1.5, 1.45))
+        ring.add(log(1.7))
+        ring.add(sample(1.8, 1.78))
+        ring.add(sample(2.1, 1.45))
+        ring.add(TraceEntry(at: 2.2, what: .stall(began: 1.45, ms: 750, phase: .work)))
+        ring.add(log(2.3))
+        #expect(ring.since(2).map(\.at) == [1.5, 2.1, 2.2, 2.3])
+        #expect(ring.since(0).count == 8)
+    }
+
     @Test func everyTextInAnEntryIsCutToTheLimitInCharacters() {
         var ring = TraceRing(text: 5)
         ring.add(log(1, "abcdefgh"))

@@ -140,6 +140,21 @@ public struct TraceRing: Sendable {
     }
 
     public func since(_ at: Double) -> [TraceEntry] {
-        (entries[next...] + entries[..<next]).filter { $0.at >= at }
+        Array(entries[next...] + entries[..<next]).since(at)
+    }
+}
+
+extension [TraceEntry] {
+    // A stall's entry lands when it ends, so the samples it took before `at` come along and a report holds the whole stall.
+    public func since(_ at: Double) -> [TraceEntry] {
+        var stalls = Set<Double>()
+        for entry in self where entry.at >= at {
+            if case .stall(let began, _, _) = entry.what, began < at { stalls.insert(began) }
+        }
+        return filter { entry in
+            guard entry.at < at else { return true }
+            guard case .sample(let began, _, _, _, _) = entry.what else { return false }
+            return stalls.contains(began)
+        }
     }
 }

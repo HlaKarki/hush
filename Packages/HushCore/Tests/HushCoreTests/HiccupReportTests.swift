@@ -365,6 +365,27 @@ import Testing
         #expect(HiccupReport.line(ms: 300, phase: .work, samples: [Self.runLoop]) == "stall: the main thread held 300 ms in CoreFoundation __CFRunLoopRun")
     }
 
+    @Test func aStallThatEndsInsideTheWindowKeepsTheSamplesTakenBeforeItsStart() {
+        let began = now - 180.2
+        let entries = [
+            ago(181.1, .sample(began: now - 181.2, after: 30, state: .running, cpu: 1, frames: [2])),
+            ago(180.9, .stall(began: now - 181.2, ms: 300, phase: .work)),
+            ago(180.17, .sample(began: began, after: 30, state: .running, cpu: 1, frames: [4])),
+            ago(180.14, .sample(began: began, after: 60, state: .running, cpu: 1, frames: [4])),
+            ago(179.9, .sample(began: began, after: 300, state: .running, cpu: 1, frames: [2])),
+            ago(179.8, .stall(began: began, ms: 400, phase: .work)),
+        ]
+        let stall: JSON = [
+            ["at": -180.2, "kind": "stall", "ms": 400, "phase": "work", "samples": [
+                ["after": 30, "state": "running", "cpu": 1, "frames": ["AppKit -[NSView layout] + 12"]],
+                ["after": 60, "state": "running", "cpu": 1, "frames": ["AppKit -[NSView layout] + 12"]],
+                ["after": 300, "state": "running", "cpu": 1, "frames": ["Hush SessionStore.write(kept:) + 120"]],
+            ]],
+        ]
+        #expect(report(entries)["entries"] == stall)
+        #expect(summary(entries) == ["1 stall of 100 ms or more. It held the main thread 400 ms in AppKit -[NSView layout]."])
+    }
+
     @Test func theFileNameIsTheLocalTimeAndTheReason() throws {
         let newYork = try #require(TimeZone(identifier: "America/New_York"))
         let utc = try #require(TimeZone(identifier: "UTC"))

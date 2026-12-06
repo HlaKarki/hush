@@ -127,7 +127,7 @@ extension HiccupReport {
     }
 
     static func timeline(_ entries: [TraceEntry], now: Double, window: Double) -> [Item] {
-        let kept = entries.filter { $0.at >= now - window }
+        let kept = entries.since(now - window)
         var samples: [Double: [Sample]] = [:]
         for case .sample(let began, let after, let state, let cpu, let frames) in kept.map(\.what) {
             samples[began, default: []].append(Sample(after: after, state: state, cpu: cpu, frames: frames))

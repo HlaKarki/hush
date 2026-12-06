@@ -105,3 +105,17 @@ test("a key on time and a key over 30 s old are no late input", async () => {
   await hush.state();
   expect((await report()).counts.late).toBe(3);
 });
+
+test("a stall that began before the window's start comes whole, with the samples it took before that start", async () => {
+  const mine = (r: any) => r.entries.filter((e: any) => e.kind === "stall" && e.ms >= 1490 && e.samples.some((s: any) => s.frames.some((f: string) => f.includes("debugStall(ms:wait:)")))).at(-1);
+  await hush.call("debug.stall", { ms: 1500, how: "busy" }, 30000);
+  // The window starts 200 ms into the stall, so the two calls' own delay has 1.3 s to spare.
+  const window = 1.3;
+  const cut = mine((await hush.call("debug.trace", { window })).report);
+  const whole = mine(await report());
+  const start = (-cut.at - window) * 1000;
+  expect(start).toBeGreaterThan(0);
+  expect(start).toBeLessThan(cut.ms);
+  expect(cut.samples.some((s: any) => s.after < start)).toBe(true);
+  expect(cut.samples).toEqual(whole.samples);
+});

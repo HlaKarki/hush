@@ -242,7 +242,13 @@ export class Hush {
       if (test(last)) return last;
       await Bun.sleep(50);
     }
-    throw new Error(`timed out waiting for ${what}, last state ${JSON.stringify(last)}`);
+    throw new Error(`timed out waiting for ${what}${await this.hiccupReport()}, last state ${JSON.stringify(last)}`);
+  }
+
+  // A wait often times out on a hiccup that left no log line, so the error names a report of the trace saved at that moment.
+  private async hiccupReport(): Promise<string> {
+    const saved = await this.call("debug.trace", { save: true }, 5000).catch(() => null);
+    return saved?.path ? `, hiccup report at ${saved.path}` : "";
   }
 
   // The whole window as the user would see it, drawn by Hush itself, so it works locked and offscreen.

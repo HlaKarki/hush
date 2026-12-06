@@ -138,3 +138,12 @@ test("a block still running at 3 s leaves a hang report with the stall open", as
   expect(open[0].samples.some((s: any) => s.frames.some((f: string) => f.includes("Tracer.debugStall(ms:wait:)")))).toBe(true);
   expect(file.summary[0]).toContain("still held it when this report was saved");
 });
+
+test("a wait that times out names a report saved for it", async () => {
+  const before = await settled();
+  const failed = await hush.waitFor("a state that never comes", () => false, 300).catch((e: Error) => e.message);
+  const named = /, hiccup report at (.+?\.json), last state /.exec(failed)?.[1] ?? "";
+  expect(named.startsWith(folder + "/")).toBe(true);
+  expect((await settled()).filter(name => !before.includes(name))).toEqual([basename(named)]);
+  expect(read(basename(named)).reason).toBe("debug");
+});

@@ -939,7 +939,11 @@ final class AppController: NSObject, NSApplicationDelegate {
             }
             return flags.isEmpty && popups?.escape() == true
         }
-        (NSApp as? HushApplication)?.onAction = { [weak self] action in self?.usage.record(action) }
+        (NSApp as? HushApplication)?.onAction = { [weak self] action in
+            self?.usage.record(action)
+            Tracer.note(.command(NSStringFromSelector(action)))
+        }
+        Tracer.watchSystem()
         (NSApp as? HushApplication)?.onFlagsChanged = { [weak self] event in
             if !event.modifierFlags.contains(.control) { self?.endSwitch(commit: true) }
         }

@@ -76,6 +76,8 @@ targets:
           /usr/libexec/PlistBuddy -c 'Add :NSAppTransportSecurity dict' -c 'Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true' "$plist"
     dependencies:
       - package: HushCore
+      - package: HushCore
+        product: HushSample
       - sdk: WebKit.framework
       - target: hush-disclaim
         embed: true

@@ -29,5 +29,6 @@ enum Log {
         let data = Data("\(stamp.string(from: Date())) \(text)\n".utf8)
         FileHandle.standardError.write(data)
         handle?.write(data)
+        Tracer.note(.log(text))
     }
 }

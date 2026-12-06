@@ -33,6 +33,7 @@ final class HushApplication: NSApplication {
     var onKeyBack: ((NSEvent) -> Bool)?
 
     override func sendEvent(_ event: NSEvent) {
+        Tracer.input(event)
         if event.type == .flagsChanged { onFlagsChanged?(event) }
         if event.type == .keyDown, onKeyBack?(event) == true { return }
         super.sendEvent(event)

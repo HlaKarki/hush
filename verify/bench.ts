@@ -5,7 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { loadavg } from "node:os";
 import { join, resolve } from "node:path";
 import { footprint, mb, pressure, processes } from "./lib/footprint";
-import { Hush, repo, runDir } from "./lib/hush";
+import { Hush, buildCommit, repo, runDir } from "./lib/hush";
 import { Mcp } from "./lib/mcp";
 import { bigSpace, shapedProfile, shapedSpaces, shownSpace } from "./lib/shaped";
 
@@ -678,6 +678,8 @@ try {
   const note = process.env.BENCH_NOTE ?? null;
   const record = {
     sha: git("rev-parse", "--short", "HEAD"),
+    // HUSH_BUNDLE or a stale build folder makes the build differ from the head, so the record names the build it measured too.
+    build: buildCommit(),
     dirty: git("status", "--porcelain", "--", "Hush", "Packages") !== "",
     at: eastern(),
     engine: "webkit", changed,

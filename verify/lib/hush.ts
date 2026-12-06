@@ -14,6 +14,10 @@ export const repo = join(import.meta.dir, "../..");
 // HUSH_BUNDLE points a run at another build, like the Release app before it goes into /Applications.
 export const bundle = resolve(process.env.HUSH_BUNDLE ?? join(repo, "build/Build/Products/Debug/Hush.app"));
 export const app = join(bundle, "Contents/MacOS/Hush");
+export function buildCommit(): string {
+  const read = Bun.spawnSync(["/usr/libexec/PlistBuddy", "-c", "Print :HushCommit", join(bundle, "Contents/Info.plist")]);
+  return read.exitCode === 0 ? read.stdout.toString().trim() : "unknown";
+}
 // A launch registers the bundle with Launch Services, and a Release build shares the user's bundle id, so the user's links
 // could open it instead of the user's own Hush until quit unregisters it.
 const unregisterOnQuit = process.env.HUSH_BUNDLE !== undefined && bundle.startsWith(repo + "/");

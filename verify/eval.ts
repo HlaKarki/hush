@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { bundle, repo } from "./lib/hush";
+import { buildCommit, repo } from "./lib/hush";
 import { graded } from "./eval/graded";
 import { judge, rubric } from "./eval/judge";
 import { jobs as allJobs } from "./eval/jobs";
@@ -20,11 +20,6 @@ const git = (...args: string[]) => Bun.spawnSync(["git", "-C", repo, ...args]);
 function commit(): string {
   const head = git("rev-parse", "--short", "HEAD").stdout.toString().trim();
   return git("diff", "--quiet", "HEAD", "--").exitCode === 0 ? head : `${head}+dirty`;
-}
-
-function build(): string {
-  const read = Bun.spawnSync(["/usr/libexec/PlistBuddy", "-c", "Print :HushCommit", join(bundle, "Contents/Info.plist")]);
-  return read.exitCode === 0 ? read.stdout.toString().trim() : "unknown";
 }
 
 async function pool<T, R>(items: T[], width: number, work: (item: T, slot: number) => Promise<R>): Promise<R[]> {
@@ -134,7 +129,7 @@ export async function main(argv: string[], sets: { jobs: Job[]; probes: Job[] })
   const trials = Number(values.trials);
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-");
   const run = `${stamp}-${Math.random().toString(36).slice(2, 6)}`;
-  const shared = { run, model: values.model!, judge: values.judge!, commit: commit(), build: build() };
+  const shared = { run, model: values.model!, judge: values.judge!, commit: commit(), build: buildCommit() };
   console.log(`eval run ${run}: ${chosen.length} job${chosen.length === 1 ? "" : "s"}, ${trials} trial${trials === 1 ? "" : "s"} each, ` +
     `model ${shared.model}, judge ${shared.judge}, commit ${shared.commit}, build ${shared.build}, results ${results}`);
   mkdirSync(join(results, ".."), { recursive: true });

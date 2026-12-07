@@ -867,10 +867,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func makeStage(root: ShellView, win: HushWindow, note: Toast) {
         stage = PageStage(card: root.card, window: win)
         stage?.onClaudeEnded = { [weak self] in
-            MainActor.assumeIsolated {
-                self?.claudeTask = nil
-                self?.claudeTaskChanged()
-            }
+            MainActor.assumeIsolated { self?.claudePageEnded() }
         }
         stage?.onFocusBack = { [weak self] in self?.focusPage() }
         stage?.claudeBar.onBack = { [weak self] in self?.leaveClaudePage() }

@@ -328,6 +328,10 @@ extension AppController {
                 "titles": .array(view.tiles.map { JSON($0.title) }),
                 "spaces": .array(view.tiles.map { name($0.pill, space: true) }),
                 "folders": .array(view.tiles.map { name($0.pill, space: false) }),
+                "claude": .array(view.tiles.map { tile -> JSON in
+                    if case .claude? = tile.pill { return JSON(true) }
+                    return JSON(false)
+                }),
                 "frame": view.isHidden ? .null : Self.frame(view, in: content),
                 "rows": .array(view.listedTiles.map { Self.frame($0, in: content) }),
                 "thumbs": .array(view.thumbs.map { Self.frame($0, in: content) }),

@@ -5,13 +5,16 @@ import HushCore
 @MainActor
 final class TabSwitcherView: RaisedCard {
     // A tab in another Space names that Space, since the pick lands there, and a tab in a folder names the folder.
+    // Claude's page is no tab at all, so its pill says whose page it is.
     enum Pill {
         case folder(String)
         case space(String, NSColor)
+        case claude
 
         var text: String {
             switch self {
             case .folder(let name), .space(let name, _): return name
+            case .claude: return "Claude"
             }
         }
     }
@@ -257,6 +260,9 @@ private final class SwitcherThumb: NSView {
             }
         case .space(_, let color):
             color.setFill()
+            NSBezierPath(ovalIn: slot.insetBy(dx: 2.5, dy: 2.5)).fill()
+        case .claude:
+            ClaudeMark.clay.setFill()
             NSBezierPath(ovalIn: slot.insetBy(dx: 2.5, dy: 2.5)).fill()
         }
         let textHeight = ceil(name.size().height)

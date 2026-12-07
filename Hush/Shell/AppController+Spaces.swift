@@ -92,7 +92,7 @@ extension AppController {
     // A swipe's switch hands off, since its list and color already moved with the fingers.
     func activate(_ space: Space, startTab: Bool = true, handOff: Bool = false) async {
         defer { if handOff { committing = nil } }
-        leaveClaudePage()
+        leaveClaudePage(toTab: false)
         if !handOff { dropSwipe() }
         wanted = space.id
         let next: SpaceTabs

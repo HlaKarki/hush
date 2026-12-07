@@ -19,7 +19,7 @@ extension AppController {
 
     // A favorite of another Space shows in place as a guest, and any other tab belongs to the Space in front.
     func pick(_ id: String) {
-        leaveClaudePage()
+        leaveClaudePage(toTab: false)
         guard let current, current.list.tab(id) == nil, let home = favoriteHome(id) else { return showTab(id) }
         Task { await showGuest(id, home: home) }
     }
@@ -63,7 +63,7 @@ extension AppController {
         guard let current else { return }
         // A new tab or another Space's tab takes the user away from Claude's page, so the card gives the page back first.
         // Showing the tab the user already has keeps the page, since a chat asked on it opens its own panel.
-        if claudeTask != nil, id == nil || id != current.list.active { leaveClaudePage() }
+        if claudeTask != nil, id == nil || id != current.list.active { leaveClaudePage(toTab: false) }
         let leftGuest = guest != nil
         guest = nil
         wantedGuest = nil
@@ -89,7 +89,8 @@ extension AppController {
         guard let stage else { return }
         var panes = guest == nil ? current.flatMap { tabs in tabs.id(of: next).map { tabs.panes(for: $0) } } ?? [] : []
         if !panes.contains(where: { $0 === next }) { panes = [next] }
-        if let id = (guest?.tabs ?? current)?.id(of: next) { recentTabs.visit(id) }
+        // Claude's page can cover the tab while it changes underneath, and the user sees the tab only once that page leaves.
+        if claudeTask == nil, let id = (guest?.tabs ?? current)?.id(of: next) { recentTabs.visit(id) }
         if linkPeek != nil, next !== page { closePeek("tab switch", refocus: false) }
         if let zap, zap.page !== next { endZap(refocus: false) }
         if let capture, capture.page !== next { endCapture(refocus: false) }

@@ -34,7 +34,8 @@ extension AppController {
 
     // The card shows the task's own page, so a click on its sidebar row or its banner puts the user on it beside the chat.
     // A page the user asked for takes the keyboard; an automatic open leaves it wherever the user was typing.
-    func showClaudePage(task name: String, focus: Bool = true, panel: Bool = true) {
+    // An automatic open is Claude's doing, so Ctrl+Tab counts the page only when the user went there.
+    func showClaudePage(task name: String, focus: Bool = true, panel: Bool = true, byUser: Bool = true) {
         guard let task = agents.live[name], let stage else {
             NSSound.beep()
             return
@@ -60,6 +61,7 @@ extension AppController {
                 claudeTaskChanged()
                 return
             }
+            if byUser { recentTabs.visit(Self.recentKey(task: name)) }
             claudeTaskChanged()
             if let keep, keep.window === window, window?.firstResponder !== keep { window?.makeFirstResponder(keep) }
         }
@@ -95,14 +97,28 @@ extension AppController {
     }
 
     // Every way back to the user's tab ends here, so the tab comes back as it was.
-    func leaveClaudePage() {
-        guard claudeTask != nil, let task = claudeTask.flatMap({ agents.live[$0] }) else {
-            claudeTask = nil
-            return
-        }
-        task.window.takeBack(wakeFor: agents.awakeFor)
+    // A caller that shows another tab next passes toTab false, so Ctrl+Tab's order never gets the tab the user didn't see.
+    // The stage reports every page it lets go, so claudeTask clears first and its report only handles a task that ended on its own.
+    func leaveClaudePage(toTab: Bool = true) {
+        guard let name = claudeTask else { return }
         claudeTask = nil
+        guard let task = agents.live[name] else { return }
+        task.window.takeBack(wakeFor: agents.awakeFor)
+        if toTab { claudePageLeft() }
         claudeTaskChanged()
+    }
+
+    // The stage let go of the page because its task ended or its last page closed, so the user's tab is back.
+    func claudePageEnded() {
+        guard claudeTask != nil else { return }
+        claudeTask = nil
+        claudePageLeft()
+        claudeTaskChanged()
+    }
+
+    // The tab under Claude's page shows again, so Ctrl+Tab counts it as the place the user is now.
+    func claudePageLeft() {
+        if let id = shownTab { recentTabs.visit(id) }
     }
 
     // Every change of the task whose page fills the card redraws the same five things, in this order.
@@ -122,7 +138,7 @@ extension AppController {
     func claudeNeeds(task name: String) {
         guard let task = agents.live[name], let run = task.run, answerCard?.run == run, shell?.panelShown == true,
               window?.isKeyWindow == true else { return }
-        showClaudePage(task: name, focus: false)
+        showClaudePage(task: name, focus: false, byUser: false)
     }
 
     // The strip reads the task's ask, pause and page, and the chat's Needs you card reads the ask alone.

@@ -611,7 +611,9 @@ test("a click on the Ask row starts a job whose task folds into its row, its han
   // A chat that needs the user turns the button's dot orange and names the chat in its tooltip.
   expect(s.toolbar.ask).toMatchObject({ spins: false, dot: "orange", label: "Ask Claude ⌘E\ntask t1 handoff needs you" });
   // Another chat that needs the user lights the title's dot, and leaves it once that chat is the shown one.
-  await switchTab();
+  // The row click above put the user on t1's page, which Ctrl+Tab would go back to, so Second comes from its row.
+  const second = s.tabs.general.open.find((t: any) => t.title === "Second").id;
+  await hush.click(...center(row(s, second).frame));
   s = await hush.waitFor("Second while t1 needs the user", s => s.page?.title === "Second" && s.answerCard.empty != null);
   expect(s.answerCard.titleButton).toMatchObject({ text: "New chat", dot: "orange" });
   s = await hush.chatList();

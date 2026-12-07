@@ -246,6 +246,73 @@ test("Pause in the strip isn't a touch, a keystroke in the page is, and after Ha
   expect(logged().at(-1)).toMatchObject({ event: "suspended", reason: "idle" });
 });
 
+test("Claude's page is a place like a tab: Copy URL, the address and its row's menu copy its link, and Ctrl+Tab counts it", async () => {
+  const shownTask = (s: any) => s.tasks.find((t: any) => t.name === "switch-tab");
+  expect((await mcp.tool("task_start", { name: "switch-tab", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: "switch-tab", code: `await page.goto(${JSON.stringify(fixtures.url("/form"))})` })).isError).toBe(false);
+  const tabURL = (await hush.state()).page?.url;
+  const form = fixtures.url("/form");
+  await hush.call("debug.claudePage", { task: "switch-tab" });
+  await hush.waitFor("the task's page in the card", s => shownTask(s)?.shownInCard === true);
+
+  // Cmd+Shift+C copies the page the user sees, never the tab hidden under it.
+  await hush.call("debug.clipboard", { text: "before" });
+  await hush.key("c", "cmd", "shift");
+  await hush.waitFor("Claude's page's address copied", s => s.clipboard === form && s.toast.text === "Copied URL");
+  // A click on the read-only address selects the whole URL, so Cmd+C copies it as on a tab.
+  await hush.call("debug.clipboard", { text: "before" });
+  let s = await hush.state();
+  await hush.click(...center(s.toolbar.title.frame), "left", 1, [], 120);
+  s = await hush.waitFor("the whole address selected", s => s.responder.inAddress && s.address === form
+    && s.addressSelection?.[0] === 0 && s.addressSelection?.[1] === form.length);
+  expect(s.addressEditable).toBe(false);
+  await hush.key("c", "cmd");
+  await hush.flags();
+  await hush.waitFor("the address copied", s => s.clipboard === form);
+  // Return in the read-only field leaves the tab under the page where it was.
+  await hush.key("return");
+  await Bun.sleep(300);
+  expect((await hush.state()).page?.url).toBe(tabURL);
+  await hush.key("escape");
+  await hush.waitFor("the address at rest", s => !s.responder.inAddress && s.address === "127.0.0.1:" + new URL(form).port);
+
+  // The row's menu holds the page items a tab row has, before the task's own.
+  await hush.call("debug.clipboard", { text: "before" });
+  s = await hush.state();
+  const row = s.sidebar.claude.rows.find((r: any) => r.task === "switch-tab");
+  const menu = await hush.menu(...center(row.frame), "Copy Link");
+  expect(menu.items).toEqual(["Back to your tab", "Copy Link", "Open in New Tab", "Pause"]);
+  await hush.waitFor("the row's link copied", s => s.clipboard === form);
+
+  // Holding Ctrl lists Claude's page first, as the place the user is, with its own pill and picture.
+  await hush.key("tab", "ctrl");
+  s = await hush.waitFor("the strip", s => s.switcher?.shown && s.switcher.pictures[0] && s.thumbnailAsks === 0);
+  expect(s.switcher.selected).toBe(1);
+  expect([s.switcher.ids[0], s.switcher.titles[0], s.switcher.claude[0]]).toEqual(["claude:switch-tab", "Form", true]);
+  // The tab under the page comes next, and only a task's page carries the Claude pill.
+  expect([s.switcher.ids[1], s.switcher.claude[1]]).toEqual([s.tabs.general.active, false]);
+  expect(s.switcher.ids.filter((_: string, i: number) => s.switcher.claude[i]).every((id: string) => id.startsWith("claude:"))).toBe(true);
+  await hush.capture("peek-switcher");
+  // Ctrl's release shows the tab that sat under the page, and a quick Ctrl+Tab goes back to the page.
+  await hush.flags();
+  await hush.waitFor("the user's tab back", s => shownTask(s)?.shownInCard === false && s.page?.url === tabURL && s.switcher === null);
+  await hush.key("tab", "ctrl");
+  await hush.flags();
+  await hush.waitFor("Claude's page again", s => shownTask(s)?.shownInCard === true && s.switcher === null);
+  // Back to your tab counts the tab as seen, so the next quick Ctrl+Tab still lands on the page.
+  await hush.key("w", "cmd");
+  await hush.flags();
+  await hush.waitFor("the tab after Cmd+W", s => shownTask(s)?.shownInCard === false);
+  await hush.key("tab", "ctrl");
+  await hush.flags();
+  await hush.waitFor("Claude's page after Cmd+W", s => shownTask(s)?.shownInCard === true);
+  expect(shownTask(await hush.state()).state).toBe("running");
+  await hush.key("w", "cmd");
+  await hush.flags();
+  await hush.waitFor("the tab once more", s => shownTask(s)?.shownInCard === false);
+  expect((await mcp.tool("task_end", { task: "switch-tab" })).text).toBe("ended switch-tab");
+});
+
 // WebKit has no browser session, but each page Hush makes takes the next number, so a marker page before and after shows any made between.
 async function numbered() {
   const loose = (s: any): number[] => s.pages.filter((p: any) => p.tab === null).map((p: any) => p.id);

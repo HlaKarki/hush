@@ -1192,8 +1192,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
     }
 
+    // The read-only address over Claude's page shows that page's URL, so Return there must not load it into the tab underneath.
     @objc private func addressEntered(_ sender: NSTextField) {
-        guard let url = AddressInput.resolve(sender.stringValue), current != nil else { return }
+        guard sender.isEditable, let url = AddressInput.resolve(sender.stringValue), current != nil else { return }
         if page == nil {
             Task { await openURL(url) }
         } else {
@@ -1217,7 +1218,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     @objc func copyURL(_ sender: Any?) {
         let little = little
         if little == nil, let picked = shell?.sidebar.list.selection, !picked.isEmpty { return copyLinks(tabs: picked) }
-        guard let url = (little?.page ?? page)?.url?.absoluteString else { return NSSound.beep() }
+        guard let url = (little?.page ?? displayPage)?.url?.absoluteString else { return NSSound.beep() }
         copy(url: url, in: little)
     }
 
@@ -1234,7 +1235,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     @objc func copyMarkdownURL(_ sender: Any?) {
         let little = little
-        guard let page = little?.page ?? page, let url = page.url?.absoluteString else { return NSSound.beep() }
+        guard let page = little?.page ?? displayPage, let url = page.url?.absoluteString else { return NSSound.beep() }
         copy(MarkdownLink.text(title: page.title, url: CleanLink.clean(url)), toast: "Copied URL as Markdown", in: little)
     }
 
@@ -1316,9 +1317,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         shell?.toolbar.showTitle(displayPage.flatMap { shown in shown.address.flatMap { AddressInput.title(shown.title, for: $0) } })
     }
 
+    // Claude's page keeps the field read only, so a click there selects the whole URL for a copy and typing changes nothing.
     private func editAddress() {
-        guard claudeTask == nil else { return }
-        guard let field = addressField, let url = page?.address, field.stringValue == syncedAddress else { return }
+        guard let field = addressField, let url = displayPage?.address, field.stringValue == syncedAddress else { return }
         field.stringValue = AddressInput.full(url)
         syncedAddress = field.stringValue
         DispatchQueue.main.async { field.currentEditor()?.selectAll(nil) }
@@ -1433,8 +1434,9 @@ final class AppController: NSObject, NSApplicationDelegate {
             return
         }
         addressField?.isEditable = false
-        let drawn = shown.address.map(AddressInput.display) ?? ""
-        if addressField?.currentEditor() == nil || addressField?.stringValue != drawn {
+        let selected = addressField?.currentEditor() != nil
+        let drawn = shown.address.map(selected ? AddressInput.full : AddressInput.display) ?? ""
+        if !selected || addressField?.stringValue != drawn {
             addressField?.stringValue = drawn
             syncedAddress = drawn
         }

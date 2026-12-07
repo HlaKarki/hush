@@ -262,6 +262,9 @@ final class AddressField: NSTextField {
     var onFocus: (() -> Void)?
     var onEditing: ((Bool) -> Void)?
 
+    // AppKit refuses focus to a field that isn't editable, and Claude's page keeps the address read only, so a click there could never select it for a copy.
+    override var acceptsFirstResponder: Bool { isSelectable }
+
     // AppKit won't truncate a scrolling cell, so the field truncates at rest and scrolls to follow the caret only while edited.
     func rest() {
         lineBreakMode = .byTruncatingTail

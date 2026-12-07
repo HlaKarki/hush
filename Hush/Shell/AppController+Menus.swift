@@ -30,6 +30,7 @@ extension AppController {
         case #selector(stopLoading(_:)): shown?.isLoading ?? false
         case #selector(goBack(_:)): shown?.canGoBack ?? false
         case #selector(goForward(_:)): shown?.canGoForward ?? false
+        case #selector(copyURL(_:)), #selector(copyMarkdownURL(_:)): shown?.url != nil
         case #selector(closeActiveTab(_:)), #selector(openLocation(_:)), #selector(newTab(_:)): true
         case #selector(findInPage(_:)), #selector(findNext(_:)), #selector(findPrevious(_:)),
              #selector(printPage(_:)), #selector(savePage(_:)),

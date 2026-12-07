@@ -49,24 +49,39 @@ extension AppController {
         return agent.unread ? .unread : nil
     }
 
+    // A Claude row in the sidebar stands for its chat when it has one, so it shows that chat's menu, and its page items act on the row's own task.
+    func claudeRowMenu(_ task: String) -> NSMenu? {
+        guard let live = agents.live[task] else { return nil }
+        let chat = live.run.flatMap { runs.run($0) == nil ? nil : $0 }
+        return historyMenu(chat ?? task, task: task)
+    }
+
     // A chat that can't take an action hides it, since a dim item would say the action exists.
-    func historyMenu(_ name: String) -> NSMenu? {
+    func historyMenu(_ name: String, task picked: String? = nil) -> NSMenu? {
         guard let agent = historyRows().first(where: { $0.name == name }) else { return nil }
         let menu = NSMenu()
         if agent.run == nil || agent.run?.hasTask == true {
-            menu.addItem(ClosureItem(agent.shown ? "Back to your tab" : "Show Claude's page") { [weak self] in
-                guard let self, let task = agentTask(name) else { return }
-                if agent.shown { return leaveClaudePage() }
+            let task = { [weak self] in picked ?? self?.agentTask(name) }
+            let shown = picked.map { claudeTask == $0 } ?? agent.shown
+            menu.addItem(ClosureItem(shown ? "Back to your tab" : "Show Claude's page") { [weak self] in
+                guard let self, let task = task() else { return }
+                if shown { return leaveClaudePage() }
                 // The row's page item leaves the chat panel where the user has it, so a repeat can run behind another chat.
                 showClaudePage(task: task, panel: false)
             })
-            let pause = switch agent.ask {
+            let live = task().flatMap { agents.live[$0] }
+            // Claude's page is a page like a tab's, so its link copies and opens the way a tab row's does.
+            if let url = live.flatMap({ ($0.window.shown ?? $0.window.pages.last)?.url }) {
+                menu.addItem(ClosureItem("Copy Link") { [weak self] in self?.copy(url: url.absoluteString) })
+                menu.addItem(ClosureItem("Open in New Tab") { [weak self] in self?.openInNewTab(url.absoluteString) })
+            }
+            let pause = switch live.map({ $0.ask?.kind }) ?? agent.ask {
             case .handoff: "Done"
             case .approval: "Reject"
-            case nil: agent.paused ? "Hand Back" : "Pause"
+            case nil: (live.map { $0.paused != nil } ?? agent.paused) ? "Hand Back" : "Pause"
             }
             menu.addItem(ClosureItem(pause) { [weak self] in
-                guard let self, let task = agentTask(name) else { return }
+                guard let self, let task = task() else { return }
                 agents.togglePause(task)
             })
         }

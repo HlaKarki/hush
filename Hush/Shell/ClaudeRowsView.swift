@@ -15,6 +15,7 @@ final class ClaudeRowsView: NSView {
     private(set) weak var lit: TabRowView?
     private var press: TabRowView?
     var onPick: ((String) -> Void)?
+    var menuFor: ((String) -> NSMenu?)?
 
     var height: CGFloat {
         guard !items.isEmpty else { return 0 }
@@ -53,6 +54,7 @@ final class ClaudeRowsView: NSView {
                     onPick?(item.task)
                     return true
                 }
+                made.menuProvider = { [weak self] in self?.menuFor?(item.task) }
                 addSubview(made)
                 rows[item.task] = made
                 let dot = Dot()

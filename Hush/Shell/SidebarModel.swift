@@ -208,4 +208,5 @@ protocol SidebarActions: AnyObject {
     func setHome(_ id: String)
     func media(_ command: MediaCommand)
     func toggleClaudePage(_ name: String)
+    func claudeRowMenu(_ task: String) -> NSMenu?
 }

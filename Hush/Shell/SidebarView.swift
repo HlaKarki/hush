@@ -86,6 +86,7 @@ final class SidebarView: NSView {
         spaceBar.sidebar = self
         mediaBar.onCommand = { [weak self] in self?.actions?.media($0) }
         claudeRows.onPick = { [weak self] in self?.actions?.toggleClaudePage($0) }
+        claudeRows.menuFor = { [weak self] in self?.actions?.claudeRowMenu($0) }
         downloadsPanel.onAction = { [weak self] id, action in self?.actions?.downloadAction(id, action) }
         scroll.sidebar = self
     }

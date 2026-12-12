@@ -10,8 +10,9 @@ import { center } from "../lib/sidebar";
 // sidebar, command bar, pins and folders of a main window, and a quiet Private label at the top of its sidebar. Each Space starts
 // empty. Its cookies stay out of the Space and are gone once the last private window closes, its pages leave no history,
 // a link it opens in a new tab becomes a tab in the same window, and the page menu opens a link in a private window.
-// It has no Ask Claude, no lending and no agent task, and Claude's tabs_list never lists its tabs. Nothing it holds reaches
-// tabs.json, so a pin and a folder made in it are gone after it closes and the file is byte-identical. Its loads, pop-ups,
+// It has no Ask Claude, no lending and no agent task, and Claude's tabs_list never lists its open tabs. It lists the Space's real
+// favorites, pins and folders and loads none until clicked, then at each one's home, signed out. Browsing in it leaves tabs.json
+// byte-identical, and only an explicit edit (pin, rename, unpin) changes the shared list in both windows. Its loads, pop-ups,
 // dialogs, downloads and self-closes log with "a private page" where a tab's lines name the host and the file.
 const fixtures = serveFixtures();
 const port = new URL(fixtures.url("/")).port;
@@ -113,39 +114,131 @@ test("the command bar opens in the private window, and a new tab link becomes a 
   expect(open(s)).toHaveLength(1);
 });
 
-test("a pin and a folder made in a private window are gone after it closes, tabs.json is byte-identical, and Claude lists none of its tabs", async () => {
-  const win = lastPrivate(await hush.state()).i;
-  const w = hush.window(win);
-  const before = savedTabs();
+test("a private window lists the Space's pins, favorites and folders without loading them, and an explicit edit in either window changes the shared list", async () => {
+  const row = (s: any, title: string) => s.sidebar.rows.find((r: any) => r.title === title);
+  const saved = async (text: string) => {
+    for (let i = 0; i < 100 && !savedTabs().toString().includes(text); i++) await new Promise(r => setTimeout(r, 100));
+    expect(savedTabs().toString()).toContain(text);
+  };
+  const quiet = () => new Promise(r => setTimeout(r, 1500));
   let s = await hush.state();
-  const jar = s.windows[win].sidebar.rows.find((r: any) => r.title === "Jar crumb=1");
-  await w.menu(...center(jar.frame), "Pin Tab");
-  s = await hush.waitFor("a pinned tab in the private window", s => s.windows[win].tabs.general.pinned.length === 1);
-  await w.menu(...center(s.windows[win].sidebar.rows.find((r: any) => r.title === "Jar crumb=1").frame), "New Folder");
-  s = await hush.waitFor("the folder's name field", s => s.windows[win].sidebar.folders[0]?.renaming);
-  await w.type("Secret");
-  await w.key("return");
-  s = await hush.waitFor("the folder named", s => s.windows[win].tabs.general.folders[0]?.name === "Secret");
-  expect(open(s)).toHaveLength(1);
-  expect(s.tabs.general.pinned).toEqual([]);
+  // The window from the tests above holds a baked jar, and the next window shares its profile until the last one closes.
+  await closeWindow(lastPrivate(s).i);
+  expect(hush.log()).toContain("private profile dropped for");
+  s = await hush.state();
+  await hush.menu(...center(row(s, "Jar empty").frame), "Pin Tab");
+  s = await hush.waitFor("the jar tab pinned", s => s.tabs.general.pinned.length === 1);
+  const jar = s.tabs.general.pinned[0];
+  await hush.newTab(fixtures.url("/second"));
+  s = await hush.waitFor("Second open", s => s.page?.title === "Second" && !s.page.loading);
+  await hush.menu(...center(row(s, "Second").frame), "Add to Favorites");
+  s = await hush.waitFor("Second a favorite", s => s.sidebar.favorites.length === 1);
+  const second = s.sidebar.favorites[0].id;
+  await hush.menu(...center(row(s, "Jar empty").frame), "New Folder");
+  await hush.waitFor("the folder's name field", s => s.sidebar.folders[0]?.renaming);
+  await hush.type("Shelf");
+  await hush.key("return");
+  s = await hush.waitFor("the folder named", s => s.tabs.general.folders[0]?.name === "Shelf");
+  const folder = s.tabs.general.folders[0].id;
+  await saved("Shelf");
 
+  const pages = (await hush.state()).counts.pages;
+  const win = await newPrivate();
+  const w = hush.window(win);
+  s = await hush.state();
+  const mine = s.windows[win];
+  expect(mine.tabs.general.pinned.map((t: any) => t.id)).toEqual([jar.id]);
+  expect(mine.tabs.general.favorites.map((t: any) => t.id)).toEqual([second]);
+  expect(mine.tabs.general.folders.map((f: any) => f.name)).toEqual(["Shelf"]);
+  expect(mine.tabs.general.open).toEqual([]);
+  expect(mine.tabs.general.active).toBeNull();
+  expect(mine.emptyCard.shown).toBe(true);
+  expect(mine.page).toBeNull();
+  expect(mine.tabs.general.pinned[0].loaded).toBe(false);
+  expect(mine.sidebar.favorites.map((t: any) => t.id)).toEqual([second]);
+  expect(s.counts.pages).toBe(pages);
+  await w.capture("private-shared-pins");
+
+  // A pin opens at its home on the private profile, so the main window's entry and jar stay as they were.
+  const before = savedTabs();
+  await quiet();
+  await w.click(...center(row(mine, "Jar empty").frame));
+  s = await hush.waitFor("the pin's home in private", s => s.windows[win].page?.title === "Jar empty" && !s.windows[win].page.loading);
+  expect(s.windows[win].tabs.general.pinned[0].loaded).toBe(true);
+  await load(win, fixtures.url("/bake"), "Baked");
+  const baked = (await hush.state()).windows[win].tabs.general.open[0];
+  await w.click(...center(row((await hush.state()).windows[win], "Jar empty").frame));
+  await hush.waitFor("the pin shown again", s => s.windows[win].page?.title === "Jar empty");
+  await w.key("r", "cmd");
+  await hush.waitFor("the private jar holds its cookie", s => s.windows[win].page?.title === "Jar crumb=1" && !s.windows[win].page.loading);
+  await quiet();
+  expect(savedTabs().equals(before)).toBe(true);
+  s = await hush.state();
+  expect(s.tabs.general.pinned[0]).toMatchObject({ id: jar.id, url: jar.url, title: jar.title });
+  await hush.click(...center(row(s, "Jar empty").frame));
+  await hush.key("r", "cmd");
+  await hush.waitFor("the main jar still empty", s => s.page?.title === "Jar empty" && !s.page.loading);
+
+  // Pinning a private open tab is an explicit edit, so the main window and tabs.json get it at the page it is on.
+  s = await hush.state();
+  await w.menu(...center(row(s.windows[win], "Baked").frame), "Pin Tab");
+  s = await hush.waitFor("the pin in the main window", s => s.tabs.general.pinned.some((t: any) => t.id === baked.id));
+  expect(s.tabs.general.pinned.find((t: any) => t.id === baked.id)).toMatchObject({ url: fixtures.url("/bake"), home: fixtures.url("/bake") });
+  await saved(fixtures.url("/bake"));
+  await hush.menu(...center(s.sidebar.folders[0].frame), "Rename Folder");
+  await hush.waitFor("the folder's name field", s => s.sidebar.folders[0]?.renaming);
+  await hush.type("Renamed");
+  await hush.key("return");
+  s = await hush.waitFor("the folder renamed in private", s => s.windows[win].tabs.general.folders[0]?.name === "Renamed");
+  expect(s.tabs.general.folders[0].name).toBe("Renamed");
+  await load(win, fixtures.url("/third"), "Third");
+
+  // Claude's list shows the shared pins and none of the private open tabs.
   const listed = await mcp.tool("tabs_list", {});
   expect(listed.isError).toBe(false);
-  for (const leak of ["Secret", fixtures.url("/third"), "Third", "Baked", "crumb=1"]) expect(listed.text).not.toContain(leak);
+  expect(listed.text).toContain(fixtures.url("/bake"));
+  expect(listed.text).toContain("Renamed");
+  for (const leak of [fixtures.url("/third"), "Third"]) expect(listed.text).not.toContain(leak);
 
-  await new Promise(r => setTimeout(r, 1500));
-  expect(savedTabs().equals(before)).toBe(true);
-
-  await closeWindow(win);
-  expect(savedTabs().equals(before)).toBe(true);
-  expect(hush.log()).toContain("private profile dropped for");
-  await newPrivate();
+  // Unpinning in the main window removes the entry from private and closes its page there.
   s = await hush.state();
-  const again = lastPrivate(s);
-  expect(again.tabs.general.open).toEqual([]);
-  expect(again.tabs.general.pinned).toEqual([]);
-  expect(again.tabs.general.folders).toEqual([]);
-  await closeWindow(again.i);
+  const held = s.counts.pages;
+  await hush.menu(...center(row(s, "Jar empty").frame), "Unpin Tab");
+  s = await hush.waitFor("the jar entry gone from private", s => !s.windows[win].tabs.general.pinned.some((t: any) => t.id === jar.id));
+  expect(s.windows[win].tabs.general.pinned.map((t: any) => t.id)).toEqual([baked.id]);
+  expect(s.counts.pages).toBe(held - 1);
+  expect(s.tabs.general.open.some((t: any) => t.id === jar.id)).toBe(true);
+
+  // Closing the window writes nothing and leaves the shared entries where they are.
+  await quiet();
+  const kept = savedTabs();
+  await closeWindow(win);
+  await quiet();
+  expect(savedTabs().equals(kept)).toBe(true);
+  expect(hush.log()).toContain("private profile dropped for");
+  const again = await newPrivate();
+  s = await hush.state();
+  expect(s.windows[again].tabs.general.pinned.map((t: any) => t.id)).toEqual([baked.id]);
+  expect(s.windows[again].tabs.general.favorites.map((t: any) => t.id)).toEqual([second]);
+  expect(s.windows[again].tabs.general.folders.map((f: any) => f.name)).toEqual(["Renamed"]);
+  expect(s.windows[again].tabs.general.open).toEqual([]);
+  await closeWindow(again);
+
+  // The main window goes back to the one open tab the later tests expect.
+  s = await hush.state();
+  await hush.menu(...center(s.sidebar.folders[0].frame), "Delete Folder");
+  s = await hush.waitFor("the folder deleted", s => s.tabs.general.folders.length === 0);
+  await hush.menu(...center(s.sidebar.favorites[0].frame), "Remove from Favorites");
+  s = await hush.waitFor("Second pinned", s => s.tabs.general.pinned.some((t: any) => t.id === second));
+  await hush.menu(...center(row(s, "Second").frame), "Unpin Tab");
+  s = await hush.waitFor("Second open", s => s.tabs.general.open.some((t: any) => t.id === second));
+  await hush.menu(...center(row(s, "Second").frame), "Close Tab");
+  s = await hush.waitFor("Second closed", s => !s.tabs.general.open.some((t: any) => t.id === second));
+  await hush.menu(...center(row(s, "Baked").frame), "Unpin Tab");
+  s = await hush.waitFor("Baked open", s => s.tabs.general.open.some((t: any) => t.id === baked.id));
+  await hush.menu(...center(row(s, "Baked").frame), "Close Tab");
+  s = await hush.waitFor("one open tab", s => open(s).length === 1 && s.tabs.general.pinned.length === 0);
+  expect(open(s)[0].id).toBe(jar.id);
 });
 
 test("closing every private window drops its cookies, and history keeps only the Space's pages", async () => {

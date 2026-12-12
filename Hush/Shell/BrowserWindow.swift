@@ -204,7 +204,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
             NotificationCenter.default.addObserver(forName: name, object: win, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    if name == NSWindow.didBecomeKeyNotification, let self { self.app.lastKeyed = self }
+                    if name == NSWindow.didBecomeKeyNotification, let self { self.app.lastKeyed = self; if self.isPrivate { self.app.lastPrivate = self } }
                     self?.settleFront()
                 }
             }

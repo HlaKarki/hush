@@ -5,7 +5,7 @@ extension AppController {
     var privateWindows: [BrowserWindow] { windows.filter(\.isPrivate) }
     var frontPrivate: BrowserWindow? {
         let key = browser.flatMap { $0.isPrivate ? $0 : nil }
-        return key ?? (lastKeyed?.isPrivate == true ? lastKeyed : nil) ?? privateWindows.last
+        return key ?? (lastKeyed?.isPrivate == true ? lastKeyed : nil) ?? lastPrivate.flatMap { $0.window != nil && windows.contains($0) ? $0 : nil } ?? privateWindows.last
     }
 
     @objc func newPrivateWindow(_ sender: Any?) {
@@ -50,10 +50,10 @@ extension AppController {
         for popup in popups where popup.home.map({ home in closed.spaceTabs.values.contains { $0.browser === home } }) == true {
             popup.window.close()
         }
+        if testing, let key = lastBrowser.window as? HushWindow, (NSApp as? HushApplication)?.testKeyWindow === closed.window { standInKey(key) }
         guard closed.isPrivate, privateWindows.isEmpty else { return }
         for folder in Array(engine.privateProfiles.keys) { engine.dropPrivateProfile(folder) }
         privateDownloads = DownloadList()
-        if testing, NSApp.keyWindow == nil || NSApp.keyWindow === closed.window, let key = lastBrowser.window as? HushWindow { standInKey(key) }
     }
 }
 

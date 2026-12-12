@@ -172,10 +172,13 @@ test("a load to a port nothing listens on notes its failure with the error's dom
 
 test("a private window's load that redirects to another host has its steps and names no host", async () => {
   await hush.key("N", "cmd", "shift");
-  await hush.waitFor("a private window with its field focused", s => s.little.at(-1)?.private && s.little.at(-1).fieldFocused);
+  const s = await hush.waitFor("a private window", s => s.windows.at(-1)?.kind === "private");
+  const win = s.windows.length - 1;
+  await hush.window(win).key("t", "cmd");
+  await hush.waitFor("the private command bar", s => s.windows[win].commandBar.inField);
   const before = await lastLoad();
-  await hush.little().type(at("/across-quick", "localhost"));
-  await hush.little().key("return");
+  await hush.window(win).type(at("/across-quick", "localhost"));
+  await hush.window(win).key("return");
   const steps = await nextLoad(before, "the private page");
   expect(steps.map(e => e.step).filter(name => name !== "paint")).toEqual(["start", "commit", "finish"]);
   expect(step(steps, "start").place).toBe("private");

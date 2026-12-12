@@ -10,7 +10,7 @@ import { center } from "../lib/sidebar";
 // Cmd+O or a click on Open moves the page with its history into the Space as a new open tab after the others, and Cmd+W drops it. The chevron opens the
 // page fresh in another Space, and Always Open gives the page's site to one Space and opens it there. Copy URL shows
 // its toast in the Little window, as does Cmd+Q's ask for a second press, and Cmd+P shows the print preview over the Little page. A main window closed while a
-// Little window stays up comes back on a Dock click or Cmd+N. A quit keeps every Little window but a private one, and the next launch brings each back
+// Little window stays up comes back on a Dock click or Cmd+N. A quit keeps every Little window and never a private window, and the next launch brings each back
 // on its Space at its size with its page's history, scroll and typed text, or at its address after a kill.
 const fixtures = serveFixtures();
 const host = `127.0.0.1:${new URL(fixtures.url("/")).port}`;
@@ -254,7 +254,7 @@ test("a main window closed while a Little window stays up comes back on a Dock c
   await hush.waitFor("the Little window gone", s => s.little.length === 0);
 });
 
-test("a quit keeps each Little window but a private one, and the next launch brings each back with its page's history, scroll and typed text", async () => {
+test("a quit keeps each Little window and no private window, and the next launch brings each back with its page's history, scroll and typed text", async () => {
   let quit = await hush.quit();
   expectQuit(quit);
   hush.dropProfile();
@@ -299,11 +299,13 @@ test("a quit keeps each Little window but a private one, and the next launch bri
   await hush.waitFor("the download done", s => s.downloads.rows.some((d: any) => d.state === "done"), 15_000);
   expect((await hush.state()).little[2].url).toBeNull();
   await hush.key("n", "cmd", "shift");
-  await hush.waitFor("a private window", s => s.little.length === 4 && little(s).private && little(s).fieldFocused);
-  await hush.little().type(fixtures.url("/hello"));
-  await hush.little().key("return");
-  let s = await hush.waitFor("Hello in the private window", s => little(s).title === "Hello" && !little(s).loading);
-  expect(s.little.map((l: any) => l.frame.w)).toEqual([760, 760, 760, 760]);
+  await hush.waitFor("a private window", s => s.windows.length === 2 && s.windows[1].kind === "private");
+  await hush.window(1).key("t", "cmd");
+  await hush.waitFor("the private command bar", s => s.windows[1].commandBar.inField);
+  await hush.window(1).type(fixtures.url("/hello"));
+  await hush.window(1).key("return");
+  let s = await hush.waitFor("Hello in the private window", s => s.windows[1].page?.title === "Hello" && !s.windows[1].page.loading);
+  expect(s.little.map((l: any) => l.frame.w)).toEqual([760, 760, 760]);
 
   quit = await hush.quit();
   expectQuit(quit);
@@ -321,8 +323,8 @@ test("a quit keeps each Little window but a private one, and the next launch bri
   hush = await Hush.launch("littles", { dir: hush.dir, args });
   s = await hush.waitFor("both Little windows back as they were", s => s.little.length === 2
     && s.little[0].title?.startsWith("a y700 tlit h2") && s.little[1].title === "Third" && !s.little[1].loading);
-  expect(s.little.map((l: any) => [l.space, l.private, l.url])).toEqual([
-    ["general", false, fixtures.url("/keep-a")], ["campus", false, fixtures.url("/third")]]);
+  expect(s.little.map((l: any) => [l.space, l.url])).toEqual([["general", fixtures.url("/keep-a")], ["campus", fixtures.url("/third")]]);
+  expect(s.windows.map((w: any) => w.kind)).toEqual(["main"]);
   expect(s.little[0].frame).toMatchObject({ w: 700, h: 500 });
   expect(s.little[1].frame).toMatchObject({ w: 760, h: 620 });
   expect(s.window.key).toBe(false);

@@ -99,11 +99,11 @@ test("a staged build waits while the user is there, while a private window is op
 
   // A private window can't come back after the restart, so it holds the build.
   await hush.key("n", "cmd", "shift");
-  await hush.waitFor("a private window", s => s.little.length === 1 && s.little[0].private);
+  await hush.waitFor("a private window", s => s.windows.length === 2 && s.windows[1].kind === "private");
   expect(await say(away)).toBe("waiting: a private window is open");
   await say(there);
-  await hush.little().key("w", "cmd");
-  s = await hush.waitFor("no private window", s => s.little.length === 0);
+  await hush.window(1).key("w", "cmd", "shift");
+  s = await hush.waitFor("no private window", s => s.windows.length === 1);
 
   const card = s.sidebar.card;
   await hush.click(card.x + card.w / 2, card.y + card.h / 2);
@@ -154,7 +154,7 @@ test.skipIf(!signed)("with the user away the build goes in, and the next launch 
   let s = await hush.waitFor("the tabs and the Little window", s => s.page?.title === "Third" && titles(s).join() === "Second,Third"
     && s.little[0]?.title === "Little");
   expect(titles(s)).toEqual(["Second", "Third"]);
-  expect(s.little.map((l: any) => [l.space, l.private, l.url])).toEqual([["general", false, fixtures.url("/little")]]);
+  expect(s.little.map((l: any) => [l.space, l.url])).toEqual([["general", fixtures.url("/little")]]);
   expect(s.update).toEqual({ waiting: null, state: "none" });
   expect(hush.log()).toContain(`update: now on ${commit}`);
   expect(s.toast?.shown ?? false).toBe(false);
@@ -208,7 +208,7 @@ test.skipIf(!signed)("Restart to Update takes the build at once, and the user's 
   await hush.waitFor("the build to be seen", s => s.update.waiting === commit);
   // A private window holds an idle update back, and the user's own command goes ahead.
   await hush.key("n", "cmd", "shift");
-  await hush.waitFor("a private window", s => s.little.length === 2 && s.little[1].private);
+  await hush.waitFor("a private window", s => s.windows.length === 2 && s.windows[1].kind === "private");
   let s = await runRestart();
   for (let i = 0; i < 8 && !restart(s.commandBar.rows[s.commandBar.selected]); i++) {
     await hush.key("down");
@@ -221,7 +221,8 @@ test.skipIf(!signed)("Restart to Update takes the build at once, and the user's 
 
   hush = await Hush.launch("update", { dir, args, bundle: target });
   s = await hush.waitFor("the tabs and the Little window", s => s.tabs.general?.open.length === 2 && s.little[0]?.title === "Little");
-  expect(s.little.map((l: any) => l.private)).toEqual([false]);
+  expect(s.little).toHaveLength(1);
+  expect(s.windows.map((w: any) => w.kind)).toEqual(["main"]);
   staged = stage();
   await hush.waitFor("the build to be seen", s => s.update.waiting === commit);
   const quit = await hush.quit();

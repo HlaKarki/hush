@@ -825,9 +825,26 @@ public struct TabList: Codable, Equatable, Sendable {
         return copy
     }
 
+    // Every list edit asks this, so it compares in place instead of building two shared copies.
     public func sameShelf(as other: TabList) -> Bool {
-        let (a, b) = (shared, other.shared)
-        return a.favorites == b.favorites && a.shelf == b.shelf
+        favorites.count == other.favorites.count && zip(favorites, other.favorites).allSatisfy(Self.sameShared)
+            && Self.sameShared(shelf, other.shelf)
+    }
+
+    private static func sameShared(_ a: Tab, _ b: Tab) -> Bool {
+        a.id == b.id && a.name == b.name && a.home == b.home && a.homeTitle == b.homeTitle
+    }
+
+    private static func sameShared(_ a: [PinnedItem], _ b: [PinnedItem]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { x, y in
+            switch (x, y) {
+            case (.tab(let t), .tab(let u)): sameShared(t, u)
+            case (.folder(let f), .folder(let g)):
+                f.id == g.id && f.name == g.name && f.collapsed == g.collapsed && f.color == g.color && f.icon == g.icon
+                    && sameShared(f.items, g.items)
+            default: false
+            }
+        }
     }
 
     // Each kept tab keeps the page it is on here, and each new one opens at its home.

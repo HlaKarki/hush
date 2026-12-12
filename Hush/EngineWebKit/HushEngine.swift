@@ -302,7 +302,8 @@ final class HushEngine: NSObject {
     }
 
     func dropPrivateProfile(_ folder: String) {
-        guard privateProfiles.removeValue(forKey: folder) != nil else { return }
+        guard let dropped = privateProfiles.removeValue(forKey: folder) else { return }
+        dropped.cancelAll()
         Log.line("private profile dropped for \(folder)")
     }
 

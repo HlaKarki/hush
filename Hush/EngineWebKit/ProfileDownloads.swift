@@ -58,6 +58,16 @@ extension HushProfile {
         return true
     }
 
+    // The profile is about to be dropped, so the closures keep it alive until each cancel lands and its partial file is removed.
+    func cancelAll() {
+        onUserDownload = nil
+        for entry in downloads.values where entry.state == .running {
+            entry.item.cancel { _ in
+                DispatchQueue.main.async { self.end(entry, .cancelled) }
+            }
+        }
+    }
+
     private func end(_ entry: Download, _ state: DownloadList.State) {
         guard entry.state == .running else { return }
         entry.state = state

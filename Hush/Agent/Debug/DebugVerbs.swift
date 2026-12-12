@@ -359,6 +359,20 @@ extension AppController {
                 frame.size = NSSize(width: width, height: height)
                 window.setFrame(frame, display: true)
                 result = ["frame": Self.json(window.frame)]
+            case "debug.frameEnd":
+                // The test window stays offscreen, so this resizes it and records the frame the way the end of a user's drag would.
+                guard let kind = request.args["kind"]?.string, kind == "private" || kind == "little",
+                      let x = request.args["x"]?.number, let y = request.args["y"]?.number,
+                      let width = request.args["width"]?.number, let height = request.args["height"]?.number else {
+                    throw ControlFailure("bad_args", "args.kind must be private or little, and x, y, width and height numbers")
+                }
+                guard let window = kind == "private" ? privateWindows.last?.window : littles.last?.window else {
+                    throw ControlFailure("no_window", "no \(kind) window is open")
+                }
+                window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: width, height: height)), display: true)
+                let frame = NSRect(x: x, y: y, width: width, height: height)
+                if kind == "private" { rememberPrivateFrame(frame) } else { rememberLittleFrame(frame) }
+                result = ["frame": Self.json(window.frame)]
             case "debug.appearance":
                 let names: [String: NSAppearance.Name] = ["light": .aqua, "dark": .darkAqua]
                 let name = request.args["name"]?.string

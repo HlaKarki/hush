@@ -64,6 +64,7 @@ extension AppController {
             engine.makeBrowser(profile, window: window, id: id)
         }
         made.onChange = { [weak self] in self?.scheduleSave() }
+        made.window.onFrameSettled = { [weak self] in self?.rememberLittleFrame($0) }
         made.onOpen = { [weak self] in self?.moveLittle($0) }
         made.window.onKeyEquivalent = { [weak self, weak made] event in self?.quitKey(event, toast: made?.toast) ?? false }
         made.spaces = { [weak self] in self?.spaces.list ?? [] }
@@ -134,6 +135,11 @@ extension AppController {
 
     // Each further Little window steps down and right, so the one behind it still shows.
     func littleFrame() -> NSRect {
+        if let saved = tabsFile.littleFrame,
+           let frame = WindowPlacement.opening(saved: saved.rect, taken: littles.map(\.window.frame),
+                                               screens: NSScreen.screens.map(\.visibleFrame), minimum: LittleWindow.minimum) {
+            return frame
+        }
         let visible = (main.window?.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = LittleWindow.size
         let step = CGFloat(littles.count % 8) * 24

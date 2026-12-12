@@ -233,7 +233,8 @@ final class BrowserWindow: NSObject, SidebarSource {
         win.center()
         if isPrivate {
             win.appearance = NSAppearance(named: .darkAqua)
-            win.setFrame(app.nextPrivateFrame(size: win.frame.size), display: false)
+            win.setFrame(app.nextPrivateFrame(size: win.frame.size, minimum: win.minSize), display: false)
+            win.onFrameSettled = { [weak app] in app?.rememberPrivateFrame($0) }
         } else if let saved = tabsFile.window,
            let frame = WindowPlacement.frame(saved: saved.rect, screens: NSScreen.screens.map(\.visibleFrame), minimum: win.minSize) {
             win.setFrame(frame, display: false)

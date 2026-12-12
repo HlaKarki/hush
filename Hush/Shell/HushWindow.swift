@@ -43,7 +43,14 @@ final class HushWindow: NSWindow {
         if onScroll?(event) != true { view.scrollWheel(with: event) }
     }
 
+    // Fires once after a click on the title bar or an edge ends with the window moved or resized, and never in a test window that sits offscreen.
+    var onFrameSettled: ((NSRect) -> Void)?
+
     override func sendEvent(_ event: NSEvent) {
+        let before = frame
+        defer {
+            if event.type == .leftMouseDown, frame != before, !placeOffscreen, !styleMask.contains(.fullScreen) { onFrameSettled?(frame) }
+        }
         switch event.type {
         case .keyDown:
             keyDownFlags = event.modifierFlags

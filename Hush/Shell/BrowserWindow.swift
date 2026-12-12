@@ -22,6 +22,7 @@ final class BrowserWindow: NSObject, SidebarSource {
     }
 
     var isPrivate: Bool { kind == .private }
+    var isOpen: Bool { app.windows.contains(self) }
     static let privateTint = NSColor(calibratedRed: 0.36, green: 0.34, blue: 0.44, alpha: 1)
 
     var engine: HushEngine { app.engine }
@@ -39,7 +40,6 @@ final class BrowserWindow: NSObject, SidebarSource {
     }
     var favoriteOrder: [String] { app.tabsFile.favorites ?? [] }
 
-    // A private window reads each Space's shared part and never holds the saved list itself.
     func savedList(of space: String) -> TabList? { isPrivate ? app.sharedList(of: space) : app.tabsFile.spaces[space] }
 
     func logged(_ name: @autoclosure () -> String) -> String { isPrivate ? "a private page" : name() }

@@ -591,7 +591,7 @@ extension BrowserWindow {
         let sibling = spaces.find(space.id)?.profile.map { engine.profiles[$0] === source.browser.profile } ?? false
         var target = spaceTabs[space.id]
         if target == nil, sibling || isPrivate { target = try? await tabs(for: space, startTab: false) }
-        if target == nil, isPrivate { return }
+        if target == nil || !isOpen, isPrivate { return }
         let kept = sibling && target != nil ? source.handOver(moving.map(\.id)) : [:]
         if let target {
             target.edit(place)
@@ -602,10 +602,10 @@ extension BrowserWindow {
             if follow, let shown { target.select(shown) }
             if !kept.isEmpty { Log.line("\(kept.count) of \(moving.count) moved tabs kept their pages in \(space.id)") }
         } else {
-            var list = app.tabsFile.spaces[space.id] ?? TabList()
-            place(&list)
-            if follow { list.active = shown }
-            app.tabsFile.spaces[space.id] = list
+            editSaved(space.id) {
+                place(&$0)
+                if follow { $0.active = shown }
+            }
         }
         endLends(moving.map(\.id), in: source)
         if follow { await activate(space) }
@@ -621,7 +621,7 @@ extension BrowserWindow {
         guard let home = favoriteHome(id) ?? current.flatMap({ $0.list.tab(id) == nil ? nil : $0.space }) else { return }
         if isPrivate, spaceTabs[home.id] == nil {
             Task { [weak self] in
-                guard (try? await self?.tabs(for: home, startTab: false)) != nil else { return }
+                guard (try? await self?.tabs(for: home, startTab: false)) != nil, self?.isOpen == true else { return }
                 self?.placeFavorite(id, at: index)
             }
             return
@@ -665,7 +665,7 @@ extension BrowserWindow {
         guard spaceID != source.space.id, let space = spaces.find(spaceID), let tab = source.list.tab(id) else { return }
         if isPrivate, spaceTabs[spaceID] == nil {
             Task { [weak self, weak source] in
-                guard let source, (try? await self?.tabs(for: space, startTab: false)) != nil else { return }
+                guard let source, (try? await self?.tabs(for: space, startTab: false)) != nil, self?.isOpen == true else { return }
                 self?.moveFavorite(id, from: source, toSpace: spaceID)
             }
             return

@@ -26,6 +26,8 @@ extension BrowserWindow {
 
     func open(_ space: Space, startTab: Bool, meanwhile: (() async -> Void)?) async throws -> SpaceTabs {
         let regular = try await spaces.profile(for: space)
+        // The last private window's close drops every private profile, so a load that outlives its window must not make a new one.
+        guard isOpen else { throw CancellationError() }
         let profile = isPrivate ? try await engine.privateProfile(of: regular) : regular
         // Every Space's page shows in this window, so a browser on that window would take the pages of the others on its profile.
         let home = HomeWindow(frame: window?.frame ?? AppController.firstFrame)

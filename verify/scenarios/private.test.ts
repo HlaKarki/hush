@@ -98,7 +98,7 @@ test("the command bar opens in the private window, and a new tab link becomes a 
   let s = await hush.waitFor("the private command bar", s => s.windows[win].commandBar.shown && s.windows[win].commandBar.inField);
   expect(s.windows[0].commandBar.shown).toBe(false);
   await w.type("quillask words");
-  await hush.waitFor("the typed row", s => s.windows[win].commandBar.rows.some((r: any) => r.title === "quillask words"));
+  s = await hush.waitFor("the typed row", s => s.windows[win].commandBar.rows.some((r: any) => r.title === "quillask words"));
   expect(s.windows[win].commandBar.rows.filter((r: any) => r.kind === "ask" || r.kind === "script")).toEqual([]);
   await w.capture("private-command-bar");
   await w.key("escape");

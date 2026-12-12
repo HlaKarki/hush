@@ -198,9 +198,9 @@ extension AppController {
             gate.timer = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(wait))
                 guard !Task.isCancelled else { return }
-                self?.answerAsk(nil)
+                self?.main.answerAsk(nil)
             }
-            askChanged(fresh: true)
+            main.askChanged(fresh: true)
             notifier.post(edit: space.name, lines: ask.lines.map(\.text))
         }
         notifier.withdrawEdit()

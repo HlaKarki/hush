@@ -6,7 +6,7 @@ extension BrowserWindow {
         guard let bar = commandBar, current != nil else { return }
         // The bar takes the keys, so an open downloads panel or history dropdown would leave Escape with two things to close.
         shell?.sidebar.showDownloads(false)
-        app.closeHistory(focus: false)
+        closeHistory(focus: false)
         if bar.isHidden {
             bar.reset()
             listBarCommands()
@@ -60,7 +60,7 @@ extension BrowserWindow {
         guard let bar = commandBar, let browser = current?.browser else { return }
         // The chat's bar picks one of this Space's tabs, so it asks the engine for nothing.
         if barJob == .chat {
-            bar.show(app.chatTabGroup().map { CommandRows.pick(text: text, from: $0, detail: "Add to chat") } ?? [], for: text)
+            bar.show(chatTabGroup().map { CommandRows.pick(text: text, from: $0, detail: "Add to chat") } ?? [], for: text)
             bar.answered = text
             return
         }
@@ -120,7 +120,7 @@ extension BrowserWindow {
     // Most recent first, leaving out the tab already showing, or the split's own tabs when the bar adds to Split View.
     func recentTabGroup() -> TabGroup? {
         guard let current else { return nil }
-        return app.tabGroup(skipping: Set(splitAnchor.map { current.list.split(of: $0) ?? [$0] } ?? [front?.id].compactMap { $0 }))
+        return tabGroup(skipping: Set(splitAnchor.map { current.list.split(of: $0) ?? [$0] } ?? [front?.id].compactMap { $0 }))
     }
 
     // A removed row forgets its page, so the page's other rows go too and none of them comes back on the next keystroke.
@@ -287,12 +287,12 @@ extension BrowserWindow {
         if chat {
             // The bar lists tabs alone, so typed text that matched none adds nothing.
             guard row != nil, case .tab(_, let id) = action else { return }
-            return app.addToChat(tabs: [id])
+            return addToChat(tabs: [id])
         }
-        if case .ask(let job) = action { return app.ask(job) }
+        if case .ask(let job) = action { return ask(job) }
         if case .script(let id) = action {
             guard let script = runs.savedScripts.first(where: { $0.id == id }) else { return NSSound.beep() }
-            return app.replay(id, in: script.space)
+            return replay(id, in: script.space)
         }
         if let anchor, let current, current.list.tab(anchor) != nil {
             return addToSplit(action, anchor: anchor, in: current)

@@ -101,19 +101,6 @@ final class AppController: NSObject, NSApplicationDelegate {
         ]
         return made.filter(\.1).map(\.0)
     }
-    var openPanels: Set<String> = []
-    var keptPanels: [String: AnswerCard.Kept] = [:]
-    // The tabs a chat's read woke, until the user shows one or its turn ends.
-    let readWoke = NSHashTable<HushPage>.weakObjects()
-    // The tabs a read gave their first page, each with the address and title it had before, so the turn's end can put it back.
-    var readMade: [String: FirstPage] = [:]
-
-    struct FirstPage {
-        let url: String
-        let title: String
-        weak var page: HushPage?
-    }
-    var loadWaits: [LoadWait] = []
     private(set) var zaps: Zaps!
     private(set) var boosts: Boosts!
     private(set) var sharedExtensions: SharedExtensions!
@@ -365,9 +352,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         agents.workingFor = options.workingFor
         agents.onChange = { [weak self] in
             self?.main.refreshSidebar()
-            self?.refreshPanel()
-            self?.refreshAskButton()
-            self?.refreshClaudePage()
+            self?.main.refreshPanel()
+            self?.main.refreshAskButton()
+            self?.main.refreshClaudePage()
             self?.main.refreshClaudeChrome()
         }
         agents.lends.onChange = { [weak self] in
@@ -380,21 +367,21 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func makeRuns() {
         runs = ClaudeRuns(root: supportDir.appending(path: "ask"), scripts: supportDir.appending(path: "scripts"),
                           recordings: supportDir.appending(path: "recordings"), file: supportDir.appending(path: "chats.json"), socket: supportDir.appending(path: "control.sock").path, paths: claudePaths, agents: agents)
-        openPanels = Set(runs.panels.keys)
-        keptPanels = runs.panels.mapValues { AnswerCard.Kept(draft: $0, scroll: nil) }
+        main.openPanels = Set(runs.panels.keys)
+        main.keptPanels = runs.panels.mapValues { AnswerCard.Kept(draft: $0, scroll: nil) }
         runs.onChange = { [weak self] in
             guard let self else { return }
-            dropStoppedAsk()
+            main.dropStoppedAsk()
             main.shell?.sidebar.showClaude(main.sidebarBuilder.claudeRows())
-            refreshPanel()
-            refreshAskButton()
+            main.refreshPanel()
+            main.refreshAskButton()
         }
-        runs.onFinish = { [weak self] run in self?.runFinished(run) }
-        runs.onTurnEnd = { [weak self] tabs in self?.leaveAsFound(tabs) }
+        runs.onFinish = { [weak self] run in self?.main.runFinished(run) }
+        runs.onTurnEnd = { [weak self] tabs in self?.main.leaveAsFound(tabs) }
     }
 
     private func wireAgents() {
-        agents.lends.onNeed = { [weak self] lend in await self?.wakeForRead(lend) ?? false }
+        agents.lends.onNeed = { [weak self] lend in await self?.main.wakeForRead(lend) ?? false }
         agents.lends.onToast = { [weak self] text, kind in self?.main.toast?.show(text, kind) }
         agents.lends.onAsk = { [weak self] lend, summary in
             guard let self, let run = lend.driver else { return }
@@ -408,7 +395,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if let ask { notifier.post(task: task, space: space, ask: ask) } else { notifier.withdraw(task: task) }
             // A chat the user reads right now takes the page beside it the moment its task needs the user.
-            if ask != nil { claudeNeeds(task: task) }
+            if ask != nil { main.claudeNeeds(task: task) }
         }
     }
 
@@ -459,7 +446,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         control?.stop()
         control = nil
         runs.stopAll()
-        keepPanels()
+        main.keepPanels()
         runs.keep()
         agents.suspendAll()
         engine.shutdown()
@@ -558,6 +545,21 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     static var isDefaultBrowser: Bool {
         DefaultBrowser.isSelf(opener: NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!), bundle: Bundle.main.bundleURL)
+    }
+
+    // A second press can come seconds after the first, so the ask and its note last long enough to notice, read and press.
+    static let quitAsk: TimeInterval = 4
+
+    // Cmd+Q sits next to Cmd+W and ends agent tasks and downloads, so the key asks for a second press the way Chrome's Warn Before Quitting does.
+    func quitKey(_ event: NSEvent, toast: Toast?) -> Bool {
+        guard event.type == .keyDown, event.charactersIgnoringModifiers?.lowercased() == "q",
+              event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, let toast else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now >= quitArmed else { return false }
+        quitArmed = now + Self.quitAsk
+        toast.show("Press ⌘Q again to quit", .note, seconds: Self.quitAsk)
+        Log.line("quit asks for a second press")
+        return true
     }
 
     @objc func showMainWindow(_ sender: Any?) {
@@ -768,7 +770,7 @@ extension AppController: HushEngineDelegate {
                 await main.activate(first, startTab: !fromLink)
                 ready = true
                 armArchive()
-                armRepeats()
+                main.armRepeats()
                 startControl()
                 let waiting = pendingURLs
                 pendingURLs = []

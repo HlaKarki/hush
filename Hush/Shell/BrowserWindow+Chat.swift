@@ -1,20 +1,20 @@
 import AppKit
 import HushCore
 
-extension AppController {
+extension BrowserWindow {
     // A chat in view needs no dot, and a banner helps only while the user is in another app or looking at another chat.
     func runFinished(_ run: ClaudeRuns.Run) {
         guard run.model.news else { return Log.line("run \(run.name) repeated with the same result, so it posts no banner") }
-        let inView = main.shell?.panelShown == true && main.answerCard?.run == run.name
+        let inView = shell?.panelShown == true && answerCard?.run == run.name
         runs.setUnread(run, !inView)
         if !inView || !NSApp.isActive {
-            notifier.post(run: run.name, failed: run.model.state == .failed, question: run.shownTitle, body: run.model.detail)
+            app.notifier.post(run: run.name, failed: run.model.state == .failed, question: run.shownTitle, body: run.model.detail)
         }
     }
 
     // The button carries one dot for a chat or task that needs the user, and an unread answer shows only in the title's dropdown.
     func refreshAskButton() {
-        guard let toolbar = main.shell?.toolbar else { return }
+        guard let toolbar = shell?.toolbar else { return }
         let rows = historyRows()
         let waiting = rows.filter { $0.group == .needsYou }.sorted { $0.used > $1.used }
         let fresh = runs.all.filter(\.unread).count
@@ -29,21 +29,21 @@ extension AppController {
         if working > 0 { lines.append(working == 1 ? "1 chat running" : "\(working) chats running") }
         if let first = agents.first { lines.append(agents.count == 1 ? "\(first.name) is working" : "\(agents.count) tasks working") }
         toolbar.showAsk(spins: working > 0 || !agents.isEmpty, waiting: !waiting.isEmpty, tip: lines.joined(separator: "\n"))
-        notifier.keepChats(Set(runs.all.map(\.name)))
+        app.notifier.keepChats(Set(runs.all.map(\.name)))
     }
 
     // The card shows the task's own page, so a click on its sidebar row or its banner puts the user on it beside the chat.
     // A page the user asked for takes the keyboard; an automatic open leaves it wherever the user was typing.
     // An automatic open is Claude's doing, so Ctrl+Tab counts the page only when the user went there.
     func showClaudePage(task name: String, focus: Bool = true, panel: Bool = true, byUser: Bool = true) {
-        guard let task = agents.live[name], let stage = main.stage else {
+        guard let task = agents.live[name], let stage = stage else {
             NSSound.beep()
             return
         }
         // A task already in the card keeps the page the user picked, so only a fresh open takes the newest.
-        if main.claudeTask == name, stage.showsClaudePage {
+        if claudeTask == name, stage.showsClaudePage {
             refreshClaudePage()
-            main.refreshClaudeChrome()
+            refreshClaudeChrome()
             if panel, let run = task.run, runs.run(run) != nil { openAnswer(run) }
             return
         }
@@ -54,18 +54,18 @@ extension AppController {
         let show = { [weak self] in
             guard let self, agents.live[name] === task else { return }
             // A page opened beside a chat leaves the user's keys where they were, so the card never takes their typing away.
-            let keep = focus ? nil : main.window?.firstResponder as? NSView
-            main.claudeTask = name
+            let keep = focus ? nil : window?.firstResponder as? NSView
+            claudeTask = name
             guard stage.showClaudePage(page, task: task.window, focus: focus) else {
-                main.claudeTask = nil
+                claudeTask = nil
                 claudeTaskChanged()
                 return
             }
-            if byUser { main.recentTabs.visit(Self.recentKey(task: name)) }
+            if byUser { recentTabs.visit(Self.recentKey(task: name)) }
             claudeTaskChanged()
-            if let keep, keep.window === main.window, main.window?.firstResponder !== keep { main.window?.makeFirstResponder(keep) }
+            if let keep, keep.window === window, window?.firstResponder !== keep { window?.makeFirstResponder(keep) }
         }
-        if panel, let run = task.run, runs.run(run) != nil, main.answerCard?.run != run || main.shell?.panelShown != true {
+        if panel, let run = task.run, runs.run(run) != nil, answerCard?.run != run || shell?.panelShown != true {
             openAnswer(run, then: show)
         } else {
             show()
@@ -74,24 +74,24 @@ extension AppController {
 
     // A debug click on Claude's page is the user's own, so the task pauses as a real click does.
     func claudeTouched(_ page: HushPage) {
-        guard let name = main.claudeTask, let task = agents.live[name], page === task.window.shown else { return }
+        guard let name = claudeTask, let task = agents.live[name], page === task.window.shown else { return }
         agents.touch(task)
     }
 
     // The tab's prompt and find bar wait under Claude's page, and come back when the user returns.
     func setClaudeChromeHidden(_ hidden: Bool) {
-        guard hidden != main.claudeChromeHidden else { return }
-        main.claudeChromeHidden = hidden
-        main.permissionPrompt?.setSuppressed(hidden)
-        main.cardDialog?.setCovered(hidden)
+        guard hidden != claudeChromeHidden else { return }
+        claudeChromeHidden = hidden
+        permissionPrompt?.setSuppressed(hidden)
+        cardDialog?.setCovered(hidden)
         if hidden {
-            main.findWasShown = main.findBar?.isHidden == false
-            main.findBar?.isHidden = true
+            findWasShown = findBar?.isHidden == false
+            findBar?.isHidden = true
         } else {
             placeAsk()
-            if main.findWasShown {
-                main.findBar?.isHidden = false
-                main.findWasShown = false
+            if findWasShown {
+                findBar?.isHidden = false
+                findWasShown = false
             }
         }
     }
@@ -100,8 +100,8 @@ extension AppController {
     // A caller that shows another tab next passes toTab false, so Ctrl+Tab's order never gets the tab the user didn't see.
     // The stage reports every page it lets go, so claudeTask clears first and its report only handles a task that ended on its own.
     func leaveClaudePage(toTab: Bool = true) {
-        guard let name = main.claudeTask else { return }
-        main.claudeTask = nil
+        guard let name = claudeTask else { return }
+        claudeTask = nil
         guard let task = agents.live[name] else { return }
         task.window.takeBack(wakeFor: agents.awakeFor)
         if toTab { claudePageLeft() }
@@ -110,47 +110,47 @@ extension AppController {
 
     // The stage let go of the page because its task ended or its last page closed, so the user's tab is back.
     func claudePageEnded() {
-        guard main.claudeTask != nil else { return }
-        main.claudeTask = nil
+        guard claudeTask != nil else { return }
+        claudeTask = nil
         claudePageLeft()
         claudeTaskChanged()
     }
 
     // The tab under Claude's page shows again, so Ctrl+Tab counts it as the place the user is now.
     func claudePageLeft() {
-        if let id = shownTab { main.recentTabs.visit(id) }
+        if let id = shownTab { recentTabs.visit(id) }
     }
 
     // Every change of the task whose page fills the card redraws the same five things, in this order.
     func claudeTaskChanged() {
-        setClaudeChromeHidden(main.claudeTask != nil)
+        setClaudeChromeHidden(claudeTask != nil)
         refreshClaudePage()
-        main.refreshClaudeChrome()
-        main.refreshSidebar()
+        refreshClaudeChrome()
+        refreshSidebar()
         refreshPanel()
     }
 
     func toggleClaudePage(_ name: String) {
-        if main.claudeTask == name { leaveClaudePage() } else { showClaudePage(task: name) }
+        if claudeTask == name { leaveClaudePage() } else { showClaudePage(task: name) }
     }
 
     // Only a chat the user reads in an open panel, in the window the user is in, takes the page on its own.
     func claudeNeeds(task name: String) {
-        guard let task = agents.live[name], let run = task.run, main.answerCard?.run == run, main.shell?.panelShown == true,
-              main.window?.isKeyWindow == true else { return }
+        guard let task = agents.live[name], let run = task.run, answerCard?.run == run, shell?.panelShown == true,
+              window?.isKeyWindow == true else { return }
         showClaudePage(task: name, focus: false, byUser: false)
     }
 
     // The strip reads the task's ask, pause and page, and the chat's Needs you card reads the ask alone.
     func refreshClaudePage() {
-        guard let stage = main.stage, let name = main.claudeTask, let task = agents.live[name], stage.showsClaudePage else { return }
+        guard let stage = stage, let name = claudeTask, let task = agents.live[name], stage.showsClaudePage else { return }
         let shown = task.window.shown ?? task.window.pages.last
         let page = shown.map { page -> ClaudePageBar.Info in
             let url = page.url
             let path = (url?.path() ?? "") + (url?.query().map { "?" + $0 } ?? "")
             let place = (url?.host() ?? "") + (path == "/" ? "" : path)
             let ask = task.ask
-            let inChat = main.shell?.panelShown == true && task.run != nil && main.answerCard?.run == task.run
+            let inChat = shell?.panelShown == true && task.run != nil && answerCard?.run == task.run
             return ClaudePageBar.Info(needsYou: ask != nil,
                                       kind: ask.map { $0.kind == .handoff ? .handoff : .approval },
                                       message: inChat ? nil : ask?.text,
@@ -171,20 +171,20 @@ extension AppController {
     }
 
     func claudePause() {
-        guard let name = main.claudeTask else { return }
+        guard let name = claudeTask else { return }
         agents.togglePause(name)
     }
 
     func claudeAnswer(yes: Bool) {
-        guard let name = main.claudeTask, let task = agents.live[name] else { return }
+        guard let name = claudeTask, let task = agents.live[name] else { return }
         agents.answer(task, yes: yes)
     }
 
     func claudePick(_ index: Int) {
-        guard let name = main.claudeTask, let task = agents.live[name], let stage = main.stage, task.window.pages.indices.contains(index) else { return }
+        guard let name = claudeTask, let task = agents.live[name], let stage = stage, task.window.pages.indices.contains(index) else { return }
         task.window.lend(task.window.pages[index], to: stage)
         refreshClaudePage()
-        main.refreshClaudeChrome()
+        refreshClaudeChrome()
     }
 
     // A run's row acts on the first task the run started.
@@ -192,16 +192,16 @@ extension AppController {
         runs.run(name) == nil ? name : runs.tasks(of: name).first?.record.name
     }
 
-    var shownTab: String? { main.page != nil ? main.front?.id : nil }
+    var shownTab: String? { page != nil ? front?.id : nil }
 
     var panelFocused: Bool {
-        guard let card = main.answerCard, let view = main.window?.firstResponder as? NSView else { return false }
+        guard let card = answerCard, let view = window?.firstResponder as? NSView else { return false }
         return view.isDescendant(of: card)
     }
 
     // A question is about the shown tab, so it goes to that tab's chat, and a running chat keeps it in the field for later.
     func ask(_ job: String) {
-        main.looseChat = nil
+        looseChat = nil
         if let run = runs.chat(forTab: shownTab) {
             if canFollowUp(run) {
                 followUp(run.name, text: job)
@@ -209,7 +209,7 @@ extension AppController {
             }
             if run.model.state == .running {
                 openPanel()
-                main.answerCard?.field.stringValue = job
+                answerCard?.field.stringValue = job
                 return
             }
         }
@@ -217,12 +217,12 @@ extension AppController {
     }
 
     func startChat(_ job: String) {
-        guard let current = main.current else { return }
-        main.looseChat = nil
+        guard let current = current else { return }
+        looseChat = nil
         let (lend, lent) = lendShown()
         // A favorite from another Space is read on its own profile, so its chat belongs to that Space.
-        let home = main.front?.tabs ?? current
-        let origin = main.front.flatMap { shown in
+        let home = front?.tabs ?? current
+        let origin = front.flatMap { shown in
             shown.tabs.list.tab(shown.id).map { ClaudeRuns.Origin(tab: shown.id, space: home.space.id, title: $0.label, site: URL(string: $0.url)?.host()) }
         }
         let reads = lendReads(runs.tabs(forTab: origin?.tab), in: home)
@@ -231,25 +231,25 @@ extension AppController {
     }
 
     func panelChat() -> ClaudeRuns.Run? {
-        main.looseChat.flatMap(runs.run) ?? runs.chat(forTab: shownTab)
+        looseChat.flatMap(runs.run) ?? runs.chat(forTab: shownTab)
     }
 
     var shownPanelKey: String {
         guard let id = shownTab else { return "" }
-        return main.front?.tabs.list.split(of: id)?.first ?? id
+        return front?.tabs.list.split(of: id)?.first ?? id
     }
 
     // Tab switches happen all day, so the panel shows or hides with no fade and its rows swap at once.
     func followPanel() {
-        guard let shell = main.shell else { return }
+        guard let shell = shell else { return }
         let key = shownPanelKey
-        guard key != main.panelKey else { return refreshPanel() }
+        guard key != panelKey else { return refreshPanel() }
         // The recording covers the page card, which now shows another tab.
         closeRecording()
-        if let old = main.panelKey, shell.panelShown, let card = main.answerCard { keptPanels[old] = card.kept }
-        main.panelKey = key
-        main.historyShown = false
-        guard openPanels.contains(key), let card = main.cardLater?.view else { return closeAnswer(byUser: false) }
+        if let old = panelKey, shell.panelShown, let card = answerCard { keptPanels[old] = card.kept }
+        panelKey = key
+        historyShown = false
+        guard openPanels.contains(key), let card = cardLater?.view else { return closeAnswer(byUser: false) }
         shell.showPanel(true)
         refreshPanel(opening: true)
         if let kept = keptPanels[key] { card.restore(kept) }
@@ -259,8 +259,8 @@ extension AppController {
     // Each tab keeps its panel across a restart, so the open ones go to chats.json with the question left in the field.
     // A closed tab's panel can't come back, so it stays out.
     func keepPanels() {
-        if let key = main.panelKey, main.shell?.panelShown == true, let card = main.answerCard { keptPanels[key] = card.kept }
-        let isOpen = { (key: String) in self.spaces.list.contains { self.main.tabList(of: $0.id)?.tab(key) != nil } }
+        if let key = panelKey, shell?.panelShown == true, let card = answerCard { keptPanels[key] = card.kept }
+        let isOpen = { (key: String) in self.spaces.list.contains { self.tabList(of: $0.id)?.tab(key) != nil } }
         let open = openPanels.filter(isOpen)
         runs.keepDrafts(where: isOpen)
         runs.setPanels(Dictionary(uniqueKeysWithValues: open.map { ($0, keptPanels[$0]?.draft ?? "") }))
@@ -273,42 +273,42 @@ extension AppController {
             refreshRecording()
             placeAsk()
         }
-        guard let card = main.answerCard, main.shell?.panelShown == true else { return }
+        guard let card = answerCard, shell?.panelShown == true else { return }
         // The sidebar redraws before the page swaps, so the panel keeps the tab the user is leaving until followPanel moves it.
-        guard main.panelKey == shownPanelKey else { return }
+        guard panelKey == shownPanelKey else { return }
         let focused = panelFocused
         let chat = panelChat()
         // The chat shows beside the dropdown, so a chat that ends there is read as soon as the panel shows it.
         if let chat, chat.unread {
             runs.setUnread(chat, false)
-            notifier.withdraw(run: chat.name)
+            app.notifier.withdraw(run: chat.name)
             refreshAskButton()
         }
         card.chipRow.show(chatChips())
         let rows = historyRows()
         // An empty dropdown takes the keys to the composer, or the hidden search field would keep them.
-        if rows.isEmpty, main.historyShown {
+        if rows.isEmpty, historyShown {
             closeHistory()
             return
         }
         // The title's dot is for a chat that needs the user, never for one that is only unread, which its row shows.
         let waiting = rows.filter { $0.name != chat?.name && $0.group == .needsYou }.count
-        card.showHistory(main.historyShown ? historyItems(rows) : [], menuFor: main.historyShown ? { [weak self] name in self?.historyMenu(name) } : nil,
-                         clearable: runs.all.contains { !$0.pinned && $0.model.state != .running }, open: main.historyShown, waiting: waiting,
+        card.showHistory(historyShown ? historyItems(rows) : [], menuFor: historyShown ? { [weak self] name in self?.historyMenu(name) } : nil,
+                         clearable: runs.all.contains { !$0.pinned && $0.model.state != .running }, open: historyShown, waiting: waiting,
                          fades: !opening)
         guard let run = chat else {
-            let tab = shownTab.flatMap { main.current?.list.tab($0) }
+            let tab = shownTab.flatMap { current?.list.tab($0) }
             return card.showEmpty(tab: shownTab, title: tab?.label, account: runs.accountModel, pick: runs.accountPick.model, effort: runs.accountPick.effort)
         }
         let could = card.canSend
         if card.run == run.name {
             card.update(run, row: runAgent(run), canSend: canFollowUp(run), account: runs.accountModel,
                         need: needsYouFor(run.name), pageLink: pageLinkFor(run.name), note: originNote(run))
-            if focused, !main.historyShown, card.canSend, !could { main.window?.makeFirstResponder(card.field) }
+            if focused, !historyShown, card.canSend, !could { window?.makeFirstResponder(card.field) }
         } else {
             card.show(run, row: runAgent(run), canSend: canFollowUp(run), account: runs.accountModel,
                       need: needsYouFor(run.name), pageLink: pageLinkFor(run.name), note: originNote(run))
-            if focused, !main.historyShown { main.window?.makeFirstResponder(card.canSend ? card.field : card.text) }
+            if focused, !historyShown { window?.makeFirstResponder(card.canSend ? card.field : card.text) }
         }
     }
 
@@ -316,35 +316,35 @@ extension AppController {
     func needsYouFor(_ name: String) -> NeedsYou? {
         guard let task = runs.tasks(of: name).first(where: { $0.ask != nil }), let ask = task.ask else { return nil }
         return NeedsYou(kind: ask.kind == .handoff ? .handoff : .approval, text: ask.text, frame: ask.frame,
-                        showPage: main.claudeTask != task.record.name)
+                        showPage: claudeTask != task.record.name)
     }
 
     // A running turn whose task the user can look at offers the way to it, until the card shows it.
     func pageLinkFor(_ name: String) -> Bool {
         guard let task = runs.tasks(of: name).first else { return false }
-        return main.claudeTask != task.record.name && !task.window.pages.isEmpty
+        return claudeTask != task.record.name && !task.window.pages.isEmpty
     }
 
     // Picked rows are what the user means to ask about, so with a pick the key adds them to the chat and never closes the panel.
     @objc func toggleAskPanel(_ sender: Any?) {
-        if let list = main.shell?.sidebar.list, list.selection.count > 1 {
+        if let list = shell?.sidebar.list, list.selection.count > 1 {
             let picked = list.selection
             list.dropPicks()
             return addToChat(tabs: picked)
         }
-        if main.shell?.panelShown == true { closeAnswer() } else { openPanel() }
+        if shell?.panelShown == true { closeAnswer() } else { openPanel() }
     }
 
     // Only this Space's tabs sit on the chat's profile, so a favorite shown from another Space takes none of them.
     var chatTakesTabs: Bool {
-        if main.guest == nil { return true }
+        if guest == nil { return true }
         toast?.show("A favorite from another Space can't take this Space's tabs", .note)
         return false
     }
 
     func addToChat(tabs ids: [String]) {
-        guard let current = main.current, main.appAsk?.showing == nil, chatTakesTabs else { return }
-        main.looseChat = nil
+        guard let current = current, appAsk?.showing == nil, chatTakesTabs else { return }
+        looseChat = nil
         // A chat that can take no more questions has no use for more tabs, so they start a new chat the way a question would.
         if let run = runs.chat(forTab: shownTab), !canFollowUp(run), run.model.state != .running { runs.setChat(nil, forTab: shownTab) }
         let new = ids.compactMap { id in
@@ -363,7 +363,7 @@ extension AppController {
     }
 
     func addChatTab() {
-        guard main.current != nil, chatTakesTabs else { return }
+        guard current != nil, chatTakesTabs else { return }
         if runs.tabs(forTab: shownTab).count + (shownTab == nil ? 0 : 1) >= ChatTabs.limit {
             toast?.show("A chat holds up to \(ChatTabs.limit) tabs", .note)
             return
@@ -373,12 +373,12 @@ extension AppController {
 
     func openBar(for job: BrowserWindow.BarJob, placeholder: String) {
         endPeek()
-        main.extensionPopups?.close("new tab")
-        let wasOpen = main.commandBar?.isHidden == false
-        main.barJob = job
-        main.commandBar?.field.placeholderString = placeholder
-        main.openCommandBar()
-        if wasOpen, let bar = main.commandBar { main.suggest(bar.field.stringValue, preventInline: true) }
+        extensionPopups?.close("new tab")
+        let wasOpen = commandBar?.isHidden == false
+        barJob = job
+        commandBar?.field.placeholderString = placeholder
+        openCommandBar()
+        if wasOpen, let bar = commandBar { suggest(bar.field.stringValue, preventInline: true) }
     }
 
     // Most recent first, leaving out the chat's own tab and the tabs it already holds.
@@ -387,21 +387,21 @@ extension AppController {
     }
 
     func tabGroup(skipping skip: Set<String>) -> TabGroup? {
-        guard let current = main.current, let shown = shownSpace else { return nil }
+        guard let current = current, let shown = shownSpace else { return nil }
         let ids = current.list.order.map(\.id).filter { !skip.contains($0) }
         let tabs = current.recent.order(of: ids, limit: ids.count).compactMap { current.list.tab($0) }
         return TabGroup(space: shown.id, name: shown.name, tabs: tabs)
     }
 
     var shownSpace: Space? {
-        guard let space = main.current?.space else { return nil }
+        guard let space = current?.space else { return nil }
         return spaces.list.first { $0.id == space.id } ?? space
     }
 
     // A closed tab can't be read, so its chip goes the next time the panel shows its chat.
     func chatChips() -> [ChipRow.Chip] {
-        guard main.looseChat == nil else { return [] }
-        let home = main.front?.tabs ?? main.current
+        guard looseChat == nil else { return [] }
+        let home = front?.tabs ?? current
         let held = runs.tabs(forTab: shownTab)
         let kept = ChatTabs.keeping(held, open: Set(held.map(\.tab).filter { home?.list.tab($0) != nil }))
         if kept != held { runs.setTabs(kept, forTab: shownTab) }
@@ -414,10 +414,10 @@ extension AppController {
     }
 
     @objc func toggleDownloads(_ sender: Any?) {
-        guard let shell = main.shell, main.appAsk?.showing == nil else { return }
+        guard let shell = shell, appAsk?.showing == nil else { return }
         if shell.sidebar.downloadsShown { return shell.sidebar.showDownloads(false) }
-        main.closeCommandBar()
-        main.extensionPopups?.close("downloads")
+        closeCommandBar()
+        extensionPopups?.close("downloads")
         // The panel lives in the sidebar, so a hidden sidebar slides out to show it.
         if !shell.sidebarShown { shell.peekSidebar(true) }
         shell.sidebar.showDownloads(true)
@@ -425,91 +425,91 @@ extension AppController {
 
     // The recording belongs to the chat the panel shows, so with the panel closed it opens the shown tab's chat first.
     @objc func toggleRecording(_ sender: Any?) {
-        if main.recordingView?.isHidden == false { return closeRecording() }
+        if recordingView?.isHidden == false { return closeRecording() }
         guard let name = recordingTarget() else { return NSSound.beep() }
-        if main.shell?.panelShown == true { return showRecording(name) }
+        if shell?.panelShown == true { return showRecording(name) }
         openAnswer(name) { [weak self] in self?.showRecording(name) }
     }
 
     func recordingTarget() -> String? {
-        let name = main.shell?.panelShown == true ? main.answerCard?.run : runs.chat(forTab: shownTab)?.name
+        let name = shell?.panelShown == true ? answerCard?.run : runs.chat(forTab: shownTab)?.name
         guard let run = name.flatMap(runs.run), !run.recording.frames.isEmpty else { return nil }
         return run.name
     }
 
     func showRecording(_ name: String) {
-        guard let run = runs.run(name), !run.recording.frames.isEmpty, let view = main.recordingLater?.view else { return NSSound.beep() }
+        guard let run = runs.run(name), !run.recording.frames.isEmpty, let view = recordingLater?.view else { return NSSound.beep() }
         view.show(run: name, frames: run.recording.frames, folder: run.recordings, at: run.recording.opening)
-        main.window?.makeFirstResponder(view.panel)
+        window?.makeFirstResponder(view.panel)
     }
 
     // The recording held the keys, so closing it hands them back to the page.
     func closeRecording() {
-        guard let view = main.recordingView, !view.isHidden else { return }
-        let focused = main.window?.firstResponder === view.panel
+        guard let view = recordingView, !view.isHidden else { return }
+        let focused = window?.firstResponder === view.panel
         view.hide()
         if focused { leavePanel() }
     }
 
     // A running chat adds frames as it goes, and the recording goes once the panel shows another chat or none.
     func refreshRecording() {
-        guard let view = main.recordingView, let name = view.run else { return }
-        guard main.shell?.panelShown == true, main.answerCard?.run == name, let run = runs.run(name) else { return closeRecording() }
+        guard let view = recordingView, let name = view.run else { return }
+        guard shell?.panelShown == true, answerCard?.run == name, let run = runs.run(name) else { return closeRecording() }
         view.update(frames: run.recording.frames)
     }
 
     func openPanel() {
-        guard let shell = main.shell, let card = main.cardLater?.view else { return }
+        guard let shell = shell, let card = cardLater?.view else { return }
         let opening = !shell.panelShown
-        main.historyShown = false
-        main.panelKey = shownPanelKey
+        historyShown = false
+        panelKey = shownPanelKey
         openPanels.insert(shownPanelKey)
         let slid = shell.showPanel(true, animated: opening)
         refreshPanel(opening: opening)
         if opening, !slid { card.fadeIn() }
         keepPanels()
         guard !card.isHidden else { return }
-        main.window?.makeFirstResponder(card.canSend ? card.field : card.text)
+        window?.makeFirstResponder(card.canSend ? card.field : card.text)
     }
 
     // Escape hands the keys back to the page and leaves the chat in view.
     func leavePanel() {
-        if main.page != nil {
-            main.focusPage()
-        } else if let field = main.addressField {
-            main.window?.makeFirstResponder(field)
+        if page != nil {
+            focusPage()
+        } else if let field = addressField {
+            window?.makeFirstResponder(field)
         }
     }
 
     // The title's chevron toggles the history, and a click outside, a chat opened or a tab left closes it.
     func toggleHistory() {
-        guard let card = main.answerCard, main.shell?.panelShown == true else { return }
-        if main.historyShown { return closeHistory() }
-        main.historyShown = true
+        guard let card = answerCard, shell?.panelShown == true else { return }
+        if historyShown { return closeHistory() }
+        historyShown = true
         refreshPanel()
         card.history.focus()
     }
 
     func closeHistory(focus: Bool = true) {
-        guard main.historyShown else { return }
-        main.historyShown = false
+        guard historyShown else { return }
+        historyShown = false
         refreshPanel()
-        guard focus, let card = main.answerCard else { return }
-        main.window?.makeFirstResponder(card.canSend ? card.field : card.text)
+        guard focus, let card = answerCard else { return }
+        window?.makeFirstResponder(card.canSend ? card.field : card.text)
     }
 
     // A click that isn't on the dropdown or its title closes it without taking focus from where the user clicked.
     func historyTakes(_ event: NSEvent) -> Bool {
-        guard let card = main.answerCard, main.historyShown, event.window === main.window else { return false }
+        guard let card = answerCard, historyShown, event.window === window else { return false }
         let point = card.convert(event.locationInWindow, from: nil)
         return card.history.frame.contains(point) || card.header.convert(card.header.bounds, to: card).contains(point)
     }
 
     func newChat() {
         runs.setChat(nil, forTab: shownTab)
-        main.looseChat = nil
-        main.historyShown = false
+        looseChat = nil
+        historyShown = false
         refreshPanel()
-        if let card = main.answerCard { main.window?.makeFirstResponder(card.field) }
+        if let card = answerCard { window?.makeFirstResponder(card.field) }
     }
 }

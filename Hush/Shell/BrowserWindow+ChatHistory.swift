@@ -1,20 +1,20 @@
 import AppKit
 import HushCore
 
-extension AppController {
+extension BrowserWindow {
     // A running run's row shows its task's page in the card, so a sign-in reaches the user in one click. Any other run row shows its conversation.
     // A row's click opens its chat, and a running chat brings its task's page into the card too.
     func agentClicked(_ name: String, fromHistory: Bool = false) {
-        if fromHistory { main.historyShown = false }
+        if fromHistory { historyShown = false }
         guard let run = runs.run(name) else {
             if fromHistory {
                 refreshPanel()
-                if let card = main.answerCard { main.window?.makeFirstResponder(card.canSend ? card.field : card.text) }
+                if let card = answerCard { window?.makeFirstResponder(card.canSend ? card.field : card.text) }
             }
             return toggleClaudePage(name)
         }
         // A running chat's row opens its page first and its chat after, so the chat keeps the keys; any other row opens the chat alone.
-        if run.model.state == .running, let task = agentTask(name), main.claudeTask != task {
+        if run.model.state == .running, let task = agentTask(name), claudeTask != task {
             showClaudePage(task: task, focus: false, panel: false)
         }
         openAnswer(name)
@@ -24,14 +24,14 @@ extension AppController {
     func historyRows() -> [SidebarAgent] {
         let tasks = agents.live.values.filter { task in task.run.flatMap(runs.run) == nil }.map { task in
             SidebarAgent(name: task.record.name, color: spaceColor(task.record.space), paused: task.paused != nil, ask: task.ask?.kind,
-                         shown: main.claudeTask == task.record.name, used: task.record.created, working: task.working)
+                         shown: claudeTask == task.record.name, used: task.record.created, working: task.working)
         }
         return runs.all.map { runAgent($0) } + tasks
     }
 
     // The dropdown's rows: a pinned chat under Pinned, the rest by the day it was last used, one mark each.
     func historyItems(_ rows: [SidebarAgent]) -> [ChatHistory.Item] {
-        let shown = main.answerCard?.run
+        let shown = answerCard?.run
         return rows.map { agent in
             ChatHistory.Item(name: agent.name, title: agent.run?.title ?? agent.name, used: agent.used, pinned: agent.run?.pinned ?? false,
                              mark: mark(for: agent, shown: shown), order: agent.group)
@@ -62,7 +62,7 @@ extension AppController {
         let menu = NSMenu()
         if agent.run == nil || agent.run?.hasTask == true {
             let task = { [weak self] in picked ?? self?.agentTask(name) }
-            let shown = picked.map { main.claudeTask == $0 } ?? agent.shown
+            let shown = picked.map { claudeTask == $0 } ?? agent.shown
             menu.addItem(ClosureItem(shown ? "Back to your tab" : "Show Claude's page") { [weak self] in
                 guard let self, let task = task() else { return }
                 if shown { return leaveClaudePage() }
@@ -72,8 +72,8 @@ extension AppController {
             let live = task().flatMap { agents.live[$0] }
             // Claude's page is a page like a tab's, so its link copies and opens the way a tab row's does.
             if let url = live.flatMap({ ($0.window.shown ?? $0.window.pages.last)?.url }) {
-                menu.addItem(ClosureItem("Copy Link") { [weak self] in self?.main.copy(url: url.absoluteString) })
-                menu.addItem(ClosureItem("Open in New Tab") { [weak self] in self?.main.openInNewTab(url.absoluteString) })
+                menu.addItem(ClosureItem("Copy Link") { [weak self] in self?.copy(url: url.absoluteString) })
+                menu.addItem(ClosureItem("Open in New Tab") { [weak self] in self?.openInNewTab(url.absoluteString) })
             }
             let pause = switch live.map({ $0.ask?.kind }) ?? agent.ask {
             case .handoff: "Done"
@@ -156,7 +156,7 @@ extension AppController {
 
     func askRename(_ name: String) {
         guard let run = runs.run(name) else { return }
-        main.showAsk(Ask(title: "Rename Chat", message: "The title shows in the panel and its banners. An empty name gives back the question.",
+        showAsk(Ask(title: "Rename Chat", message: "The title shows in the panel and its banners. An empty name gives back the question.",
                     field: .init(text: run.shownTitle), confirm: "Rename")) { [weak self] text in
             guard let text else { return }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -176,9 +176,9 @@ extension AppController {
     // The answer is about the page it was asked on, so that tab shows beside the panel first when it sits in this Space.
     // A chat whose tab is closed or in another Space opens loose and says so, since opening an answer never leaves the page the user is on.
     func openAnswer(_ name: String, then: (() -> Void)? = nil) {
-        guard main.cardLater != nil, let run = runs.run(name) else { return }
-        main.closeCommandBar()
-        main.historyShown = false
+        guard cardLater != nil, let run = runs.run(name) else { return }
+        closeCommandBar()
+        historyShown = false
         Task {
             if showsInPlace(run) { await showOrigin(run) }
             guard runs.run(name) === run else { return }
@@ -190,9 +190,9 @@ extension AppController {
     func attach(_ run: ClaudeRuns.Run) {
         if originOpen(run), run.origin?.tab == shownTab {
             runs.setChat(run.name, forTab: shownTab)
-            main.looseChat = nil
+            looseChat = nil
         } else {
-            main.looseChat = run.name
+            looseChat = run.name
         }
         openPanel()
     }
@@ -215,7 +215,7 @@ extension AppController {
                 toast?.show("Couldn't reopen the tab", .problem)
                 return
             }
-            await main.showTab(origin.tab, in: origin.space)
+            await showTab(origin.tab, in: origin.space)
             guard runs.run(name) === run else { return }
             attach(run)
         }
@@ -223,10 +223,10 @@ extension AppController {
 
     func runAgent(_ run: ClaudeRuns.Run) -> SidebarAgent {
         let task = runs.tasks(of: run.name).first
-        let open = originOpen(run) || main.page != nil
+        let open = originOpen(run) || page != nil
         let script = run.script.flatMap { id in runs.savedScripts.first { $0.id == id } }
         return SidebarAgent(name: run.name, color: spaceColor(run.space), paused: task?.paused != nil, ask: task?.ask?.kind,
-                            wantsOK: waitingAsk?.ask.run == run.name, shown: task.map { main.claudeTask == $0.record.name } ?? false, used: run.used,
+                            wantsOK: app.waitingAsk?.ask.run == run.name, shown: task.map { claudeTask == $0.record.name } ?? false, used: run.used,
                             run: SidebarRun(title: run.shownTitle, state: run.model.state,
                                             hasTask: task != nil, answer: run.model.answer, canRetry: open && runs.canRetry(run.name),
                                             canReplay: run.script != nil && !run.actedInTab && run.model.state != .running,
@@ -246,16 +246,16 @@ extension AppController {
     // A tab switch keeps the tab's panel for when the user comes back, while a close by the user forgets it.
     func closeAnswer(byUser: Bool = true) {
         closeRecording()
-        guard let shell = main.shell, let card = main.answerCard, shell.panelShown else { return }
-        if byUser, let key = main.panelKey {
+        guard let shell = shell, let card = answerCard, shell.panelShown else { return }
+        if byUser, let key = panelKey {
             openPanels.remove(key)
             keptPanels[key] = nil
         }
         let focused = panelFocused
         // The panel slides out with its chat still in it, so the chat clears once it has left.
         shell.showPanel(false, animated: byUser) { [weak card] in card?.reset() }
-        main.looseChat = nil
-        main.historyShown = false
+        looseChat = nil
+        historyShown = false
         placeAsk()
         if focused { leavePanel() }
         keepPanels()
@@ -263,10 +263,10 @@ extension AppController {
 
     // One ask shows in one place, so the chat that asked takes it while the user can see that chat and the page's prompt takes it otherwise.
     func placeAsk(fades: Bool = false) {
-        let ask = waitingAsk?.ask
-        let inChat = ask != nil && main.shell?.panelShown == true && main.answerCard?.run == ask?.run
-        main.answerCard?.showAsk(inChat ? ask : nil, fades: fades)
-        main.permissionPrompt?.show(claude: inChat ? nil : ask)
+        let ask = app.waitingAsk?.ask
+        let inChat = ask != nil && shell?.panelShown == true && answerCard?.run == ask?.run
+        answerCard?.showAsk(inChat ? ask : nil, fades: fades)
+        permissionPrompt?.show(claude: inChat ? nil : ask)
     }
 
     // The chat's row and the Ask Claude button say a chat needs the user, so they redraw when an ask starts or ends.
@@ -278,22 +278,22 @@ extension AppController {
 
     // nil means nobody answered, which the waiting call reports as not answered.
     func answerAsk(_ allowed: Bool?) {
-        guard let waiting = waitingAsk else { return }
-        waitingAsk = nil
+        guard let waiting = app.waitingAsk else { return }
+        app.waitingAsk = nil
         askChanged()
         waiting.answer(allowed)
     }
 
     // A chat that stopped can't hear the answer, so its ask goes with it.
     func dropStoppedAsk() {
-        guard let name = waitingAsk?.ask.run, runs.run(name)?.model.state != .running else { return }
+        guard let name = app.waitingAsk?.ask.run, runs.run(name)?.model.state != .running else { return }
         answerAsk(nil)
     }
 
     func followUp(_ name: String, text: String) {
         deliver(name, send: { [weak self] lend, lent, reads, move in
             self?.runs.followUp(name, text: text, lend: lend, lent: lent, reads: reads, move: move) ?? false
-        }, sent: { [weak self] in self?.main.window?.makeFirstResponder(self?.main.answerCard?.text) })
+        }, sent: { [weak self] in self?.window?.makeFirstResponder(self?.answerCard?.text) })
     }
 
     // A reply goes to the chat's own tab. A chat whose tab closed goes on with the shown page, and the chat moves there with its Space.
@@ -305,14 +305,14 @@ extension AppController {
         var held = run.tabs
         var move: ClaudeRuns.Move?
         let lend: (lend: String?, lent: Bool)
-        switch FollowUpRoute.of(tabOpen: originOpen(run), lendable: originLoaded(run), pageShown: main.page != nil, alreadyShown: shown) {
+        switch FollowUpRoute.of(tabOpen: originOpen(run), lendable: originLoaded(run), pageShown: page != nil, alreadyShown: shown) {
         case .origin:
             guard let own = lendOrigin(run) else { return NSSound.beep() }
             lend = own
         case .showFirst:
             return showFirst(name) { [weak self] in self?.deliver(name, shown: true, send: send, sent: sent) }
         case .shown:
-            guard let front = main.front, let tab = front.tabs.list.tab(front.id) else { return NSSound.beep() }
+            guard let front = front, let tab = front.tabs.list.tab(front.id) else { return NSSound.beep() }
             tabs = front.tabs
             held = run.tabs.filter { $0.tab != front.id }
             move = (ClaudeRuns.Origin(tab: front.id, space: front.tabs.space.id, title: tab.label, site: URL(string: tab.url)?.host()), front.tabs.space)
@@ -326,8 +326,8 @@ extension AppController {
             endReads(reads)
             return NSSound.beep()
         }
-        if move != nil, main.looseChat == name {
-            main.looseChat = nil
+        if move != nil, looseChat == name {
+            looseChat = nil
             refreshPanel()
         }
         sent()
@@ -363,11 +363,11 @@ extension AppController {
 
     // One timer waits for the soonest due script on the wall clock, so a turn that passes while the Mac sleeps fires at wake.
     func armRepeats() {
-        repeatTimer?.cancel()
-        repeatTimer = nil
-        guard ready, let next = ScriptRepeat.next(runs.savedScripts, hour: options.hour) else { return }
+        app.repeatTimer?.cancel()
+        app.repeatTimer = nil
+        guard app.ready, let next = ScriptRepeat.next(runs.savedScripts, hour: options.hour) else { return }
         let timer = DispatchWorkItem { [weak self] in self?.runDueScripts(Date()) }
-        repeatTimer = timer
+        app.repeatTimer = timer
         DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(0, next.timeIntervalSinceNow), execute: timer)
     }
 
@@ -390,7 +390,7 @@ extension AppController {
                 continue
             }
             // The repeat emptied the chat's recording folder, so a recording still open on it would show missing pictures.
-            if main.recordingView?.run == name { closeRecording() }
+            if recordingView?.run == name { closeRecording() }
         }
         armRepeats()
     }
@@ -412,13 +412,13 @@ extension AppController {
         deliver(name, send: { [weak self] lend, lent, reads, move in
             self?.runs.retry(name, lend: lend, lent: lent, reads: reads, move: move) ?? false
         }, sent: { [weak self] in
-            if self?.main.answerCard?.run == name { self?.main.window?.makeFirstResponder(self?.main.answerCard?.text) }
+            if self?.answerCard?.run == name { self?.window?.makeFirstResponder(self?.answerCard?.text) }
         })
     }
 
     // NSWorkspace would open the default browser, so an answer's link opens here.
     func openFromAnswer(_ url: URL) {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return NSSound.beep() }
-        main.openInNewTab(url.absoluteString)
+        openInNewTab(url.absoluteString)
     }
 }

@@ -124,7 +124,7 @@ extension AppController {
                  }),
                  "origin": run.origin.map { origin -> JSON in
                      ["tab": JSON(origin.tab), "space": JSON(origin.space), "title": JSON(origin.title), "site": JSON(origin.site)]
-                 } ?? .null, "originOpen": JSON(originOpen(run))]
+                 } ?? .null, "originOpen": JSON(main.originOpen(run))]
             }),
             "sidebar": sidebarState(),
             "toolbar": toolbarState(),

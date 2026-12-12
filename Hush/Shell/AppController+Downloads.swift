@@ -44,17 +44,17 @@ extension AppController {
         case .chat(let name):
             guard runs.run(name) != nil else { return }
             if !testing { NSApp.activate() }
-            openAnswer(name)
+            main.openAnswer(name)
         case .task(let name):
             guard agents.live[name] != nil else { return }
             if !testing { NSApp.activate() }
-            showClaudePage(task: name)
+            main.showClaudePage(task: name)
         case .site:
             break
         case .edit:
             guard let ask = waitingAsk?.ask else { return }
             // The ask shows in the chat that asked, so the banner opens that chat, and the window comes forward with it.
-            if let run = ask.run { openAnswer(run) }
+            if let run = ask.run { main.openAnswer(run) }
             main.comeForward()
         }
     }

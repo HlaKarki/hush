@@ -122,8 +122,8 @@ extension BrowserWindow {
         if emptyCard?.isHidden == false { showEmptyNote() }
         // A chat redraws its whole transcript, so only the empty state follows a title change from here.
         // A chat's text stays as it is through a sidebar change, while its chips follow a closed or renamed tab.
-        if answerCard?.run == nil { app.refreshPanel() } else if shell?.panelShown == true, panelKey == app.shownPanelKey {
-            answerCard?.chipRow.show(app.chatChips())
+        if answerCard?.run == nil { refreshPanel() } else if shell?.panelShown == true, panelKey == shownPanelKey {
+            answerCard?.chipRow.show(chatChips())
         }
         sidebarBuilder.rowTitles.sweep()
     }
@@ -252,11 +252,11 @@ extension BrowserWindow {
     }
 
     func pageChanged(_ changed: HushPage) {
-        for wait in app.loadWaits where wait.page === changed && changed.commits > wait.past && !changed.isLoading {
-            app.settle(wait, true)
+        for wait in loadWaits where wait.page === changed && changed.commits > wait.past && !changed.isLoading {
+            settle(wait, true)
         }
         if changed === claudeShownPage {
-            app.refreshClaudePage()
+            refreshClaudePage()
             refreshClaudeChrome()
         }
         // Playwright treats a crashed page as gone for good, so the lend ends and the user lends the tab again after a reload.
@@ -379,7 +379,7 @@ extension BrowserWindow {
 
     @objc func openLocation(_ sender: Any?) {
         if let little = app.little { return little.focusField() }
-        app.endPeek()
+        endPeek()
         extensionPopups?.close("address")
         fullScreen?.end()
         guard let field = addressField else { return }
@@ -389,7 +389,7 @@ extension BrowserWindow {
     @objc func newTab(_ sender: Any?) {
         if let bar = commandBar, !bar.isHidden { return closeCommandBar(keep: true) }
         app.leaveLittle()
-        app.endPeek()
+        endPeek()
         extensionPopups?.close("new tab")
         openCommandBar()
         guard let kept = keptBar, commandBar?.isHidden == false else { return }
@@ -399,7 +399,7 @@ extension BrowserWindow {
 
     func newTab(inFolder id: String) {
         guard let folder = current?.list.folder(id) else { return }
-        app.openBar(for: .folder(id), placeholder: "New Tab in \(folder.name)")
+        openBar(for: .folder(id), placeholder: "New Tab in \(folder.name)")
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

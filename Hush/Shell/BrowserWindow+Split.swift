@@ -8,7 +8,7 @@ extension BrowserWindow {
             toast?.show(refusal, .note)
             return
         }
-        app.openBar(for: .split(active), placeholder: "Add to Split View")
+        openBar(for: .split(active), placeholder: "Add to Split View")
     }
 
     @objc func removeFromSplitView(_ sender: Any?) {
@@ -34,7 +34,7 @@ extension BrowserWindow {
     @objc func closeActiveTab(_ sender: Any?) {
         if let little = app.little { return little.window.close() }
         // Cmd+W on Claude's page goes back to the user's tab, so the tab behind it stays open.
-        if claudeTask != nil { return app.leaveClaudePage() }
+        if claudeTask != nil { return leaveClaudePage() }
         if linkPeek != nil { return closePeek("Cmd+W") }
         if let picked = shell?.sidebar.list.selection, !picked.isEmpty { return closeSelection(picked) }
         guard let id = front?.id else { return }

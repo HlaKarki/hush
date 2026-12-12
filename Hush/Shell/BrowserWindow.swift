@@ -123,6 +123,19 @@ final class BrowserWindow: NSObject, SidebarSource {
     var frontLater: DispatchWorkItem?
     // The old list's picture is a main-thread draw, so the refresh that swaps the list takes it and the page is asked to show first.
     var pagingForward: Bool?
+    var openPanels: Set<String> = []
+    var keptPanels: [String: AnswerCard.Kept] = [:]
+    // The tabs a chat's read woke, until the user shows one or its turn ends.
+    let readWoke = NSHashTable<HushPage>.weakObjects()
+    // The tabs a read gave their first page, each with the address and title it had before, so the turn's end can put it back.
+    var readMade: [String: FirstPage] = [:]
+
+    struct FirstPage {
+        let url: String
+        let title: String
+        weak var page: HushPage?
+    }
+    var loadWaits: [LoadWait] = []
 
     func favoriteIcon(_ id: String) -> NSImage? { app.favoriteIcons.icon(id) }
     var downloads: DownloadList { app.downloads }
@@ -171,7 +184,7 @@ final class BrowserWindow: NSObject, SidebarSource {
             }
         }
         // Chats come back from the last launch, so the button knows which of them needs the user before any of them changes.
-        app.refreshAskButton()
+        refreshAskButton()
         wireWindowEvents(win: win, root: root, bar: bar)
         wireExtensionBar(toolbar)
         showAtLaunch(win, focus: sidebar)
@@ -237,44 +250,44 @@ final class BrowserWindow: NSObject, SidebarSource {
             let card = AnswerCard()
             card.onSend = { [weak self, weak card] text in
                 guard let self, let card else { return }
-                if let name = card.run { app.followUp(name, text: text) } else { app.startChat(text) }
-                app.keepPanels()
+                if let name = card.run { followUp(name, text: text) } else { startChat(text) }
+                keepPanels()
             }
-            card.onDraft = { [weak self] in self?.app.keepPanels() }
-            card.onAddTab = { [weak self] in self?.app.addChatTab() }
-            card.chipRow.onRemove = { [weak self] id in self?.app.removeFromChat(id) }
-            card.onLink = { [weak self] url in self?.app.openFromAnswer(url) }
+            card.onDraft = { [weak self] in self?.keepPanels() }
+            card.onAddTab = { [weak self] in self?.addChatTab() }
+            card.chipRow.onRemove = { [weak self] id in self?.removeFromChat(id) }
+            card.onLink = { [weak self] url in self?.openFromAnswer(url) }
             card.onPickModel = { [weak self, weak card] model in
                 guard let self else { return }
                 if let name = card?.run { return app.runs.pick(model: model, for: name) }
                 app.runs.pickForNewChats(model: model)
-                app.refreshPanel()
+                refreshPanel()
             }
             card.onPickEffort = { [weak self, weak card] effort in
                 guard let self else { return }
                 if let name = card?.run { return app.runs.pick(effort: effort, for: name) }
                 app.runs.pickForNewChats(effort: effort)
-                app.refreshPanel()
+                refreshPanel()
             }
-            card.onClose = { [weak self] in self?.app.closeAnswer() }
-            card.onAskAnswer = { [weak self] allowed in self?.app.answerAsk(allowed) }
-            card.onNewChat = { [weak self] in self?.app.newChat() }
-            card.onHistory = { [weak self] in self?.app.toggleHistory() }
-            card.onHistoryClose = { [weak self] in self?.app.closeHistory() }
-            card.onClearChats = { [weak self] in self?.app.clearChats() }
-            card.onOpenChat = { [weak self] name in self?.app.agentClicked(name, fromHistory: true) }
-            card.onLeave = { [weak self] in self?.app.leavePanel() }
+            card.onClose = { [weak self] in self?.closeAnswer() }
+            card.onAskAnswer = { [weak self] allowed in self?.answerAsk(allowed) }
+            card.onNewChat = { [weak self] in self?.newChat() }
+            card.onHistory = { [weak self] in self?.toggleHistory() }
+            card.onHistoryClose = { [weak self] in self?.closeHistory() }
+            card.onClearChats = { [weak self] in self?.clearChats() }
+            card.onOpenChat = { [weak self] name in self?.agentClicked(name, fromHistory: true) }
+            card.onLeave = { [weak self] in self?.leavePanel() }
             card.onStop = { [weak self, weak card] in
                 guard let name = card?.run else { return }
                 self?.app.runs.stop(name)
             }
             card.onRetry = { [weak self, weak card] in
                 guard let name = card?.run else { return }
-                self?.app.retry(name)
+                self?.retry(name)
             }
             card.onShowPage = { [weak self, weak card] in
-                guard let self, let name = card?.run, let task = app.agentTask(name) else { return }
-                app.showClaudePage(task: task)
+                guard let self, let name = card?.run, let task = agentTask(name) else { return }
+                showClaudePage(task: task)
             }
             card.onNeedsDone = { [weak self, weak card] in
                 guard let self, let name = card?.run, let task = app.runs.tasks(of: name).first(where: { $0.ask != nil }) else { return }
@@ -287,13 +300,13 @@ final class BrowserWindow: NSObject, SidebarSource {
             card.onOriginNote = { [weak self, weak card] in
                 guard let self, let name = card?.run, let note = card?.originNote.shown else { return }
                 switch note {
-                case .closed: app.reopenOrigin(name)
-                case .elsewhere: app.showChatTab(name)
+                case .closed: reopenOrigin(name)
+                case .elsewhere: showChatTab(name)
                 }
             }
             card.onNeedsShowPage = { [weak self, weak card] in
                 guard let self, let name = card?.run, let task = app.runs.tasks(of: name).first(where: { $0.ask != nil }) else { return }
-                app.showClaudePage(task: task.record.name)
+                showClaudePage(task: task.record.name)
             }
             card.panel.spaceTint = self?.shell?.tint
             return card
@@ -316,7 +329,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         // A page can ask something while the user reads the recording, so the recording goes in under the dialog.
         let recording = Later<RecordingView>({ [weak self] in
             let recording = RecordingView()
-            recording.onClose = { [weak self] in self?.app.closeRecording() }
+            recording.onClose = { [weak self] in self?.closeRecording() }
             return recording
         }, placed: overCard)
         root.addSubview(recording.slot)
@@ -369,7 +382,7 @@ final class BrowserWindow: NSObject, SidebarSource {
             promptLeading.constant = origin.x
             promptTop.constant = origin.y
         }
-        prompt.onClaudeAnswer = { [weak self] allowed in self?.app.answerAsk(allowed) }
+        prompt.onClaudeAnswer = { [weak self] allowed in self?.answerAsk(allowed) }
         permissionPrompt = prompt
         let note = Toast()
         note.translatesAutoresizingMaskIntoConstraints = false
@@ -431,16 +444,16 @@ final class BrowserWindow: NSObject, SidebarSource {
     func makeStage(root: ShellView, win: HushWindow, note: Toast) {
         stage = PageStage(card: root.card, window: win)
         stage?.onClaudeEnded = { [weak self] in
-            MainActor.assumeIsolated { self?.app.claudePageEnded() }
+            MainActor.assumeIsolated { self?.claudePageEnded() }
         }
         stage?.onFocusBack = { [weak self] in self?.focusPage() }
-        stage?.claudeBar.onBack = { [weak self] in self?.app.leaveClaudePage() }
-        stage?.claudeBar.onPause = { [weak self] in self?.app.claudePause() }
-        stage?.claudeBar.onDone = { [weak self] in self?.app.claudeAnswer(yes: true) }
-        stage?.claudeBar.onCancel = { [weak self] in self?.app.claudeAnswer(yes: false) }
-        stage?.claudeBar.onReject = { [weak self] in self?.app.claudeAnswer(yes: false) }
-        stage?.claudeBar.onPick = { [weak self] index in self?.app.claudePick(index) }
-        stage?.claudeBar.onPickerOpen = { [weak self] in self?.app.refreshClaudePage() }
+        stage?.claudeBar.onBack = { [weak self] in self?.leaveClaudePage() }
+        stage?.claudeBar.onPause = { [weak self] in self?.claudePause() }
+        stage?.claudeBar.onDone = { [weak self] in self?.claudeAnswer(yes: true) }
+        stage?.claudeBar.onCancel = { [weak self] in self?.claudeAnswer(yes: false) }
+        stage?.claudeBar.onReject = { [weak self] in self?.claudeAnswer(yes: false) }
+        stage?.claudeBar.onPick = { [weak self] index in self?.claudePick(index) }
+        stage?.claudeBar.onPickerOpen = { [weak self] in self?.refreshClaudePage() }
         let full = FullScreenMode(shell: root, window: win, toast: note, testing: app.testing)
         full.isShown = { [weak self] in self?.page === $0 }
         full.onEnter = { [weak self] in self?.extensionPopups?.close("full screen") }
@@ -462,7 +475,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         }
         win.onScroll = { [weak self] event in self?.shell?.sidebar.claimTracked(event) == true }
         win.onMouseDown = { [weak self, weak popups] event in
-            if let self, historyShown, !app.historyTakes(event) { app.closeHistory(focus: false) }
+            if let self, historyShown, !historyTakes(event) { closeHistory(focus: false) }
             self?.shell?.sidebar.clickEndsRename(event)
             if let sidebar = self?.shell?.sidebar, sidebar.downloadsShown, !sidebar.downloadsTake(event.locationInWindow) {
                 sidebar.showDownloads(false)
@@ -487,15 +500,15 @@ final class BrowserWindow: NSObject, SidebarSource {
                 return true
             }
             if flags.isEmpty, self?.historyShown == true {
-                self?.app.closeHistory()
+                self?.closeHistory()
                 return true
             }
             if flags.isEmpty, self?.shell?.sidebar.downloadsShown == true {
                 self?.shell?.sidebar.showDownloads(false)
                 return true
             }
-            if flags.isEmpty, self?.app.panelFocused == true {
-                self?.app.leavePanel()
+            if flags.isEmpty, self?.panelFocused == true {
+                self?.leavePanel()
                 return true
             }
             return flags.isEmpty && popups?.escape() == true

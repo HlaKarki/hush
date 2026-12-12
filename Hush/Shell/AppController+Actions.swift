@@ -61,4 +61,7 @@ extension AppController {
     @objc func deleteBrowsingData(_ sender: Any?) { acting.deleteBrowsingData(sender) }
     @objc func openLocation(_ sender: Any?) { acting.openLocation(sender) }
     @objc func newTab(_ sender: Any?) { acting.newTab(sender) }
+    @objc func toggleAskPanel(_ sender: Any?) { acting.toggleAskPanel(sender) }
+    @objc func toggleDownloads(_ sender: Any?) { acting.toggleDownloads(sender) }
+    @objc func toggleRecording(_ sender: Any?) { acting.toggleRecording(sender) }
 }

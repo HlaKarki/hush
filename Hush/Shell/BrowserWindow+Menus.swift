@@ -85,7 +85,7 @@ extension BrowserWindow {
         case #selector(app.toggleRecording(_:)):
             let shown = recordingView?.isHidden == false
             item.title = shown ? "Hide Recording" : "Show Recording"
-            return shown || app.recordingTarget() != nil
+            return shown || recordingTarget() != nil
         case #selector(zapElements(_:)):
             item.state = zap == nil ? .off : .on
             return zap != nil || coverBlocked == nil

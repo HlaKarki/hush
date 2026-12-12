@@ -19,7 +19,7 @@ extension BrowserWindow {
 
     // A favorite of another Space shows in place as a guest, and any other tab belongs to the Space in front.
     func pick(_ id: String) {
-        app.leaveClaudePage(toTab: false)
+        leaveClaudePage(toTab: false)
         guard let current, current.list.tab(id) == nil, let home = favoriteHome(id) else { return showTab(id) }
         Task { await showGuest(id, home: home) }
     }
@@ -63,7 +63,7 @@ extension BrowserWindow {
         guard let current else { return }
         // A new tab or another Space's tab takes the user away from Claude's page, so the card gives the page back first.
         // Showing the tab the user already has keeps the page, since a chat asked on it opens its own panel.
-        if claudeTask != nil, id == nil || id != current.list.active { app.leaveClaudePage(toTab: false) }
+        if claudeTask != nil, id == nil || id != current.list.active { leaveClaudePage(toTab: false) }
         let leftGuest = guest != nil
         guest = nil
         wantedGuest = nil
@@ -110,9 +110,9 @@ extension BrowserWindow {
         page = next
         for pane in panes {
             app.tabSleep.shown(pane)
-            app.readWoke.remove(pane)
-            if let made = app.readMade.first(where: { $0.value.page === pane }) {
-                app.readMade[made.key] = nil
+            readWoke.remove(pane)
+            if let made = readMade.first(where: { $0.value.page === pane }) {
+                readMade[made.key] = nil
                 app.profile(holding: made.key)?.keepInHistory(pane)
             }
             pane.wake()
@@ -127,7 +127,7 @@ extension BrowserWindow {
         next.dialogs = cardDialog
         permissionPrompt?.show(for: next)
         pageChanged(next)
-        app.followPanel()
+        followPanel()
     }
 
     // A closed page can still sit in shownPanes until the next show, and it must not get a sleep timer or a video.
@@ -269,7 +269,7 @@ extension BrowserWindow {
         syncedAddress = ""
         window?.title = "Hush"
         updateNavButtons()
-        app.followPanel()
+        followPanel()
         if let field = addressField { window?.makeFirstResponder(field) }
     }
 
@@ -377,7 +377,7 @@ extension BrowserWindow {
         guard let current, let card = emptyLater?.view else { return }
         let tiles = emptyCardTiles()
         let recent = EmptyTab.recent(closed: current.recentlyClosed(SpaceTabs.closedLimit), archived: current.archived(SpaceTabs.archiveLimit))
-        let tint = SpaceColor.mark(app.spaceColor(current.space.id), in: card.effectiveAppearance)
+        let tint = SpaceColor.mark(spaceColor(current.space.id), in: card.effectiveAppearance)
         card.show(EmptyCard.Content(tiles: tiles, recent: recent), tint: tint)
     }
 

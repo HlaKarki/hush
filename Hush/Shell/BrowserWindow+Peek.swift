@@ -90,7 +90,7 @@ extension BrowserWindow {
         }
         guard let current else { return }
         // Claude's page shows over any Space, so a task's page lists by recency alone, once the user has been on it.
-        let pages = agents.live.values.filter { !$0.window.pages.isEmpty }.map { AppController.recentKey(task: $0.record.name) }
+        let pages = agents.live.values.filter { !$0.window.pages.isEmpty }.map { Self.recentKey(task: $0.record.name) }
         let others = spaceTabs.values.filter { $0 !== current }.flatMap { $0.list.order.map(\.id) } + pages
         let ids = recentTabs.order(of: current.list.order.map(\.id), seenOnly: others, limit: 5)
         guard let made = TabSwitcher(ids, back: back, onCurrent: front != nil || claudeTask != nil) else { return }
@@ -114,7 +114,7 @@ extension BrowserWindow {
             guard let self, self.switches == number, let switcher = self.switcher, let current = self.current,
                   let root = self.shell else { return }
             let tiles = switcher.ids.map { id in
-                if let task = AppController.recentTask(id) { return self.claudeTile(id, task: task) }
+                if let task = Self.recentTask(id) { return self.claudeTile(id, task: task) }
                 let owner = self.app.tabs(holding: id)
                 let title = owner?.list.tab(id)?.rowTitle ?? ""
                 return TabSwitcherView.Tile(id: id, title: title, host: CommandRows.host(of: owner?.list.tab(id)?.url ?? "", title: ""),
@@ -137,7 +137,7 @@ extension BrowserWindow {
         let id = choice ?? ended.choice
         guard commit else { return }
         // The switch is about pages, so Claude's page comes back with the chat panel left as the user has it.
-        if let task = AppController.recentTask(id) { return app.showClaudePage(task: task, panel: false) }
+        if let task = Self.recentTask(id) { return showClaudePage(task: task, panel: false) }
         guard let owner = app.tabs(holding: id) else { return }
         guard owner !== current, !owner.list.isFavorite(id) else { return pick(id) }
         // The Space would show its own last tab first, so the pick becomes its active tab before the switch.
@@ -146,7 +146,7 @@ extension BrowserWindow {
     }
 
     func switchPage(_ id: String) -> HushPage? {
-        guard let name = AppController.recentTask(id) else { return app.tabs(holding: id)?.pages[id] }
+        guard let name = Self.recentTask(id) else { return app.tabs(holding: id)?.pages[id] }
         return agents.live[name].flatMap { $0.window.shown ?? $0.window.pages.last }
     }
 
@@ -154,7 +154,7 @@ extension BrowserWindow {
     func claudeTile(_ id: String, task name: String) -> TabSwitcherView.Tile {
         let page = switchPage(id)
         let address = page?.url?.absoluteString ?? ""
-        return TabSwitcherView.Tile(id: id, title: page.map(AppController.pageTitle) ?? name, host: CommandRows.host(of: address, title: ""),
+        return TabSwitcherView.Tile(id: id, title: page.map(Self.pageTitle) ?? name, host: CommandRows.host(of: address, title: ""),
                                     icon: page?.favicon, pill: .claude)
     }
 
@@ -233,9 +233,9 @@ extension BrowserWindow {
         shell.peekSidebar(false)
     }
 
-    @objc func reloadPage(_ sender: Any?) { if !app.inWindow({ $0.reload() }) { page?.reload() } }
-    @objc func forceReloadPage(_ sender: Any?) { if !app.inWindow({ $0.reload(bypassingCache: true) }) { page?.reload(bypassingCache: true) } }
-    @objc func stopLoading(_ sender: Any?) { if !app.inWindow({ $0.stop() }) { page?.stop() } }
+    @objc func reloadPage(_ sender: Any?) { if !inWindow({ $0.reload() }) { page?.reload() } }
+    @objc func forceReloadPage(_ sender: Any?) { if !inWindow({ $0.reload(bypassingCache: true) }) { page?.reload(bypassingCache: true) } }
+    @objc func stopLoading(_ sender: Any?) { if !inWindow({ $0.stop() }) { page?.stop() } }
     @objc func toggleDevTools(_ sender: Any?) { page?.toggleDevTools() }
     @objc func showConsole(_ sender: Any?) { page?.openDevTools(.console) }
     @objc func inspectElements(_ sender: Any?) { page?.openDevTools(.inspect) }
@@ -264,7 +264,7 @@ extension BrowserWindow {
     }
 
     @objc func goBack(_ sender: Any?) {
-        if app.inWindow({ $0.goBack() }) { return }
+        if inWindow({ $0.goBack() }) { return }
         if page?.canGoBack == true { page?.goBack() } else { returnToOpener() }
     }
 
@@ -280,7 +280,7 @@ extension BrowserWindow {
         guard let id = current?.list.active, let opener = openerOfShownTab else { return }
         closeAfterEvent(id, showing: opener)
     }
-    @objc func goForward(_ sender: Any?) { if !app.inWindow({ $0.goForward() }) { page?.goForward() } }
+    @objc func goForward(_ sender: Any?) { if !inWindow({ $0.goForward() }) { page?.goForward() } }
 
     func unarchive(_ id: String) {
         guard let tabs = current, tabs.unarchive(id) else { return NSSound.beep() }

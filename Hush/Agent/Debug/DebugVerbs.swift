@@ -100,9 +100,9 @@ extension AppController {
                 else { result = try await captureWindow(to: path) }
             case "debug.claudePage":
                 if request.args["close"]?.bool == true {
-                    leaveClaudePage()
+                    main.leaveClaudePage()
                 } else if let task = request.args["task"]?.string {
-                    showClaudePage(task: task, focus: request.args["focus"]?.bool ?? true,
+                    main.showClaudePage(task: task, focus: request.args["focus"]?.bool ?? true,
                                    panel: request.args["panel"]?.bool ?? true)
                 }
                 result = ["shown": JSON(main.claudeTask)]
@@ -557,7 +557,7 @@ extension AppController {
 
     var input: FakeInput {
         FakeInput(window: main.window, littles: littles) { [self] hit in
-            if let page = main.stage?.claudePageHit(hit) { claudeTouched(page) }
+            if let page = main.stage?.claudePageHit(hit) { main.claudeTouched(page) }
         }
     }
 

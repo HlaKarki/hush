@@ -41,7 +41,8 @@ const savedTabs = () => readFileSync(join(hush.dir, "tabs.json"));
 async function newPrivate() {
   const count = privates(await hush.state()).length;
   await hush.key("N", "cmd", "shift");
-  const s = await hush.waitFor("a new private window", s => privates(s).length === count + 1);
+  // The window lists before its private profile is ready, so it counts as open once it shows a Space.
+  const s = await hush.waitFor("a new private window", s => privates(s).length === count + 1 && lastPrivate(s).space != null);
   return lastPrivate(s).i as number;
 }
 

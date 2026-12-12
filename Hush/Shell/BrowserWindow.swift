@@ -7,13 +7,26 @@ enum WindowKind {
 
 // One browser window's state: its shell, shown Space and overlays. AppController keeps what the app shares.
 @MainActor
-final class BrowserWindow {
+final class BrowserWindow: NSObject {
     unowned let app: AppController
     let kind: WindowKind
 
     init(app: AppController, kind: WindowKind) {
         self.app = app
         self.kind = kind
+        super.init()
+    }
+
+    var engine: HushEngine { app.engine }
+    var spaces: Spaces! { app.spaces }
+    var agents: AgentHost! { app.agents }
+    var runs: ClaudeRuns! { app.runs }
+    var sites: SiteLog { app.sites }
+    var options: AppController.Options { app.options }
+    var testing: Bool { app.testing }
+    var tabsFile: TabsFile {
+        get { app.tabsFile }
+        _modify { yield &app.tabsFile }
     }
 
     var window: NSWindow?

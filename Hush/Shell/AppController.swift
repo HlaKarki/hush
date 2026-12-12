@@ -52,6 +52,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     let options: Options
     private(set) var main: BrowserWindow!
+    var acting: BrowserWindow { main }
     // The main window holds the state below until each caller reads its own window.
     private(set) var window: NSWindow? { get { main.window } set { main.window = newValue } }
     private(set) var addressField: NSTextField? { get { main.addressField } set { main.addressField = newValue } }

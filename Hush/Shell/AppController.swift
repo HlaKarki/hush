@@ -52,8 +52,17 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     let options: Options
     private(set) var main: BrowserWindow!
-    var acting: BrowserWindow { main }
     private(set) var windows: [BrowserWindow] = []
+    weak var lastKeyed: BrowserWindow?
+    // A sheet on a window, such as a file chooser, takes key while it shows, so the sheet's parent counts too.
+    var browser: BrowserWindow? {
+        let key = NSApp.keyWindow
+        let front = key?.sheetParent ?? key
+        return windows.first { $0.window === front }
+    }
+    var lastBrowser: BrowserWindow { lastKeyed ?? main }
+    var acting: BrowserWindow { browser ?? lastBrowser }
+    var everySpaceTabs: [SpaceTabs] { windows.flatMap { $0.spaceTabs.values } }
     private(set) var engine: HushEngine!
     private(set) var spaces: Spaces!
     var devMode: DevMode?
@@ -71,7 +80,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     var littles: [LittleWindow] = []
     var littleCount = 0
     private var control: ControlServer?
-    func tabID(of page: HushPage) -> String? { spaceTabs.values.lazy.compactMap { $0.id(of: page) }.first }
+    func tabID(of page: HushPage) -> String? { everySpaceTabs.lazy.compactMap { $0.id(of: page) }.first }
     // Each Space's pages when the quit began, since they close before the engine names the window that held them.
     private var quitPages: [String: [SessionPage]] = [:]
     private(set) var quitting = false
@@ -124,7 +133,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     var ready = false
     private var pendingURLs: [URL] = []
     lazy var tabSleep = TabSleep(override: options.sleepAfter, sleepsRestored: !options.restoredAwake, watchesSystem: !testing) { [weak self] page in
-        self?.main.spaceTabs.values.lazy.compactMap { tabs in tabs.id(of: page).map { tabs.list.isPinned($0) } }.first == true ? .kept : .open
+        self?.everySpaceTabs.lazy.compactMap { tabs in tabs.id(of: page).map { tabs.list.isPinned($0) } }.first == true ? .kept : .open
     }
 
     init(options: Options) {
@@ -248,7 +257,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         engine.tabHome = { [weak self] popup in
             guard let self, let space = popups.first(where: { $0.browser === popup })?.space else { return nil }
-            return spaceTabs[space]?.browser
+            return everySpaceTabs.first { $0.space.id == space }?.browser
         }
     }
 
@@ -475,15 +484,15 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         Tracer.watchSystem()
         (NSApp as? HushApplication)?.onFlagsChanged = { [weak self] event in
-            if !event.modifierFlags.contains(.control) { self?.main.endSwitch(commit: true) }
+            if !event.modifierFlags.contains(.control) { self?.windows.forEach { $0.endSwitch(commit: true) } }
         }
         // Hush's menu had the key before the page, so the shown Space's extensions hear it last.
         (NSApp as? HushApplication)?.onKeyBack = { [weak self] event in
-            guard let self, let page = main.page, let browser = main.shownBrowser else { return false }
+            guard let self, let page = acting.page, let browser = acting.shownBrowser else { return false }
             return browser.runExtensionKey(event, passedOnBy: page)
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.main.endSwitch(commit: false) }
+            MainActor.assumeIsolated { self?.windows.forEach { $0.endSwitch(commit: false) } }
         }
     }
 
@@ -787,8 +796,9 @@ extension AppController: HushEngineDelegate {
     // A page in the shown Space opens nearly every popup, so a popup on the shown Space's profile belongs to it.
     func engine(_ engine: HushEngine, didOpenPopup browser: HushBrowser) {
         let popup = PopupWindow(browser: browser, offscreen: testing)
-        let shown = (main.guest?.tabs ?? main.current).flatMap { $0.browser.profile === browser.profile ? $0.space.id : nil }
-        popup.space = shown ?? spaceTabs.values.first { $0.browser.profile === browser.profile }?.space.id
+        let owner = acting
+        let shown = (owner.guest?.tabs ?? owner.current).flatMap { $0.browser.profile === browser.profile ? $0.space.id : nil }
+        popup.space = shown ?? everySpaceTabs.first { $0.browser.profile === browser.profile }?.space.id
         popups.append(popup)
     }
 
@@ -826,13 +836,14 @@ extension AppController: PagePiPPresenter {
 
     // Back to Tab shows the video's tab in its own Space, and the video plays on in the page.
     func pipBack(_ page: HushPage) {
-        guard let (spaceID, id) = spaceTabs.lazy.compactMap({ entry in entry.value.id(of: page).map { (entry.key, $0) } }).first else {
-            return page.endPiP(stopPlayback: false)
-        }
+        let owner = windows.lazy.compactMap { window in
+            window.spaceTabs.lazy.compactMap { entry in entry.value.id(of: page).map { (window, entry.key, $0) } }.first
+        }.first
+        guard let (window, spaceID, id) = owner else { return page.endPiP(stopPlayback: false) }
         Task {
-            await main.showTab(id, in: spaceID)
+            await window.showTab(id, in: spaceID)
             page.endPiP(stopPlayback: false)
-            main.comeForward()
+            window.comeForward()
         }
     }
 }

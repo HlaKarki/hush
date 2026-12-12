@@ -180,7 +180,10 @@ final class BrowserWindow: NSObject, SidebarSource {
         window = win
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
             NotificationCenter.default.addObserver(forName: name, object: win, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated { self?.settleFront() }
+                MainActor.assumeIsolated {
+                    if name == NSWindow.didBecomeKeyNotification, let self { self.app.lastKeyed = self }
+                    self?.settleFront()
+                }
             }
         }
         // Chats come back from the last launch, so the button knows which of them needs the user before any of them changes.
@@ -534,7 +537,7 @@ final class BrowserWindow: NSObject, SidebarSource {
             win.placeOffscreen = true
             win.setFrameOrigin(NSPoint(x: -20000, y: 0))
             win.orderFrontRegardless()
-            app.actAsKey(win)
+            if (NSApp as? HushApplication)?.testKeyWindow == nil { app.actAsKey(win) } else { app.standInKey(win) }
         } else if options.afterUpdate == .hidden {
             Log.line("opened hidden after an update")
             if !NSApp.isHidden { NSApp.hide(nil) }

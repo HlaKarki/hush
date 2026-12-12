@@ -37,7 +37,7 @@ extension AppController {
         switch item.action {
         case #selector(showMainWindow(_:)): return main.window != nil
         case #selector(reportHiccup(_:)): return true
-        case #selector(undoOrReopen(_:)): return main.validateUndo(item)
+        case #selector(undoOrReopen(_:)): return acting.validateUndo(item)
         case #selector(toggleLittleLinks(_:)):
             item.state = littleLinks ? .on : .off
             return true

@@ -22,7 +22,7 @@ extension AppController {
     // Cmd+T is about the main window, so the main window comes front for it.
     func leaveLittle() {
         guard little != nil, NSApp.activationPolicy() != .prohibited else { return }
-        main.window?.makeKeyAndOrderFront(nil)
+        lastBrowser.window?.makeKeyAndOrderFront(nil)
     }
 
     @objc func newLittleWindow(_ sender: Any?) {

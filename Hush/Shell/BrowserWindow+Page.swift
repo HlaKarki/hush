@@ -34,11 +34,12 @@ extension BrowserWindow {
         frontLater = nil
         guard let window else { return }
         let shown = shownBrowser
+        let keyShown = app.browser?.shownBrowser
         for tabs in spaceTabs.values {
             tabs.browser.follow(window.frame)
-            if tabs.browser !== shown { tabs.browser.isFront = false }
+            if tabs.browser !== shown, tabs.browser !== keyShown { tabs.browser.isFront = false }
         }
-        shown?.isFront = window.isKeyWindow
+        if window.isKeyWindow { shown?.isFront = true } else if shown !== keyShown { shown?.isFront = false }
     }
 
     // The Space the engine calls focused, which follows the shown one a moment later.

@@ -201,6 +201,7 @@ extension BrowserWindow {
 
     // A question is about the shown tab, so it goes to that tab's chat, and a running chat keeps it in the field for later.
     func ask(_ job: String) {
+        guard !isPrivate else { return }
         looseChat = nil
         if let run = runs.chat(forTab: shownTab) {
             if canFollowUp(run) {
@@ -217,7 +218,7 @@ extension BrowserWindow {
     }
 
     func startChat(_ job: String) {
-        guard let current = current else { return }
+        guard let current = current, !isPrivate else { return }
         looseChat = nil
         let (lend, lent) = lendShown()
         // A favorite from another Space is read on its own profile, so its chat belongs to that Space.

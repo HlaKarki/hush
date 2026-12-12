@@ -67,7 +67,7 @@ extension BrowserWindow {
         let groups = openTabGroups()
         // Add Split View's bar picks a tab and a folder's bar opens a page, so neither lists commands.
         let commands = barJob == .tab ? barCommands.map(\.command) : []
-        let scripts = barJob == .tab ? runs.savedScripts : []
+        let scripts = barJob == .tab && !isPrivate ? runs.savedScripts : []
         if let site = bar.site {
             bar.show(CommandRows.site(text, on: site, suggestions: []), for: text)
             guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return }
@@ -86,7 +86,7 @@ extension BrowserWindow {
             return
         }
         let site = SiteSearch.match(text, in: barSites)
-        let ask = barFolder == nil && runs.available
+        let ask = barFolder == nil && runs.available && !isPrivate
         let here = current?.space.id
         bar.show(CommandRows.build(text: text, suggestions: [], tabs: groups, commands: commands, scripts: scripts, site: site,
                                    ask: ask, here: here), for: text)

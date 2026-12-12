@@ -51,6 +51,71 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     let options: Options
+    private(set) var main: BrowserWindow!
+    // The main window holds the state below until each caller reads its own window.
+    private(set) var window: NSWindow? { get { main.window } set { main.window = newValue } }
+    private(set) var addressField: NSTextField? { get { main.addressField } set { main.addressField = newValue } }
+    private(set) var shell: ShellView? { get { main.shell } set { main.shell = newValue } }
+    private var lights: WindowLights? { get { main.lights } set { main.lights = newValue } }
+    private(set) var stage: PageStage? { get { main.stage } set { main.stage = newValue } }
+    var findWasShown: Bool { get { main.findWasShown } set { main.findWasShown = newValue } }
+    var claudeChromeHidden: Bool { get { main.claudeChromeHidden } set { main.claudeChromeHidden = newValue } }
+    private(set) var cardDialog: CardDialog? { get { main.cardDialog } set { main.cardDialog = newValue } }
+    private(set) var appAsk: AppAsk? { get { main.appAsk } set { main.appAsk = newValue } }
+    var recordingLater: Later<RecordingView>? { get { main.recordingLater } set { main.recordingLater = newValue } }
+    var page: HushPage? { get { main.page } set { main.page = newValue } }
+    var shownPanes: [HushPage] { get { main.shownPanes } set { main.shownPanes = newValue } }
+    var panesPending: Bool { get { main.panesPending } set { main.panesPending = newValue } }
+    var syncedAddress: String? { get { main.syncedAddress } set { main.syncedAddress = newValue } }
+    var spaceTabs: [String: SpaceTabs] { get { main.spaceTabs } set { main.spaceTabs = newValue } }
+    var opening: [String: Task<SpaceTabs, Error>] { get { main.opening } set { main.opening = newValue } }
+    var current: SpaceTabs? { get { main.current } set { main.current = newValue } }
+    var guest: (tabs: SpaceTabs, id: String)? { get { main.guest } set { main.guest = newValue } }
+    var wantedGuest: String? { get { main.wantedGuest } set { main.wantedGuest = newValue } }
+    var wanted: String? { get { main.wanted } set { main.wanted = newValue } }
+    private var sidebarRefreshQueued: Bool { get { main.sidebarRefreshQueued } set { main.sidebarRefreshQueued = newValue } }
+    var swipe: AppController.Swipe? { get { main.swipe } set { main.swipe = newValue } }
+    var previewSpace: Space? { get { main.previewSpace } set { main.previewSpace = newValue } }
+    var committing: String? { get { main.committing } set { main.committing = newValue } }
+    var sidebarBuilder: SidebarModelBuilder { get { main.sidebarBuilder } set { main.sidebarBuilder = newValue } }
+    private(set) var commandBar: CommandBar? { get { main.commandBar } set { main.commandBar = newValue } }
+    var barJob: BarJob { get { main.barJob } set { main.barJob = newValue } }
+    var keptBar: CommandBar.Kept? { get { main.keptBar } set { main.keptBar = newValue } }
+    var barCommands: [MenuCommands.Entry] { get { main.barCommands } set { main.barCommands = newValue } }
+    var barPages: [String: String] { get { main.barPages } set { main.barPages = newValue } }
+    var barClosed: [Command] { get { main.barClosed } set { main.barClosed = newValue } }
+    var barSites: [SearchSite] { get { main.barSites } set { main.barSites = newValue } }
+    var cardLater: Later<AnswerCard>? { get { main.cardLater } set { main.cardLater = newValue } }
+    var looseChat: String? { get { main.looseChat } set { main.looseChat = newValue } }
+    var historyShown: Bool { get { main.historyShown } set { main.historyShown = newValue } }
+    var panelKey: String? { get { main.panelKey } set { main.panelKey = newValue } }
+    var sidebarHide: Timer? { get { main.sidebarHide } set { main.sidebarHide = newValue } }
+    private var shownTileHomes: Set<String> { get { main.shownTileHomes } set { main.shownTileHomes = newValue } }
+    private(set) var toast: Toast? { get { main.toast } set { main.toast = newValue } }
+    var emptyLater: Later<EmptyCard>? { get { main.emptyLater } set { main.emptyLater = newValue } }
+    var noteUnderBar: Bool { get { main.noteUnderBar } set { main.noteUnderBar = newValue } }
+    private(set) var switcherView: TabSwitcherView? { get { main.switcherView } set { main.switcherView = newValue } }
+    private(set) var splitDropView: SplitDropView? { get { main.splitDropView } set { main.splitDropView = newValue } }
+    var findLater: Later<FindBar>? { get { main.findLater } set { main.findLater = newValue } }
+    var findPage: HushPage? { get { main.findPage } set { main.findPage = newValue } }
+    var findAsk: Int { get { main.findAsk } set { main.findAsk = newValue } }
+    var boosting: String? { get { main.boosting } set { main.boosting = newValue } }
+    var boostPage: HushPage? { get { main.boostPage } set { main.boostPage = newValue } }
+    var zap: ZapSession? { get { main.zap } set { main.zap = newValue } }
+    var capture: CaptureSession? { get { main.capture } set { main.capture = newValue } }
+    var peekLater: Later<LinkPeekView>? { get { main.peekLater } set { main.peekLater = newValue } }
+    var linkPeek: LinkPeek? { get { main.linkPeek } set { main.linkPeek = newValue } }
+    var switcher: TabSwitcher? { get { main.switcher } set { main.switcher = newValue } }
+    var switches: Int { get { main.switches } set { main.switches = newValue } }
+    var switchAsked: [HushPage] { get { main.switchAsked } set { main.switchAsked = newValue } }
+    var recentTabs: RecentTabs { get { main.recentTabs } set { main.recentTabs = newValue } }
+    private(set) var permissionPrompt: PermissionPrompt? { get { main.permissionPrompt } set { main.permissionPrompt = newValue } }
+    var pageClick: (page: HushPage, point: NSPoint, at: TimeInterval)? { get { main.pageClick } set { main.pageClick = newValue } }
+    private(set) var fullScreen: FullScreenMode? { get { main.fullScreen } set { main.fullScreen = newValue } }
+    private(set) var extensionPopups: ExtensionPopups? { get { main.extensionPopups } set { main.extensionPopups = newValue } }
+    var claudeTask: String? { get { main.claudeTask } set { main.claudeTask = newValue } }
+    private var frontLater: DispatchWorkItem? { get { main.frontLater } set { main.frontLater = newValue } }
+    var pagingForward: Bool? { get { main.pagingForward } set { main.pagingForward = newValue } }
     private(set) var engine: HushEngine!
     private(set) var spaces: Spaces!
     var devMode: DevMode?
@@ -64,36 +129,16 @@ final class AppController: NSObject, NSApplicationDelegate {
     var sitePick: (profile: HushProfile?, at: TimeInterval)?
     private(set) lazy var opener = FileOpener(testing: testing)
     var downloads = DownloadList()
-    private(set) var window: NSWindow?
-    private(set) var addressField: NSTextField?
-    private(set) var shell: ShellView?
-    private var lights: WindowLights?
-    private(set) var stage: PageStage?
     var pageHost: NSView? { stage?.pageHost }
-    var findWasShown = false
-    var claudeChromeHidden = false
     // The task page in the card, and what the toolbar reads while it shows.
     private var claudeShownPage: HushPage? { claudeTask.flatMap { agents.live[$0] }?.window.shown }
     private var displayPage: HushPage? { claudeShownPage ?? page }
-    private(set) var cardDialog: CardDialog?
-    private(set) var appAsk: AppAsk?
-    var recordingLater: Later<RecordingView>?
     var recordingView: RecordingView? { recordingLater?.made }
-    var page: HushPage? {
-        didSet { if page !== oldValue { showDevBar() } }
-    }
-    // Every page the card shows, which is several for a split, with the focused one as page.
-    var shownPanes: [HushPage] = []
-    var panesPending = false
     private(set) var popups: [PopupWindow] = []
     var littles: [LittleWindow] = []
     var littleCount = 0
     private var control: ControlServer?
-    var syncedAddress: String?
-    var spaceTabs: [String: SpaceTabs] = [:]
     func tabID(of page: HushPage) -> String? { spaceTabs.values.lazy.compactMap { $0.id(of: page) }.first }
-    // A Space's open waits on its profile and then on its restore, so a second caller waits for the first one's Space.
-    var opening: [String: Task<SpaceTabs, Error>] = [:]
     // Each Space's pages when the quit began, since they close before the engine names the window that held them.
     private var quitPages: [String: [SessionPage]] = [:]
     private(set) var quitting = false
@@ -101,13 +146,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var quitLittles: [String: Int] = [:]
     // A save rewrites tabs.json whole, so it keeps the Little windows a launch hasn't brought back yet and the ones an import brought for the next launch.
     var pendingLittles: [SavedLittle] = []
-    var current: SpaceTabs? { didSet { settleFrontSoon() } }
-    // A favorite of another Space showing in the card, while the Space in front keeps its own shown tab behind it.
-    var guest: (tabs: SpaceTabs, id: String)? { didSet { settleFrontSoon() } }
-    var wantedGuest: String?
     private lazy var favoriteIcons = FavoriteIcons(folder: supportDir.appending(path: "favorite-icons"))
-    // The Space the user asked for last, so a slow first load can't take the window back from a later switch.
-    var wanted: String?
     private lazy var session = SessionStore(url: supportDir.appending(path: "tabs.json")) { [unowned self] in collectTabs() }
     var tabsFile: TabsFile {
         get { session.file }
@@ -117,17 +156,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     var repeatTimer: DispatchWorkItem?
     // The flag wins for one launch so tests keep short times, and only a menu pick changes the saved choice.
     var archiveAfter: TimeInterval = 12 * 60 * 60
-    private var sidebarRefreshQueued = false
     var quitArmed: TimeInterval = 0
-    var swipe: Swipe?
-    // The list shows this Space's rows while a swipe looks at it, so a refresh in between keeps them.
-    var previewSpace: Space?
-    // A committed swipe waits for its Space's profile, so fingers in that time do nothing.
-    var committing: String?
-    lazy var sidebarBuilder = SidebarModelBuilder(host: self)
     lazy var arcImport = ArcImporter(host: self, testDir: options.testDir, historyHold: options.arcHistoryHold)
-    private(set) var commandBar: CommandBar?
-    var cardLater: Later<AnswerCard>?
     // The overlays built so far, so a scenario can check that a launch or a state read built none.
     var builtOverlays: [String] {
         let made: [(String, Bool)] = [
@@ -139,12 +169,6 @@ final class AppController: NSObject, NSApplicationDelegate {
         return made.filter(\.1).map(\.0)
     }
     var answerCard: AnswerCard? { cardLater?.made }
-    // A chat opened from Agents that wasn't asked on the shown tab, so the panel shows it until the page changes.
-    var looseChat: String?
-    // The title's history floats under the header until the user opens a chat, clicks outside it or leaves the tab.
-    var historyShown = false
-    // Each tab keeps its panel the way the user left it. A split counts as its first tab, and "" stands for no tab.
-    var panelKey: String?
     var openPanels: Set<String> = []
     var keptPanels: [String: AnswerCard.Kept] = [:]
     // The tabs a chat's read woke, until the user shows one or its turn ends.
@@ -158,66 +182,28 @@ final class AppController: NSObject, NSApplicationDelegate {
         weak var page: HushPage?
     }
     var loadWaits: [LoadWait] = []
-    var sidebarHide: Timer?
-    private var shownTileHomes: Set<String> = []
     // The tab Add Split View opened the command bar for, until the bar closes.
     // What Return in the open bar does: a new tab, a tab beside this tab's split, a new tab in this folder, or a tab for the shown chat.
     enum BarJob: Equatable {
         case tab, split(String), folder(String), chat
     }
-    var barJob = BarJob.tab
     var splitAnchor: String? { if case .split(let anchor) = barJob { anchor } else { nil } }
     var barFolder: String? { if case .folder(let id) = barJob { id } else { nil } }
-    // What the bar held when Cmd+T closed it, so the next Cmd+T brings it back.
-    var keptBar: CommandBar.Kept?
     var commandIcons: [String: NSImage] = [:]
     // The bar asks again on every keystroke, so one lookup per address serves every row waiting on it.
     var iconWaiters: [String: [(NSImage) -> Void]] = [:]
-    var barCommands: [MenuCommands.Entry] = []
-    // The page URL of each closed or archived tab command, so removing its row can forget the page.
-    var barPages: [String: String] = [:]
-    // Recently Closed commands newest first, since the menu lists them in its own order.
-    var barClosed: [Command] = []
-    var barSites: [SearchSite] = []
-    var findLater: Later<FindBar>?
     var findBar: FindBar? { findLater?.made }
     private(set) var zaps: Zaps!
     private(set) var boosts: Boosts!
-    var boosting: String?
-    weak var boostPage: HushPage?
-    var zap: ZapSession?
-    var capture: CaptureSession?
-    weak var findPage: HushPage?
-    // Each search bumps this, so answers to an older search can't overwrite the count.
-    var findAsk = 0
-    private(set) var toast: Toast?
     private(set) var sharedExtensions: SharedExtensions!
     private(set) var extensionUpdates: ExtensionUpdates!
     // Nothing checks a store file's signature, so only a test instance may take it from another server.
     private(set) lazy var storeFetch = StoreFetch(endpoint: testing ? options.store.map(StoreEndpoint.init(base:)) : StoreEndpoint(),
                                                   folder: supportDir.appending(path: "store-downloads"))
-    var emptyLater: Later<EmptyCard>?
     var emptyCard: EmptyCard? { emptyLater?.made }
-    // The bar lists the closed tabs and opens a typed address itself, so the empty note waits under it until it closes.
-    var noteUnderBar = false
-    private(set) var switcherView: TabSwitcherView?
-    private(set) var splitDropView: SplitDropView?
-    var peekLater: Later<LinkPeekView>?
     var linkPeekView: LinkPeekView? { peekLater?.made }
-    // The Peek dims the page under it, so the page's link status pill stays away while the Peek shows.
-    var linkPeek: LinkPeek? { didSet { stage?.statusHeld = linkPeek != nil } }
-    var switcher: TabSwitcher?
-    var switches = 0
-    // The pages asked for a thumbnail by the open switch, which lets go of each when it ends.
-    var switchAsked: [HushPage] = []
-    // The user moves between Spaces mid-task, so Ctrl+Tab reads one list for the window instead of each Space's own.
-    var recentTabs = RecentTabs()
-    private(set) var permissionPrompt: PermissionPrompt?
-    var pageClick: (page: HushPage, point: NSPoint, at: TimeInterval)?
     // Claude's ask about the user's Spaces waits here, so the chat that asked and the page's prompt can each show it in turn.
     var waitingAsk: (ask: ClaudeAsk, answer: (Bool?) -> Void)?
-    private(set) var fullScreen: FullScreenMode?
-    private(set) var extensionPopups: ExtensionPopups?
     private(set) lazy var pageMenus = PageMenus(testing: testing)
     // Only a page's first floating video builds the panel, so a read asks pipMade.
     private(set) var pipMade: PiPWindow?
@@ -228,8 +214,6 @@ final class AppController: NSObject, NSApplicationDelegate {
         pipMade = made
         return made
     }
-    // The task whose page shows in the card, so the sidebar row, the strip and Cmd+W read one name.
-    var claudeTask: String?
     // Links from other apps wait here until the first Space shows.
     var ready = false
     private var pendingURLs: [URL] = []
@@ -239,6 +223,8 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     init(options: Options) {
         self.options = options
+        super.init()
+        main = BrowserWindow(app: self, kind: .main)
     }
 
     var testing: Bool { options.testDir != nil }
@@ -1070,12 +1056,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         shown?.isFront = window.isKeyWindow
     }
 
-    private var frontLater: DispatchWorkItem?
     // The Space the engine calls focused, which follows the shown one a moment later.
     var engineFront: String? { spaceTabs.first { $0.value.browser.isFront }?.key }
 
     // The engine's work on a focus change holds the main thread 3 to 5 ms, so a newly shown Space takes the focus once its page has drawn.
-    private func settleFrontSoon() {
+    func settleFrontSoon() {
         frontLater?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.settleFront() }
         frontLater = work
@@ -1137,8 +1122,6 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
     }
 
-    // The old list's picture is a main-thread draw, so the refresh that swaps the list takes it and the page is asked to show first.
-    var pagingForward: Bool?
 
     func refreshSidebar() {
         guard let current, let sidebar = shell?.sidebar else { return }

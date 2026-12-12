@@ -219,7 +219,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     var ready = false
     private var pendingURLs: [URL] = []
     lazy var tabSleep = TabSleep(override: options.sleepAfter, sleepsRestored: !options.restoredAwake, watchesSystem: !testing) { [weak self] page in
-        self?.spaceTabs.values.lazy.compactMap { tabs in tabs.id(of: page).map { tabs.list.isPinned($0) } }.first == true ? .kept : .open
+        self?.main.spaceTabs.values.lazy.compactMap { tabs in tabs.id(of: page).map { tabs.list.isPinned($0) } }.first == true ? .kept : .open
     }
 
     init(options: Options) {
@@ -476,7 +476,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func wireAgents() {
         agents.lends.onNeed = { [weak self] lend in await self?.wakeForRead(lend) ?? false }
-        agents.lends.onToast = { [weak self] text, kind in self?.toast?.show(text, kind) }
+        agents.lends.onToast = { [weak self] text, kind in self?.main.toast?.show(text, kind) }
         agents.lends.onAsk = { [weak self] lend, summary in
             guard let self, let run = lend.driver else { return }
             if let summary {
@@ -557,7 +557,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             busy: { [weak self] in self?.updateBusy() ?? [] },
             typedAgo: { [weak self] in self?.typedAgo() },
             quit: { NSApp.terminate(nil) },
-            toast: { [weak self] text in self?.toast?.show(text, .done) },
+            toast: { [weak self] text in self?.main.toast?.show(text, .done) },
             changed: { [weak self] in self?.showUpdateItem() }))
         updater.start()
     }
@@ -718,7 +718,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         sidebarRefreshQueued = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.sidebarRefreshQueued = false
+            self.main.sidebarRefreshQueued = false
             self.refreshSidebar()
         }
     }
@@ -970,7 +970,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         var ask = Ask(title: "Delete Browsing Data", message: "Site permissions and extensions stay. This can't be undone.",
                       confirm: "Delete Data", destructive: true, form: form)
         ask.ready = { [weak form] in form?.pick.isEmpty == false }
-        form.onChange = { [weak self] in self?.appAsk?.refresh() }
+        form.onChange = { [weak self] in self?.main.appAsk?.refresh() }
         showAsk(ask) { [weak self] text in
             guard text != nil else { return }
             Task { await self?.deleteData(form.pick, in: space) }

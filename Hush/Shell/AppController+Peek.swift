@@ -99,20 +99,20 @@ extension AppController {
         let number = switches
         // A picture of the shown page is real work for the GPU process, so a quick press never asks, and a held one asks 0.05 s before the strip shows.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            guard let self, self.switches == number, self.switcher != nil else { return }
+            guard let self, self.main.switches == number, self.main.switcher != nil else { return }
             for id in made.ids {
                 guard let page = self.switchPage(id) else { continue }
-                self.switchAsked.append(page)
+                self.main.switchAsked.append(page)
                 page.askThumbnail { [weak self] image in
-                    guard let self, self.switches == number else { return }
-                    self.switcherView?.setPicture(image, for: id)
+                    guard let self, self.main.switches == number else { return }
+                    self.main.switcherView?.setPicture(image, for: id)
                 }
             }
         }
         // A quick press and release switches before the strip would show, so the strip never flashes.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            guard let self, self.switches == number, let switcher = self.switcher, let current = self.current,
-                  let root = self.shell else { return }
+            guard let self, self.main.switches == number, let switcher = self.main.switcher, let current = self.main.current,
+                  let root = self.main.shell else { return }
             let tiles = switcher.ids.map { id in
                 if let task = Self.recentTask(id) { return self.claudeTile(id, task: task) }
                 let owner = self.tabs(holding: id)
@@ -123,7 +123,7 @@ extension AppController {
             root.layoutSubtreeIfNeeded()
             let card = root.card.convert(root.card.bounds, to: root)
             let layout = SwitcherLayout.fit(count: tiles.count, cardX: card.minX, cardWidth: card.width, window: root.bounds.width)
-            self.switcherView?.show(tiles, selected: switcher.selected, layout: layout)
+            self.main.switcherView?.show(tiles, selected: switcher.selected, layout: layout)
         }
     }
 
@@ -370,7 +370,7 @@ extension AppController {
         guard ready, let next = spaceTabs.values.compactMap({ $0.nextArchive(after: after) }).min() else { return }
         let timer = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            for tabs in self.spaceTabs.values { tabs.archiveDue(after: after) }
+            for tabs in self.main.spaceTabs.values { tabs.archiveDue(after: after) }
             self.armArchive()
         }
         archiveTimer = timer

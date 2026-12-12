@@ -98,7 +98,7 @@ extension AppController {
         if fullScreen?.active == true, fullScreen?.page !== next { fullScreen?.end() }
         if let shown = page, shown !== next {
             shown.dialogs = nil
-            closeFind(focusPage: false)
+            main.closeFind(focusPage: false)
             extensionPopups?.close("tab switch")
         }
         if page !== next { looseChat = nil }
@@ -141,10 +141,10 @@ extension AppController {
         panesPending = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.panesPending = false
-            guard let current = self.current, let page = self.page, let id = current.id(of: page) else { return }
+            self.main.panesPending = false
+            guard let current = self.main.current, let page = self.page, let id = current.id(of: page) else { return }
             let wanted = current.panes(for: id)
-            guard wanted.count != self.shownPanes.count || zip(wanted, self.shownPanes).contains(where: { $0 !== $1 }) else { return }
+            guard wanted.count != self.main.shownPanes.count || zip(wanted, self.main.shownPanes).contains(where: { $0 !== $1 }) else { return }
             self.show(page)
         }
     }
@@ -253,7 +253,7 @@ extension AppController {
         let leaving = shownPanes.filter(tracked)
         for gone in leaving where gone.canAutoPiP { gone.startPiP() }
         fullScreen?.end()
-        closeFind(focusPage: false)
+        main.closeFind(focusPage: false)
         shell?.toolbar.showZoom(nil)
         shell?.toolbar.showInsecure(false)
         shell?.toolbar.showStore(nil)
@@ -440,7 +440,7 @@ extension AppController {
     // The engine holds a close while sendEvent runs, so the folder's pages close on the next turn as a single close does.
     func deleteFolder(_ id: String) {
         DispatchQueue.main.async { [weak self] in
-            guard let folder = self?.current?.list.folder(id) else { return }
+            guard let folder = self?.main.current?.list.folder(id) else { return }
             self?.askShownFirst(folder.tabs.map(\.id)) { [weak self] in self?.deleteFolderNow(id) }
         }
     }
@@ -461,7 +461,7 @@ extension AppController {
             toast?.hide()
             var back: [String] = []
             glideRows(in: current) { back = current.undelete(outcome.was) }
-            if outcome.wasActive, let shown, back.contains(shown), current === self.current, guest == nil { showTab(shown) }
+            if outcome.wasActive, let shown, back.contains(shown), current === self.main.current, guest == nil { showTab(shown) }
         }
     }
 
@@ -636,7 +636,7 @@ extension AppController {
             owner.move(id, to: .pinned(folder: nil, index: 0))
             // Another Space's change redraws a moment later, so the tile leaves now while the move still glides.
             self?.refreshSidebar()
-            self?.toast?.show("Pinned in \(home.name)", .pinned, action: "Show") { [weak self] in
+            self?.main.toast?.show("Pinned in \(home.name)", .pinned, action: "Show") { [weak self] in
                 Task { await self?.showTab(id, in: home.id) }
             }
         }
@@ -686,7 +686,7 @@ extension AppController {
         }
         toast?.show("Moved to \(space.name)", .moved, action: "Always for \(site)") { [weak self] in
             self?.spaces.claimSite(site, for: space.id)
-            self?.toast?.show("Links to \(site) open in \(space.name)", .moved)
+            self?.main.toast?.show("Links to \(site) open in \(space.name)", .moved)
         }
     }
 

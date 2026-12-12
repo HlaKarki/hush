@@ -1,7 +1,7 @@
 import AppKit
 import HushCore
 
-extension AppController {
+extension BrowserWindow {
     @objc func findInPage(_ sender: Any?) {
         guard page != nil, cardDialog?.showing == nil, let bar = findLater?.view else { return NSSound.beep() }
         let opening = bar.isHidden
@@ -16,12 +16,12 @@ extension AppController {
     @objc func findPrevious(_ sender: Any?) { stepFind(forward: false) }
 
     func stepFind(forward: Bool) {
-        guard let bar = findBar, !bar.isHidden else { return findInPage(nil) }
+        guard let bar = app.findBar, !bar.isHidden else { return findInPage(nil) }
         find(bar.field.stringValue, forward: forward)
     }
 
     func find(_ text: String, forward: Bool) {
-        guard let bar = findBar, let page else { return NSSound.beep() }
+        guard let bar = app.findBar, let page else { return NSSound.beep() }
         if let searched = findPage, searched !== page { searched.stopFind() }
         findPage = page
         findAsk += 1
@@ -33,12 +33,12 @@ extension AppController {
     }
 
     func closeFind(focusPage focus: Bool) {
-        guard let bar = findBar, !bar.isHidden else { return }
+        guard let bar = app.findBar, !bar.isHidden else { return }
         findAsk += 1
         findPage?.stopFind()
         findPage = nil
         bar.isHidden = true
         bar.clear()
-        if focus { focusPage() }
+        if focus { app.focusPage() }
     }
 }

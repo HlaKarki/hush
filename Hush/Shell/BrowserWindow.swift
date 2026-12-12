@@ -318,8 +318,8 @@ final class BrowserWindow: NSObject {
         let find = Later<FindBar>({ [weak self] in
             let find = FindBar()
             find.isHidden = true
-            find.onSearch = { [weak self] text, forward in self?.app.find(text, forward: forward) }
-            find.onClose = { [weak self] in self?.app.closeFind(focusPage: true) }
+            find.onSearch = { [weak self] text, forward in self?.find(text, forward: forward) }
+            find.onClose = { [weak self] in self?.closeFind(focusPage: true) }
             return find
         }, placed: { [weak card = root.card] find in
             guard let card else { return }

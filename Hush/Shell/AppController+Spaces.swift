@@ -74,9 +74,9 @@ extension AppController {
         made.browser.onPageClosed = { [weak self, unowned made] in self?.pageClosed($0, in: made) }
         made.browser.onActions = { [weak self, unowned made] in if made.browser === self?.shownBrowser { self?.refreshExtensions() } }
         made.browser.onPopup = { [weak self, unowned made] popup in
-            self?.extensionPopups?.arrived(popup, from: made.browser, current: made.browser === self?.shownBrowser)
+            self?.main.extensionPopups?.arrived(popup, from: made.browser, current: made.browser === self?.shownBrowser)
         }
-        made.browser.onPopupClosed = { [weak self] in self?.extensionPopups?.closed($0) }
+        made.browser.onPopupClosed = { [weak self] in self?.main.extensionPopups?.closed($0) }
         if let restored { made.adoptRestored(restored.pages, session: session?.pages ?? []) }
         spaceTabs[space.id] = made
         if saved == nil, startTab { made.select(made.openTab(options.startURL)) }
@@ -177,7 +177,7 @@ extension AppController {
             if target == nil { sidebar.swipeRestoreScroll() }
         }
         swipe.step = step
-        self.swipe = swipe
+        self.main.swipe = swipe
         sidebar.swipeShow(swipe.shown, side: target == nil ? nil : CGFloat(step))
         if let target, let index = spaces.list.firstIndex(where: { $0.id == target.id }) {
             shell.tint(between: swipe.color, and: SpaceColor.color(for: target, at: index), progress: abs(swipe.shown) / width)
@@ -188,7 +188,7 @@ extension AppController {
 
     func endSwipe(travel: Double?, velocity: Double) {
         guard let swipe, let shell else { return }
-        self.swipe = nil
+        self.main.swipe = nil
         let width = shell.sidebar.swipeWidth
         let target = swipe.target
         let shown = travel.map { SpaceSwipe.shown(travel: $0, width: width, canGo: target != nil) } ?? swipe.shown
@@ -204,7 +204,7 @@ extension AppController {
             Task { await activate(target, handOff: true) }
         } else {
             shell.sidebar.swipeSettle(shown, side: side, commit: false, velocity: velocity) { [weak self] in
-                self?.previewSpace = nil
+                self?.main.previewSpace = nil
                 self?.refreshSidebar()
             }
             shell.springTint(to: swipe.color, velocity: speed)

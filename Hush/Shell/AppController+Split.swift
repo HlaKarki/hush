@@ -96,7 +96,7 @@ extension AppController {
 
     func endZap(refocus: Bool = true) {
         guard let zap else { return }
-        self.zap = nil
+        self.main.zap = nil
         let hadFocus = window?.firstResponder === zap.layer
         zap.stop()
         Log.line("zap off for \(zap.site)")
@@ -119,7 +119,7 @@ extension AppController {
         session.onFail = { [weak self] why in
             Log.line("FAIL capture failed on \(site): \(why)")
             self?.endCapture()
-            self?.toast?.show("Capture failed", .problem)
+            self?.main.toast?.show("Capture failed", .problem)
         }
         capture = session
         stage.startPick()
@@ -129,7 +129,7 @@ extension AppController {
 
     func endCapture(refocus: Bool = true) {
         guard let capture else { return }
-        self.capture = nil
+        self.main.capture = nil
         let hadFocus = window?.firstResponder === capture.layer
         capture.stop()
         Log.line("capture off for \(capture.site)")

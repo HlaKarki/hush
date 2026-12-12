@@ -293,7 +293,7 @@ extension AppController {
     func followUp(_ name: String, text: String) {
         deliver(name, send: { [weak self] lend, lent, reads, move in
             self?.runs.followUp(name, text: text, lend: lend, lent: lent, reads: reads, move: move) ?? false
-        }, sent: { [weak self] in self?.window?.makeFirstResponder(self?.answerCard?.text) })
+        }, sent: { [weak self] in self?.main.window?.makeFirstResponder(self?.answerCard?.text) })
     }
 
     // A reply goes to the chat's own tab. A chat whose tab closed goes on with the shown page, and the chat moves there with its Space.
@@ -412,7 +412,7 @@ extension AppController {
         deliver(name, send: { [weak self] lend, lent, reads, move in
             self?.runs.retry(name, lend: lend, lent: lent, reads: reads, move: move) ?? false
         }, sent: { [weak self] in
-            if self?.answerCard?.run == name { self?.window?.makeFirstResponder(self?.answerCard?.text) }
+            if self?.answerCard?.run == name { self?.main.window?.makeFirstResponder(self?.answerCard?.text) }
         })
     }
 

@@ -443,3 +443,35 @@ test("Cmd+W in a private window with no tab showing closes the window, and a pri
   await closeWindow(win);
   expect(JSON.parse(savedTabs().toString()).privateFrame.x).toBe(120);
 });
+
+test("a pin the main window moves into a Space only a private window has open reaches that window and survives its next edit", async () => {
+  const row = (s: any, title: string) => s.sidebar.rows.find((r: any) => r.title === title);
+  await hush.newTab(fixtures.url("/second"));
+  let s = await hush.waitFor("Second open", s => s.page?.title === "Second" && !s.page.loading);
+  await hush.menu(...center(row(s, "Second").frame), "Pin Tab");
+  s = await hush.waitFor("Second pinned", s => s.tabs.general.pinned.length === 1);
+  const moving = s.tabs.general.pinned[0].id;
+  await hush.click(...center(row(s, "Jar empty").frame));
+  await hush.waitFor("the jar shown", s => s.page?.title === "Jar empty");
+
+  const win = await newPrivate();
+  const w = hush.window(win);
+  s = await hush.state();
+  const index = s.sidebar.spaces.findIndex((b: any) => s.tabs[b.id] === undefined);
+  const { id: target, name } = s.sidebar.spaces[index];
+  await w.key(String(index + 1), "ctrl");
+  s = await hush.waitFor("the private window on a Space the main window hasn't opened", s => s.windows[win].space === target);
+  expect(s.tabs[target]).toBeUndefined();
+
+  await hush.menu(...center(row(s, "Second").frame), `Move to Space > ${name}`);
+  s = await hush.waitFor("the pin in the private window's Space", s => s.windows[win].tabs[target]?.pinned.some((t: any) => t.id === moving));
+  expect(s.tabs.general.pinned).toEqual([]);
+
+  // The private window's next edit hands its list back, so the moved pin must already be in it.
+  s = await hush.state();
+  await w.menu(...center(row(s.windows[win], "Second").frame), "Add to Favorites");
+  await hush.waitFor("the pin a favorite in private", s => s.windows[win].tabs[target].favorites.some((t: any) => t.id === moving));
+  for (let i = 0; i < 40 && !JSON.parse(savedTabs().toString()).spaces[target]?.favorites?.includes(moving); i++) await Bun.sleep(50);
+  expect(JSON.parse(savedTabs().toString()).spaces[target].favorites).toContain(moving);
+  await closeWindow(win);
+});

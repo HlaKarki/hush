@@ -76,7 +76,10 @@ final class HushProfile: NSObject {
         return made
     }()
 
-    func logged(_ name: @autoclosure () -> String) -> String { dir == nil ? "a private page" : name() }
+    // A private profile has no folder of its own, and that is the one definition of private.
+    var isPrivate: Bool { dir == nil }
+
+    func logged(_ name: @autoclosure () -> String) -> String { isPrivate ? "a private page" : name() }
 
     // The command bar ranks a copy of the pages on each key, so the profile keeps them in the rank's own type and the copy costs nothing.
     typealias Page = VisitedPage

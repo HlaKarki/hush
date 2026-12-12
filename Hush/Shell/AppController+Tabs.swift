@@ -318,7 +318,7 @@ extension AppController {
 
     // The Space in front when it runs on the guest's profile, which then holds the page, and the guest's own Space otherwise.
     func keeper(of opened: HushPage, from tabs: SpaceTabs) -> SpaceTabs {
-        guard let current, current !== tabs, current.browser.profileFolder == tabs.browser.profileFolder else { return tabs }
+        guard let current, current !== tabs, current.browser.profile === tabs.browser.profile else { return tabs }
         current.browser.take(opened, from: tabs.browser)
         Log.line("a favorite's page opened in \(current.space.id), which shares \(tabs.space.id)'s profile")
         return current
@@ -578,7 +578,7 @@ extension AppController {
         let shown = source.list.active
         let follow = guest == nil && moving.contains { $0.id == shown }
         // A Space on the same profile can hold the page itself, so the tab keeps its history, scroll, typed text and lend.
-        let sibling = spaces.find(space.id)?.profile.map { $0 == source.browser.profileFolder } ?? false
+        let sibling = spaces.find(space.id)?.profile.map { engine.profiles[$0] === source.browser.profile } ?? false
         var target = spaceTabs[space.id]
         if target == nil, sibling { target = try? await tabs(for: space, startTab: false) }
         let kept = sibling && target != nil ? source.handOver(moving.map(\.id)) : [:]

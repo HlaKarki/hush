@@ -93,11 +93,14 @@ final class SiteNote {
     // WebKit has no renotify, so a replacement always stays quiet.
     let renotify = false
     let profile: String
+    // The profile object itself, since a private profile has its regular profile's folder.
+    weak var home: HushProfile?
 
-    fileprivate init(_ data: NSDictionary, source: Source, page: URL?, profile: String) {
+    fileprivate init(_ data: NSDictionary, source: Source, page: URL?, profile: HushProfile) {
         self.source = source
         self.page = page
-        self.profile = profile
+        self.profile = profile.folder
+        home = profile
         buttons = []
         title = data["WebNotificationTitleKey"] as? String ?? ""
         message = data["WebNotificationBodyKey"] as? String ?? ""
@@ -107,10 +110,10 @@ final class SiteNote {
         let tag = data["WebNotificationTagKey"] as? String ?? ""
         let uuid = data["WebNotificationUUIDStringKey"] as? String ?? UUID().uuidString
         // A site that posts again under its tag replaces its own notification, as Chromium keys one.
-        key = tag.isEmpty ? uuid : [profile, context, tag].joined(separator: "\n")
+        key = tag.isEmpty ? uuid : [profile.folder, context, tag].joined(separator: "\n")
     }
 
-    init(key: String, title: String, message: String, context: String, icon: NSImage?, buttons: [String], profile: String,
+    init(key: String, title: String, message: String, context: String, icon: NSImage?, buttons: [String], profile: String, home: HushProfile? = nil,
          clicked: @escaping (Int?) -> Void, closed: @escaping (Bool) -> Void) {
         source = .face(clicked: clicked, closed: closed)
         self.key = key
@@ -123,6 +126,7 @@ final class SiteNote {
         iconURL = nil
         self.buttons = buttons.map { ($0, false) }
         self.profile = profile
+        self.home = home
     }
 
     func banner(replaces: Bool) -> SiteBanner {
@@ -263,7 +267,7 @@ final class SiteNoteCenter: NSObject {
             return Log.line("a site notification from a page Hush doesn't know was dropped")
         }
         let id = api.id(notification)
-        let note = SiteNote(data, source: .page(ref: pageRef, id: id, uuid: uuid), page: page.url, profile: page.profile.folder)
+        let note = SiteNote(data, source: .page(ref: pageRef, id: id, uuid: uuid), page: page.url, profile: page.profile)
         guard !isTask(page) else {
             Log.line("a task's page posted a notification, which was refused")
             api.close(owner, uuid)
@@ -281,7 +285,7 @@ final class SiteNoteCenter: NSObject {
     }
 
     fileprivate func showWorker(_ data: NSDictionary, store: WKWebsiteDataStore, profile: HushProfile) {
-        let note = SiteNote(data, source: .worker(store: store, data: data), page: nil, profile: profile.folder)
+        let note = SiteNote(data, source: .worker(store: store, data: data), page: nil, profile: profile)
         // WebKit takes the delegate's call as the show, so a dropped one gets the close a banner the user closed would send.
         guard allowed(note, in: profile) else { return note.tellClosed() }
         replace(with: note)

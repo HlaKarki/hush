@@ -4,6 +4,7 @@ import HushCore
 extension AppController {
     // A private window's page has no Space to share from, so it answers nil.
     func space(of page: HushPage) -> Space? {
+        guard !page.profile.isPrivate else { return nil }
         if let id = spaceTabs.first(where: { $0.value.pages.values.contains { $0 === page } })?.key {
             return spaces.list.first { $0.id == id }
         }
@@ -64,19 +65,19 @@ extension AppController {
 
     // The engine names the window the user used last, even for an agent page's ask, so the ask reaches the user only where the
     // extension shows: its open popup or its page in the shown tab, or its own page in a pop-up window.
-    func extensionGrantAsked(_ ask: ExtensionGrantAsk, folder: String, window asking: NSWindow?,
+    func extensionGrantAsked(_ ask: ExtensionGrantAsk, profile: HushProfile, window asking: NSWindow?,
                                      done: @escaping (Bool) -> Void) {
         func turnDown(_ reason: String) {
             Log.line("extension permission ask from \(ask.name) turned down: \(reason)")
             done(false)
         }
         let own = popups.first { popup in
-            guard popup.window === asking, popup.browser.profileFolder == folder else { return false }
+            guard popup.window === asking, popup.browser.profile === profile else { return false }
             return popup.page?.url?.scheme == "chrome-extension" && popup.page?.url?.host() == ask.id
         }
         if let page = own?.page { return page.askAboutExtension(ask.name, kinds: ask.messages, verb: .grant) { yes, _ in done(yes) } }
         guard let asking, asking === shownBrowser?.window else { return turnDown("not the user's window") }
-        guard let front, front.tabs.browser.profileFolder == folder else { return turnDown("its Space isn't showing") }
+        guard let front, front.tabs.browser.profile === profile else { return turnDown("its Space isn't showing") }
         guard let page = front.tabs.pages[front.id] else { return turnDown("no tab is showing") }
         let shownURL = page.url
         let inExtension = extensionPopups?.shown?.popup.id == ask.id

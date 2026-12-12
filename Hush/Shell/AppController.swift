@@ -61,7 +61,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private(set) lazy var notifier = Notifier(testing: testing)
     private lazy var siteNotes = SiteNotes(notifier: notifier)
     // A site may bring its page forward only right after the user picked its banner, so no page takes the front by itself.
-    var sitePick: (profile: String, at: TimeInterval)?
+    var sitePick: (profile: HushProfile?, at: TimeInterval)?
     private(set) lazy var opener = FileOpener(testing: testing)
     var downloads = DownloadList()
     private(set) var window: NSWindow?
@@ -349,9 +349,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         engine.delegate = self
         PageMenuGate.presenter = pageMenus
         engine.onDownload = { [weak self] in self?.downloaded($0) }
-        engine.onExtensionGrant = { [weak self] folder, ask, window, done in
+        engine.onExtensionGrant = { [weak self] profile, ask, window, done in
             guard let self else { return done(false) }
-            extensionGrantAsked(ask, folder: folder, window: window, done: done)
+            extensionGrantAsked(ask, profile: profile, window: window, done: done)
         }
         engine.tabHome = { [weak self] popup in
             guard let self, let space = popups.first(where: { $0.browser === popup })?.space else { return nil }
@@ -1601,8 +1601,8 @@ extension AppController: HushEngineDelegate {
     // A page in the shown Space opens nearly every popup, so a popup on the shown Space's profile belongs to it.
     func engine(_ engine: HushEngine, didOpenPopup browser: HushBrowser) {
         let popup = PopupWindow(browser: browser, offscreen: testing)
-        let shown = (guest?.tabs ?? current).flatMap { $0.browser.profileFolder == browser.profileFolder ? $0.space.id : nil }
-        popup.space = shown ?? spaceTabs.values.first { $0.browser.profileFolder == browser.profileFolder }?.space.id
+        let shown = (guest?.tabs ?? current).flatMap { $0.browser.profile === browser.profile ? $0.space.id : nil }
+        popup.space = shown ?? spaceTabs.values.first { $0.browser.profile === browser.profile }?.space.id
         popups.append(popup)
     }
 

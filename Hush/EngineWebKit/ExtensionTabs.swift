@@ -12,7 +12,7 @@ extension HushBrowser: WKWebExtensionWindow {
 
     func windowState(for context: WKWebExtensionContext) -> WKWebExtension.WindowState { .normal }
 
-    func isPrivate(for context: WKWebExtensionContext) -> Bool { false }
+    func isPrivate(for context: WKWebExtensionContext) -> Bool { profile.isPrivate }
 
     func frame(for context: WKWebExtensionContext) -> CGRect { window?.frame ?? .null }
 

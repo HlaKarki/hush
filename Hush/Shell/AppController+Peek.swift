@@ -150,7 +150,7 @@ extension AppController {
     }
 
     func profile(holding id: String) -> HushProfile? {
-        tabs(holding: id).flatMap { engine.profiles[$0.browser.profileFolder] }
+        tabs(holding: id)?.browser.profile
     }
 
     // The sleep timer runs an hour or more, so a scenario puts a hidden tab to sleep itself.

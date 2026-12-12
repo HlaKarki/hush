@@ -530,12 +530,12 @@ final class AgentHost {
         func address(_ page: HushPage) -> Substring? { page.url.map { CommandRows.page($0.absoluteString) } }
         guard let posted = note.page.map({ CommandRows.page($0.absoluteString) }),
               let task = live.values.first(where: { task in
-                  task.window.browser.profileFolder == note.profile && task.window.pages.contains { address($0) == posted }
+                  task.window.browser.profile === note.home && task.window.pages.contains { address($0) == posted }
               }) else { return false }
         // The note could come from the user's own page at that address, like the user's mail, so it posts.
         let taskPages = live.values.flatMap(\.window.pages)
         let theUsers = engine.browsers.contains { browser in
-            browser.profileFolder == note.profile
+            browser.profile === note.home
                 && browser.pages.contains { page in address(page) == posted && !taskPages.contains { $0 === page } }
         }
         if theUsers {

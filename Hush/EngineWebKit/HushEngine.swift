@@ -48,7 +48,7 @@ final class HushEngine: NSObject {
     var tabHome: ((HushBrowser) -> HushBrowser?)?
     var onDownload: ((HushDownload) -> Void)?
     let siteNotes = SiteNoteCenter.shared
-    var onExtensionGrant: ((_ folder: String, ExtensionGrantAsk, _ window: NSWindow?, _ done: @escaping (Bool) -> Void) -> Void)?
+    var onExtensionGrant: ((_ profile: HushProfile, ExtensionGrantAsk, _ window: NSWindow?, _ done: @escaping (Bool) -> Void) -> Void)?
     private lazy var book = ProfileBook(file: config.dataDir.appending(path: "WebKit Profiles.json"))
     // A test instance's host rules need their proxy up before the first data store loads a page.
     private lazy var hostMap: Task<HostMap?, Never> = Task { [config] in
@@ -261,7 +261,7 @@ final class HushEngine: NSObject {
         profile.extensions.engine = self
         profile.onExtensionGrant = { [weak self, weak profile] ask, window, done in
             guard let forward = self?.onExtensionGrant, let profile else { return done(false) }
-            forward(profile.folder, ask, window, done)
+            forward(profile, ask, window, done)
         }
         profiles[profile.folder] = profile
         await profile.restoreSessionCookies()
@@ -347,10 +347,6 @@ final class HushEngine: NSObject {
         }
         book.cleared(entry)
         Log.line("a deleted profile's files left the disk" + (atLaunch ? " at launch" : ""))
-    }
-
-    func resetPermissions(profileFolder: String, for page: URL) -> Int {
-        profiles[profileFolder]?.resetPermissions(for: page) ?? 0
     }
 
     func cancelDownload(_ id: String) -> Bool {

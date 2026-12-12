@@ -39,7 +39,7 @@ final class ProfileExtensions: NSObject {
 
     let controller: WKWebExtensionController
     weak var engine: HushEngine?
-    private weak var profile: HushProfile?
+    private(set) weak var profile: HushProfile?
     private let file: URL?
     private let dataFolder: URL?
     private let testing: Bool

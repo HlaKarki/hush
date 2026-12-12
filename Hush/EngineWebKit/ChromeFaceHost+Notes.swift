@@ -21,7 +21,7 @@ extension ChromeFaceHost {
         let message = ([note["message"] as? String] + items + [percent, note["contextMessage"] as? String]).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         let made = SiteNote(key: noteKey(id, nid), title: note["title"] as? String ?? "", message: message,
                             context: owner.name(of: id) ?? "", icon: icon(note, of: id),
-                            buttons: Array(strings(note["buttons"]).prefix(2)), profile: profile,
+                            buttons: Array(strings(note["buttons"]).prefix(2)), profile: profile, home: owner.profile,
                             clicked: { [weak self] button in
                                 // macOS takes the banner down at a click, so the note leaves getAll with it.
                                 self?.faces[id]?.notes[nid] = nil

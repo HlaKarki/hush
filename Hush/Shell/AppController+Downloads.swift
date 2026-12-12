@@ -62,11 +62,11 @@ extension AppController {
     // A click on a site's banner brings Hush forward on the tab that posted it, while a tab still shows that page.
     // A service worker's notification names no page, so its site picks the tab through wantsFront.
     func sitePicked(_ note: SiteNote, body: Bool) {
-        sitePick = (note.profile, ProcessInfo.processInfo.systemUptime)
+        sitePick = (note.home, ProcessInfo.processInfo.systemUptime)
         guard body else { return }
         let posted = note.page.map { CommandRows.page($0.absoluteString) }
         let front = current?.space.id
-        let holders = spaceTabs.filter { $0.value.browser.profileFolder == note.profile }.sorted { a, b in a.key == front && b.key != front }
+        let holders = spaceTabs.filter { $0.value.browser.profile === note.home }.sorted { a, b in a.key == front && b.key != front }
         let home = posted.flatMap { address in
             holders.lazy.compactMap { entry in
                 entry.value.pages.first { $0.value.url.map { CommandRows.page($0.absoluteString) } == address }.map { (entry.key, $0.key) }
@@ -80,7 +80,7 @@ extension AppController {
 
     func sitePickOpen(for tabs: SpaceTabs) -> Bool {
         guard let sitePick else { return false }
-        return sitePick.profile == tabs.browser.profileFolder && ProcessInfo.processInfo.systemUptime - sitePick.at < 2
+        return sitePick.profile === tabs.browser.profile && ProcessInfo.processInfo.systemUptime - sitePick.at < 2
     }
 
     func wantsFront(_ page: HushPage, in tabs: SpaceTabs) {

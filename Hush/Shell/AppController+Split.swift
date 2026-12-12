@@ -271,7 +271,7 @@ extension AppController {
             guard let self, let address = owner.pages[id]?.url?.absoluteString ?? owner.list.tab(id)?.url,
                   let url = URL(string: address), let host = url.host() else { return NSSound.beep() }
             let site = url.port.map { "\(host):\($0)" } ?? host
-            let count = engine.resetPermissions(profileFolder: owner.browser.profileFolder, for: url)
+            let count = owner.browser.profile.resetPermissions(for: url)
             toast?.show(count == 0 ? "\(site) has no saved permissions" : "Reset permissions for \(site)", count == 0 ? .note : .done)
         }
     }

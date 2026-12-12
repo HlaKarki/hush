@@ -101,6 +101,13 @@ final class AppController: NSObject, NSApplicationDelegate {
         get { session.file }
         _modify { yield &session.file }
     }
+    func sharedList(of space: String) -> TabList? { (main.spaceTabs[space]?.list ?? tabsFile.spaces[space])?.shared }
+
+    func setFavoriteOrder(_ order: [String], from window: BrowserWindow) {
+        tabsFile.favorites = order
+        scheduleSave()
+        for other in windows where other !== window { other.refreshSidebarSoon() }
+    }
     var archiveTimer: DispatchWorkItem?
     var repeatTimer: DispatchWorkItem?
     // The flag wins for one launch so tests keep short times, and only a menu pick changes the saved choice.

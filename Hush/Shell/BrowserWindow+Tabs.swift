@@ -347,9 +347,10 @@ extension BrowserWindow {
 
     // A Space the user hasn't opened this launch keeps its tabs in tabs.json only, so Claude's edit changes the saved list and loads no profile.
     func editSaved(_ id: String, _ body: (inout TabList) -> Void) {
-        var list = tabsFile.spaces[id] ?? TabList()
+        assert(!isPrivate, "a private window loads a Space before it edits its list")
+        var list = app.tabsFile.spaces[id] ?? TabList()
         body(&list)
-        tabsFile.spaces[id] = list
+        app.tabsFile.spaces[id] = list
         scheduleSave()
     }
 
@@ -580,7 +581,8 @@ extension BrowserWindow {
         // A Space on the same profile can hold the page itself, so the tab keeps its history, scroll, typed text and lend.
         let sibling = spaces.find(space.id)?.profile.map { engine.profiles[$0] === source.browser.profile } ?? false
         var target = spaceTabs[space.id]
-        if target == nil, sibling { target = try? await tabs(for: space, startTab: false) }
+        if target == nil, sibling || isPrivate { target = try? await tabs(for: space, startTab: false) }
+        if target == nil, isPrivate { return }
         let kept = sibling && target != nil ? source.handOver(moving.map(\.id)) : [:]
         if let target {
             target.edit(place)
@@ -591,10 +593,10 @@ extension BrowserWindow {
             if follow, let shown { target.select(shown) }
             if !kept.isEmpty { Log.line("\(kept.count) of \(moving.count) moved tabs kept their pages in \(space.id)") }
         } else {
-            var list = tabsFile.spaces[space.id] ?? TabList()
+            var list = app.tabsFile.spaces[space.id] ?? TabList()
             place(&list)
             if follow { list.active = shown }
-            tabsFile.spaces[space.id] = list
+            app.tabsFile.spaces[space.id] = list
         }
         endLends(moving.map(\.id), in: source)
         if follow { await activate(space) }
@@ -608,8 +610,15 @@ extension BrowserWindow {
     // Each tab stays in its own Space's list, so a drop among the tiles records the window's order and lines that Space's favorites up with it.
     func placeFavorite(_ id: String, at index: Int) {
         guard let home = favoriteHome(id) ?? current.flatMap({ $0.list.tab(id) == nil ? nil : $0.space }) else { return }
+        if isPrivate, spaceTabs[home.id] == nil {
+            Task { [weak self] in
+                guard (try? await self?.tabs(for: home, startTab: false)) != nil else { return }
+                self?.placeFavorite(id, at: index)
+            }
+            return
+        }
         let order = WindowFavorites.placing(id, at: index, in: favoriteTiles.map(\.id))
-        tabsFile.favorites = order
+        app.setFavoriteOrder(order, from: self)
         let own = Set(tabList(of: home.id)?.favorites.map(\.id) ?? [])
         let place = TabPlace.favorite(WindowFavorites.place(of: id, in: order, among: own))
         var redrawn = false
@@ -645,6 +654,13 @@ extension BrowserWindow {
     // A favorite keeps its tile and its place when it moves, so only its profile changes and Hush stays on the Space in front.
     func moveFavorite(_ id: String, from source: SpaceTabs, toSpace spaceID: String) {
         guard spaceID != source.space.id, let space = spaces.find(spaceID), let tab = source.list.tab(id) else { return }
+        if isPrivate, spaceTabs[spaceID] == nil {
+            Task { [weak self, weak source] in
+                guard let source, (try? await self?.tabs(for: space, startTab: false)) != nil else { return }
+                self?.moveFavorite(id, from: source, toSpace: spaceID)
+            }
+            return
+        }
         let order = favoriteTiles.map(\.id)
         let shown = front?.id == id
         endLends([id], in: source)
@@ -654,7 +670,7 @@ extension BrowserWindow {
             _ = list.move(id, to: .favorite(WindowFavorites.place(of: id, in: order, among: own)))
         }
         if let target = spaceTabs[spaceID] { target.edit(place) } else { editSaved(spaceID, place) }
-        tabsFile.favorites = order
+        app.setFavoriteOrder(order, from: self)
         if shown {
             guest = nil
             page = nil

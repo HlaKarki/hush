@@ -5,7 +5,6 @@ import HushCore
 protocol SidebarSource: AnyObject {
     var spaces: Spaces! { get }
     var spaceTabs: [String: SpaceTabs] { get }
-    var tabsFile: TabsFile { get }
     var current: SpaceTabs? { get }
     var front: (tabs: SpaceTabs, id: String)? { get }
     var claudeTask: String? { get }
@@ -31,7 +30,7 @@ final class SidebarModelBuilder {
     // A Space the user hasn't opened this launch has no pages, so a swipe's look at it shows its rows from tabs.json with no icons.
     func model(for space: Space) -> SidebarModel {
         let tabs = host.spaceTabs[space.id]
-        let list = tabs?.list ?? host.tabsFile.spaces[space.id]
+        let list = tabs?.list ?? host.tabList(of: space.id)
         func row(_ tab: Tab, pinned: Bool) -> SidebarRow {
             sidebarRow(tab, owner: tabs, list: list, pinned: pinned, icon: tabs?.icons[tab.id])
         }

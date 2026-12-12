@@ -18,6 +18,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         self.kind = kind
         self.number = number
         super.init()
+        if kind == .private { privateWidth = app.tabsFile.sidebarWidth }
     }
 
     var isPrivate: Bool { kind == .private }
@@ -30,14 +31,16 @@ final class BrowserWindow: NSObject, SidebarSource {
     var sites: SiteLog { app.sites }
     var options: AppController.Options { app.options }
     var testing: Bool { app.testing }
-    // A private window keeps its own file, which nothing writes to disk, so no read or write of tabs.json can reach it.
-    private var privateFile = TabsFile()
-    var tabsFile: TabsFile {
-        get { isPrivate ? privateFile : app.tabsFile }
-        _modify {
-            if isPrivate { yield &privateFile } else { yield &app.tabsFile }
-        }
+    private var privateWidth: Double?
+    // A private window's width stays in memory, so resizing it never reaches tabs.json.
+    var sidebarWidth: Double? {
+        get { isPrivate ? privateWidth : app.tabsFile.sidebarWidth }
+        set { if isPrivate { privateWidth = newValue } else { app.tabsFile.sidebarWidth = newValue } }
     }
+    var favoriteOrder: [String] { app.tabsFile.favorites ?? [] }
+
+    // A private window reads each Space's shared part and never holds the saved list itself.
+    func savedList(of space: String) -> TabList? { isPrivate ? app.sharedList(of: space) : app.tabsFile.spaces[space] }
 
     func logged(_ name: @autoclosure () -> String) -> String { isPrivate ? "a private page" : name() }
     func scheduleSave() { if !isPrivate { app.scheduleSave() } }
@@ -177,7 +180,7 @@ final class BrowserWindow: NSObject, SidebarSource {
             bar.needsLayout = true
         }
         root.onSidebarResized = { [weak self] width in self?.sidebarResized(width) }
-        if let width = tabsFile.sidebarWidth { root.resizeSidebar(CGFloat(width)) }
+        if let width = sidebarWidth { root.resizeSidebar(CGFloat(width)) }
         let bar = makeCommandBar(root: root)
         let panel = makeAnswerCard(root: root)
         let note = makeOverlays(root: root, win: win)
@@ -235,7 +238,7 @@ final class BrowserWindow: NSObject, SidebarSource {
             win.appearance = NSAppearance(named: .darkAqua)
             win.setFrame(app.nextPrivateFrame(size: win.frame.size, minimum: win.minSize), display: false)
             win.onFrameSettled = { [weak app] in app?.rememberPrivateFrame($0) }
-        } else if let saved = tabsFile.window,
+        } else if let saved = app.tabsFile.window,
            let frame = WindowPlacement.frame(saved: saved.rect, screens: NSScreen.screens.map(\.visibleFrame), minimum: win.minSize) {
             win.setFrame(frame, display: false)
         }

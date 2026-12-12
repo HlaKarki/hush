@@ -54,7 +54,7 @@ extension BrowserWindow {
     }
 
     // A Space the user hasn't opened this launch has its list in tabs.json only.
-    func tabList(of space: String) -> TabList? { spaceTabs[space]?.list ?? tabsFile.spaces[space] }
+    func tabList(of space: String) -> TabList? { spaceTabs[space]?.list ?? savedList(of: space) }
 
     var listShown: TabList? { previewSpace.flatMap { tabList(of: $0.id) } ?? current?.list }
 
@@ -66,7 +66,7 @@ extension BrowserWindow {
             for id in ids where homes[id] == nil { homes[id] = space }
             return ids
         }
-        return WindowFavorites.arranged(bySpace: bySpace, saved: tabsFile.favorites ?? []).compactMap { id in homes[id].map { (id, $0) } }
+        return WindowFavorites.arranged(bySpace: bySpace, saved: favoriteOrder).compactMap { id in homes[id].map { (id, $0) } }
     }
 
     func favoriteHome(_ id: String) -> Space? {

@@ -204,7 +204,7 @@ extension BrowserWindow {
     }
 
     func sidebarResized(_ width: CGFloat) {
-        tabsFile.sidebarWidth = Double(width)
+        sidebarWidth = Double(width)
         scheduleSave()
     }
 

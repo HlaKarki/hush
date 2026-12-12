@@ -31,7 +31,7 @@ extension BrowserWindow {
         let home = HomeWindow(frame: window?.frame ?? AppController.firstFrame)
         let asking = engine.makeBrowser(profile, window: home, id: isPrivate ? "hush-private-\(number)-\(space.id)" : "hush-main-\(space.id)")
         // A restore uses up the engine's record of the window, so the saved id goes whether it worked or not.
-        let session = isPrivate ? nil : tabsFile.sessions?.removeValue(forKey: space.id)
+        let session = isPrivate ? nil : app.tabsFile.sessions?.removeValue(forKey: space.id)
         var restored: RestoredWindow?
         if let session {
             // The engine reads the profile's closed windows from disk after the first ask, so that ask comes before the window build.
@@ -43,7 +43,7 @@ extension BrowserWindow {
         // The restored browser already holds the Space's pages, so it takes the place of the empty one.
         if restored != nil { asking.close() }
         let browser = restored?.browser ?? asking
-        let saved = tabsFile.spaces[space.id]
+        let saved = savedList(of: space.id)
         let made = SpaceTabs(space: space, browser: browser, saved: saved, sleep: app.tabSleep)
         made.back = self
         made.pip = app

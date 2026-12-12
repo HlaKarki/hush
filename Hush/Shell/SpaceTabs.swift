@@ -8,7 +8,16 @@ final class SpaceTabs {
     let space: Space
     let browser: HushBrowser
     private let sleep: TabSleep
-    private(set) var list: TabList { didSet { restartClocks(from: oldValue) } }
+    // A private window's shared entries take their icons from the Space's regular profile, which it only reads.
+    private let shelfIcons: HushProfile
+    private(set) var list: TabList {
+        didSet {
+            restartClocks(from: oldValue)
+            if !receiving, !oldValue.sameShelf(as: list) { shelfEdited = true }
+        }
+    }
+    private var receiving = false
+    private var shelfEdited = false
     private(set) var pages: [String: HushPage] = [:]
     private(set) var icons: [String: NSImage] = [:]
     // The page each row's icon came from, so a page that commits to another site with no icon yet drops it.
@@ -47,10 +56,11 @@ final class SpaceTabs {
     }
     weak var pip: PagePiPPresenter?
 
-    init(space: Space, browser: HushBrowser, saved: TabList?, sleep: TabSleep) {
+    init(space: Space, browser: HushBrowser, saved: TabList?, sleep: TabSleep, showsFirst: Bool, shelfIcons: HushProfile) {
         self.space = space
         self.browser = browser
         self.sleep = sleep
+        self.shelfIcons = shelfIcons
         var restored = saved ?? TabList()
         let broken = restored.order.filter { URL(string: $0.url) == nil }
         for tab in broken {
@@ -62,11 +72,32 @@ final class SpaceTabs {
             restored.remove(tab.id)
         }
         if let active = restored.active, restored.tab(active) == nil { restored.active = nil }
-        if restored.active == nil { restored.active = restored.open.last?.id ?? restored.pinned.first?.id }
+        if restored.active == nil { restored.active = restored.open.last?.id ?? (showsFirst ? restored.pinned.first?.id : nil) }
         list = restored
         let now = ProcessInfo.processInfo.systemUptime
         for tab in list.open { seen[tab.id] = now - (list.idle[tab.id] ?? 0) }
         for tab in list.order + list.archived { fetchIcon(tab.id) }
+    }
+
+    func takeShelfEdit() -> Bool {
+        defer { shelfEdited = false }
+        return shelfEdited
+    }
+
+    // Another window changed the Space's shared list. The pages of entries that left close with no Recently Closed row.
+    func takeShared(_ shared: TabList) -> (next: String?, wasActive: Bool) {
+        var taken = list
+        let change = taken.takeShelf(from: shared)
+        let wasActive = list.active.map(change.left.contains) == true
+        let next = wasActive ? list.active.flatMap { successor(of: $0, skipping: Set(change.left)) } : list.active
+        receiving = true
+        defer { receiving = false }
+        list = taken
+        for id in change.left { forget(id) }
+        for id in change.arrived { fetchIcon(id) }
+        if wasActive { list.active = next }
+        onChange?(.save)
+        return (next, wasActive)
     }
 
     func id(of page: HushPage) -> String? { pages.first { $0.value === page }?.key }
@@ -644,8 +675,9 @@ final class SpaceTabs {
     // A tab can leave the site, or its page's pick can end with no icon, while the lookup runs, so the icon lands only before either.
     private func fetchIcon(_ id: String) {
         guard let url = address(of: id) else { return }
+        let source = list.isPinned(id) ? shelfIcons : browser.profile
         Task { [weak self] in
-            guard let icon = await self?.browser.favicon(for: url) else { return }
+            guard let icon = await source.icon(for: url) else { return }
             await IconLookups.wait(url)
             guard let self else { return }
             guard icons[id] == nil, pages[id]?.iconPicked != true, let now = address(of: id), now == url || Site.same(url, now) else {

@@ -103,6 +103,20 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
     func sharedList(of space: String) -> TabList? { (main.spaceTabs[space]?.list ?? tabsFile.spaces[space])?.shared }
 
+    // The other windows take the list the moment an explicit edit lands. A Space the main window never opened has its list in tabs.json only.
+    func shareShelf(_ space: String, list shared: TabList, from window: BrowserWindow) {
+        for other in windows where other !== window {
+            if other.spaceTabs[space] != nil { other.takeShared(shared, in: space) } else { other.refreshSidebarSoon() }
+        }
+        if window !== main, main.spaceTabs[space] == nil {
+            var saved = tabsFile.spaces[space] ?? TabList()
+            _ = saved.takeShelf(from: shared)
+            tabsFile.spaces[space] = saved
+            scheduleSave()
+        }
+        Log.line("shared list of \(space) changed in a \(window.isPrivate ? "private" : "main") window")
+    }
+
     func setFavoriteOrder(_ order: [String], from window: BrowserWindow) {
         tabsFile.favorites = order
         scheduleSave()
@@ -866,6 +880,7 @@ extension AppController: ArcImportHost {
     var toast: Toast? { main.toast }
     var askFree: Bool { main.askFree }
     var spaceTabs: [String: SpaceTabs] { main.spaceTabs }
+    func share(_ list: TabList, of space: String) { shareShelf(space, list: list.shared, from: main) }
     func showAsk(_ ask: Ask, reply: @escaping (String?) -> Void) { main.showAsk(ask, reply: reply) }
     func refreshSidebar() { refreshSidebars() }
 }

@@ -74,6 +74,7 @@ extension BrowserWindow {
     }
 
     func tabsChanged(_ tabs: SpaceTabs, _ change: SpaceTabs.Change) {
+        if tabs.takeShelfEdit() { app.shareShelf(tabs.space.id, list: tabs.list.shared, from: self) }
         let save = change != .redraw
         // Only a favorite shows outside its own Space, so one that stops being a favorite gives the card back.
         if let guest, guest.tabs === tabs, !tabs.list.isFavorite(guest.id) { showTab(current?.list.active) }

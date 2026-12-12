@@ -349,9 +349,18 @@ extension BrowserWindow {
     func editSaved(_ id: String, _ body: (inout TabList) -> Void) {
         assert(!isPrivate, "a private window loads a Space before it edits its list")
         var list = app.tabsFile.spaces[id] ?? TabList()
+        let before = list
         body(&list)
         app.tabsFile.spaces[id] = list
         scheduleSave()
+        if !before.sameShelf(as: list) { app.shareShelf(id, list: list.shared, from: self) }
+    }
+
+    func takeShared(_ shared: TabList, in space: String) {
+        guard let tabs = spaceTabs[space] else { return }
+        let outcome = tabs.takeShared(shared)
+        guard outcome.wasActive, tabs === current, guest == nil else { return }
+        shownTabRemoved(outcome.next)
     }
 
     func shownTabRemoved(_ next: String?) {

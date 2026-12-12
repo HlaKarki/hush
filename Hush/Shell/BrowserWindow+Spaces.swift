@@ -44,7 +44,8 @@ extension BrowserWindow {
         if restored != nil { asking.close() }
         let browser = restored?.browser ?? asking
         let saved = savedList(of: space.id)
-        let made = SpaceTabs(space: space, browser: browser, saved: saved, sleep: app.tabSleep)
+        let made = SpaceTabs(space: space, browser: browser, saved: saved, sleep: app.tabSleep, showsFirst: !isPrivate,
+                             shelfIcons: regular)
         made.back = self
         made.pip = app
         attach(made)

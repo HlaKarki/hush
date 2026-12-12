@@ -14,6 +14,7 @@ protocol ArcImportHost: AnyObject {
     func makeSpace(_ text: String, color: String, from source: Space?, pinned: Bool) async throws -> Space
     func refreshSidebar()
     func scheduleSave()
+    func share(_ list: TabList, of space: String)
 }
 
 @MainActor
@@ -130,7 +131,10 @@ final class ArcImporter {
                 let before = Set(list.pinned.map(\.id))
                 list.adopt(step.items, favorites: step.favorites)
                 fresh = list.pinned.filter { !before.contains($0.id) }
-                if !fresh.isEmpty { host.tabsFile.spaces[space.id] = list }
+                if !fresh.isEmpty {
+                    host.tabsFile.spaces[space.id] = list
+                    host.share(list, of: space.id)
+                }
             }
             if step.history { history.append((space, step.profile)) }
             guard !fresh.isEmpty else { continue }

@@ -7,7 +7,9 @@ extension TabListView {
         let menu = NSMenu()
         let chosen = selection
         if chosen.count > 1, chosen.contains(id) {
-            menu.addItem(ClosureItem("Ask Claude About \(chosen.count) Tabs") { [weak self] in self?.sidebar?.actions?.askAbout(tabs: chosen) })
+            if offersClaude {
+                menu.addItem(ClosureItem("Ask Claude About \(chosen.count) Tabs") { [weak self] in self?.sidebar?.actions?.askAbout(tabs: chosen) })
+            }
             menu.addItem(ClosureItem("Copy \(chosen.count) Links") { [weak self] in self?.sidebar?.actions?.copyLinks(tabs: chosen) })
             if chosen.count <= TabList.splitLimit {
                 menu.addItem(ClosureItem("Open in Split View") { [weak self] in self?.sidebar?.actions?.splitSelection(chosen) })
@@ -83,13 +85,15 @@ extension TabListView {
             menu.addItem(ClosureItem(row?.audio == .muted ? "Unmute Tab" : "Mute Tab") { [weak self] in self?.sidebar?.actions?.toggleMute(tab: id) })
             menu.addItem(.separator())
         }
-        menu.addItem(ClosureItem(row?.lent == nil ? "Lend to Claude" : "Stop Lending") { [weak self] in self?.sidebar?.actions?.toggleLend(tab: id) })
-        if row?.lent != nil {
-            let acts = ClosureItem("Allow Claude to Act") { [weak self] in self?.sidebar?.actions?.toggleLendActions(tab: id) }
-            acts.state = row?.acts == true ? .on : .off
-            menu.addItem(acts)
+        if offersClaude {
+            menu.addItem(ClosureItem(row?.lent == nil ? "Lend to Claude" : "Stop Lending") { [weak self] in self?.sidebar?.actions?.toggleLend(tab: id) })
+            if row?.lent != nil {
+                let acts = ClosureItem("Allow Claude to Act") { [weak self] in self?.sidebar?.actions?.toggleLendActions(tab: id) }
+                acts.state = row?.acts == true ? .on : .off
+                menu.addItem(acts)
+            }
+            menu.addItem(.separator())
         }
-        menu.addItem(.separator())
         menu.addItem(ClosureItem("Reset Site Permissions") { [weak self] in self?.sidebar?.actions?.resetPermissions(tab: id) })
         return menu
     }
@@ -112,7 +116,9 @@ extension TabListView {
         menu.addItem(ClosureItem("New Subfolder") { [weak self] in self?.sidebar?.actions?.newFolder(in: id, at: .max) })
         menu.addItem(.separator())
         menu.addItem(ClosureItem("Rename Folder") { [weak self] in self?.folderRows[id]?.beginRename() })
-        menu.addItem(ClosureItem("Chat With Folder", dim: empty) { [weak self] in self?.sidebar?.actions?.chatWithFolder(id) })
+        if offersClaude {
+            menu.addItem(ClosureItem("Chat With Folder", dim: empty) { [weak self] in self?.sidebar?.actions?.chatWithFolder(id) })
+        }
         menu.addItem(ClosureItem("Copy All Links", dim: empty) { [weak self] in self?.sidebar?.actions?.copyFolderLinks(id) })
         if let move = moveToSpace(from: model.space, pick: { [weak self] in self?.sidebar?.actions?.moveFolder(id, toSpace: $0) }) { menu.addItem(move) }
         menu.addItem(.separator())

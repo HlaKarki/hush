@@ -350,7 +350,7 @@ extension BrowserWindow {
         var list = tabsFile.spaces[id] ?? TabList()
         body(&list)
         tabsFile.spaces[id] = list
-        app.scheduleSave()
+        scheduleSave()
     }
 
     func shownTabRemoved(_ next: String?) {
@@ -562,14 +562,14 @@ extension BrowserWindow {
         } else {
             toast?.show("Moved \(moving.count) tabs to \(space.name)", .moved)
         }
-        app.scheduleSave()
+        scheduleSave()
     }
 
     func moveFolder(_ id: String, to spaceID: String) async {
         guard let source = current, spaceID != source.space.id, let space = spaces.find(spaceID), let folder = source.list.folder(id) else { return }
         await carry(folder.tabs, from: source, to: space, place: { $0.placeFolder(folder) }, release: { source.releaseFolder(id) })
         toast?.show("Moved \(folder.name) to \(space.name)", .moved)
-        app.scheduleSave()
+        scheduleSave()
     }
 
     // The tabs join the other Space before they leave this one, so a switch that waits on a profile never shows a
@@ -620,7 +620,7 @@ extension BrowserWindow {
         }
         // The sidebar glides once for each redraw inside a move, so a move the Space in front already redrew isn't drawn again.
         if !redrawn { refreshSidebar() }
-        app.scheduleSave()
+        scheduleSave()
     }
 
     func move(_ id: String, to place: TabPlace) {
@@ -666,7 +666,7 @@ extension BrowserWindow {
         }
         refreshSidebar()
         showMoved(tab.url, to: space)
-        app.scheduleSave()
+        scheduleSave()
     }
 
     func splitSelection(_ ids: [String]) {

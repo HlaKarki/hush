@@ -6,6 +6,8 @@ final class PopupWindow: NSObject, NSWindowDelegate, PageWebDialogPresenter {
     let browser: HushBrowser
     // Spaces can share the popup's profile, so the shell names the Space it opened from.
     var space: String?
+    // Two windows can show one Space, so the browser it opened from names its owner.
+    weak var home: HushBrowser?
     let window: HushWindow
     let dialogs: CardDialog
     private var closing = false

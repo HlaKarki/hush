@@ -52,7 +52,11 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     let options: Options
     private(set) var main: BrowserWindow!
-    private(set) var windows: [BrowserWindow] = []
+    var windows: [BrowserWindow] = []
+    var privateCount = 0
+    // The window a debug state read describes while it runs, so one set of readers serves every window.
+    var stateWindow: BrowserWindow?
+    var subject: BrowserWindow { stateWindow ?? main }
     weak var lastKeyed: BrowserWindow?
     // A sheet on a window, such as a file chooser, takes key while it shows, so the sheet's parent counts too.
     var browser: BrowserWindow? {
@@ -76,6 +80,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     var sitePick: (profile: HushProfile?, at: TimeInterval)?
     private(set) lazy var opener = FileOpener(testing: testing)
     var downloads = DownloadList()
+    // A private download row shows only in the private windows and goes with the last of them.
+    var privateDownloads = DownloadList()
     private(set) var popups: [PopupWindow] = []
     var littles: [LittleWindow] = []
     var littleCount = 0
@@ -256,8 +262,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             extensionGrantAsked(ask, profile: profile, window: window, done: done)
         }
         engine.tabHome = { [weak self] popup in
-            guard let self, let space = popups.first(where: { $0.browser === popup })?.space else { return nil }
-            return everySpaceTabs.first { $0.space.id == space }?.browser
+            guard let self else { return nil }
+            return popups.first { $0.browser === popup }?.home
         }
     }
 
@@ -284,11 +290,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             return parts.isEmpty ? nil : parts.joined(separator: "\n")
         }
         HushPage.siteJS = { [weak self] host in self?.boosts.js(for: host) }
-        HushPage.openPrivately = { [weak self] url, page in
-            guard let self else { return }
-            let space = littles.first { $0.page === page }?.space.id
-            Task { await self.openLittle(url, privately: true, in: space) }
-        }
+        HushPage.openPrivately = { [weak self] url, _ in self?.openPrivately(url) }
         // A switch for all Spaces means something only while Spaces sit on more than one profile.
         HushPage.offersAllSpaces = { [weak self] page, verb, id in
             guard let self, spaces.profileCount > 1, space(of: page) != nil else { return false }
@@ -451,7 +453,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         tabSleep.stop()
         archiveTimer?.cancel()
         repeatTimer?.cancel()
-        for tabs in spaceTabs.values { tabs.quitting = true }
+        for tabs in everySpaceTabs { tabs.quitting = true }
         control?.stop()
         control = nil
         runs.stopAll()
@@ -511,7 +513,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         if main.capture != nil { reasons.append("a page capture is open") }
         if main.fullScreen?.page != nil { reasons.append("a page is in full screen") }
         if !popups.isEmpty { reasons.append("a pop-up window is open") }
-        if littles.contains(where: \.isPrivate) { reasons.append("a private window is open") }
+        if !privateWindows.isEmpty { reasons.append("a private window is open") }
         if main.linkPeek != nil { reasons.append("a Peek is open") }
         return reasons
     }
@@ -799,6 +801,8 @@ extension AppController: HushEngineDelegate {
         let owner = acting
         let shown = (owner.guest?.tabs ?? owner.current).flatMap { $0.browser.profile === browser.profile ? $0.space.id : nil }
         popup.space = shown ?? everySpaceTabs.first { $0.browser.profile === browser.profile }?.space.id
+        popup.home = (owner.guest?.tabs ?? owner.current).flatMap { $0.browser.profile === browser.profile ? $0.browser : nil }
+            ?? everySpaceTabs.first { $0.browser.profile === browser.profile }?.browser
         popups.append(popup)
     }
 

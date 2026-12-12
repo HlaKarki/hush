@@ -5,6 +5,8 @@ import HushCore
 @MainActor
 final class TabListView: NSView {
     weak var sidebar: SidebarView?
+    // A private window offers no chat, so its menus leave out each Claude item.
+    var offersClaude = true
     private(set) var model = SidebarModel()
     var rows: [String: TabRowView] = [:]
     var folderRows: [String: TabRowView] = [:]

@@ -10,12 +10,18 @@ enum WindowKind {
 final class BrowserWindow: NSObject, SidebarSource {
     unowned let app: AppController
     let kind: WindowKind
+    // Names a private window's browsers, so two private windows on one Space never share an id.
+    let number: Int
 
-    init(app: AppController, kind: WindowKind) {
+    init(app: AppController, kind: WindowKind, number: Int = 0) {
         self.app = app
         self.kind = kind
+        self.number = number
         super.init()
     }
+
+    var isPrivate: Bool { kind == .private }
+    static let privateTint = NSColor(calibratedRed: 0.36, green: 0.34, blue: 0.44, alpha: 1)
 
     var engine: HushEngine { app.engine }
     var spaces: Spaces! { app.spaces }
@@ -24,9 +30,20 @@ final class BrowserWindow: NSObject, SidebarSource {
     var sites: SiteLog { app.sites }
     var options: AppController.Options { app.options }
     var testing: Bool { app.testing }
+    // A private window keeps its own file, which nothing writes to disk, so no read or write of tabs.json can reach it.
+    private var privateFile = TabsFile()
     var tabsFile: TabsFile {
-        get { app.tabsFile }
-        _modify { yield &app.tabsFile }
+        get { isPrivate ? privateFile : app.tabsFile }
+        _modify {
+            if isPrivate { yield &privateFile } else { yield &app.tabsFile }
+        }
+    }
+
+    func scheduleSave() { if !isPrivate { app.scheduleSave() } }
+    func armArchive() { if !isPrivate { app.armArchive() } }
+
+    func tint(of space: Space, at index: Int) -> NSColor {
+        isPrivate ? Self.privateTint : SpaceColor.color(for: space, at: index)
     }
 
     var window: NSWindow?
@@ -138,7 +155,7 @@ final class BrowserWindow: NSObject, SidebarSource {
     var loadWaits: [LoadWait] = []
 
     func favoriteIcon(_ id: String) -> NSImage? { app.favoriteIcons.icon(id) }
-    var downloads: DownloadList { app.downloads }
+    var downloads: DownloadList { isPrivate ? app.privateDownloads : app.downloads }
 
     func build() {
         let win = makeWindow()
@@ -147,6 +164,11 @@ final class BrowserWindow: NSObject, SidebarSource {
         toolbar.onHistoryMenu = { [weak self] forward in self?.historyMenu(forward: forward) }
         let sidebar = SidebarView()
         sidebar.actions = self
+        if isPrivate {
+            sidebar.showPrivateLabel()
+            sidebar.list.offersClaude = false
+            toolbar.ask.isHidden = true
+        }
         let root = ShellView(sidebar: sidebar, toolbar: toolbar)
         root.onPointer = { [weak self] point in self?.sidebarPointer(point) }
         root.onDockMoved = { [weak self] in
@@ -154,7 +176,7 @@ final class BrowserWindow: NSObject, SidebarSource {
             bar.needsLayout = true
         }
         root.onSidebarResized = { [weak self] width in self?.sidebarResized(width) }
-        if let width = app.tabsFile.sidebarWidth { root.resizeSidebar(CGFloat(width)) }
+        if let width = tabsFile.sidebarWidth { root.resizeSidebar(CGFloat(width)) }
         let bar = makeCommandBar(root: root)
         let panel = makeAnswerCard(root: root)
         let note = makeOverlays(root: root, win: win)
@@ -200,14 +222,18 @@ final class BrowserWindow: NSObject, SidebarSource {
             backing: .buffered,
             defer: false
         )
-        win.title = "Hush"
+        win.title = isPrivate ? "Private" : "Hush"
+        if isPrivate { win.delegate = self }
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.minSize = NSSize(width: 640, height: 420)
         win.isReleasedWhenClosed = false
         lights = WindowLights(window: win, row: ToolbarView.height / 2)
         win.center()
-        if let saved = app.tabsFile.window,
+        if isPrivate {
+            win.appearance = NSAppearance(named: .darkAqua)
+            win.setFrame(app.nextPrivateFrame(size: win.frame.size), display: false)
+        } else if let saved = tabsFile.window,
            let frame = WindowPlacement.frame(saved: saved.rect, screens: NSScreen.screens.map(\.visibleFrame), minimum: win.minSize) {
             win.setFrame(frame, display: false)
         }

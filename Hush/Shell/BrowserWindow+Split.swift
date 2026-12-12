@@ -230,6 +230,7 @@ extension BrowserWindow {
     }
 
     func toggleLend(tab id: String) {
+        guard !isPrivate else { return NSSound.beep() }
         withOwner(of: id) { [weak self] owner in
             guard let self else { return }
             if let lend = agents.lends.lend(forTab: id) { return agents.lends.unlend(lend.name, reason: .user) }

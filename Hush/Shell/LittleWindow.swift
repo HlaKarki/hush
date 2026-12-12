@@ -8,15 +8,11 @@ final class LittleWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSMen
     static let minimum = NSSize(width: 420, height: 320)
 
     let space: Space
-    // A private window is a Little window on the Space's incognito profile, and its regular profile's folder keys it.
-    let privateFolder: String?
-    var isPrivate: Bool { privateFolder != nil }
     let window: HushWindow
     private(set) var browser: HushBrowser!
     let field = LittleField()
     private(set) var open: DialogButton!
     private(set) var chevron: MenuButton!
-    let privateLabel = NSTextField(labelWithString: "Private")
     let prompt = PermissionPrompt()
     let overlay = WebDialogOverlay()
     let toast = Toast()
@@ -41,12 +37,9 @@ final class LittleWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSMen
     // tabs.json keeps each Little window's address, so only an address change asks for a save.
     var onChange: (() -> Void)?
 
-    static let privateTint = NSColor(calibratedRed: 0.36, green: 0.34, blue: 0.44, alpha: 1)
-
-    init(space: Space, tint: NSColor, frame: NSRect, offscreen: Bool, privateFolder: String? = nil, focus: Bool = true,
+    init(space: Space, tint: NSColor, frame: NSRect, offscreen: Bool, focus: Bool = true,
          browser make: (NSWindow) -> HushBrowser) {
         self.space = space
-        self.privateFolder = privateFolder
         window = HushWindow(contentRect: NSRect(origin: .zero, size: frame.size),
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
@@ -56,9 +49,8 @@ final class LittleWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSMen
         window.titleVisibility = .hidden
         window.minSize = Self.minimum
         window.delegate = self
-        window.title = privateFolder == nil ? space.name : "Private"
-        if privateFolder != nil { window.appearance = NSAppearance(named: .darkAqua) }
-        root.tint = privateFolder == nil ? tint : Self.privateTint
+        window.title = space.name
+        root.tint = tint
         window.contentView = root
         dialogs = CardDialog(window: window)
         dialogs.onAnswered = { [weak self] in self?.focusPage() }
@@ -121,11 +113,7 @@ final class LittleWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSMen
         chevron.toolTip = "Open in another Space"
         chevron.setAccessibilityLabel("Open in Another Space")
         prompt.isHidden = true
-        privateLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        privateLabel.textColor = .secondaryLabelColor
-        // A private page has no Space to move into, so the label takes the buttons' place.
-        let trailing: [NSView] = isPrivate ? [privateLabel] : [open, chevron]
-        for view in [pill, card, prompt, toast] + trailing {
+        for view in [pill, card, prompt, toast, open, chevron] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -176,22 +164,13 @@ final class LittleWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSMen
             toast.widthAnchor.constraint(lessThanOrEqualTo: card.widthAnchor, constant: -32),
             toast.heightAnchor.constraint(equalToConstant: 32),
         ])
-        if isPrivate {
-            NSLayoutConstraint.activate([
-                privateLabel.leadingAnchor.constraint(equalTo: pill.trailingAnchor, constant: 10),
-                privateLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
-                privateLabel.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-            ])
-            privateLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        } else {
-            NSLayoutConstraint.activate([
-                open.leadingAnchor.constraint(equalTo: pill.trailingAnchor, constant: 8),
-                open.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -2),
-                open.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-                chevron.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-                chevron.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
-            ])
-        }
+        NSLayoutConstraint.activate([
+            open.leadingAnchor.constraint(equalTo: pill.trailingAnchor, constant: 8),
+            open.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -2),
+            open.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+            chevron.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            chevron.centerYAnchor.constraint(equalTo: pill.centerYAnchor),
+        ])
     }
 
     func show(_ page: HushPage) {
@@ -233,7 +212,7 @@ final class LittleWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSMen
             field.stringValue = shown
             synced = shown
         }
-        window.title = page.title.flatMap { $0.isEmpty ? nil : $0 } ?? page.url?.host() ?? (isPrivate ? "Private" : space.name)
+        window.title = page.title.flatMap { $0.isEmpty ? nil : $0 } ?? page.url?.host() ?? space.name
         let marked = page.security == .insecure
         if insecure.isHidden == marked {
             insecure.isHidden = !marked

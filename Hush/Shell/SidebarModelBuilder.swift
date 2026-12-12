@@ -13,6 +13,7 @@ protocol SidebarSource: AnyObject {
     var downloads: DownloadList { get }
     var agents: AgentHost! { get }
     var runs: ClaudeRuns! { get }
+    var isPrivate: Bool { get }
     func tabList(of space: String) -> TabList?
     func favoriteIcon(_ id: String) -> NSImage?
 }
@@ -77,8 +78,9 @@ final class SidebarModelBuilder {
     }
 
     func claudeRows() -> [SidebarClaudeRow] {
+        if host.isPrivate { return [] }
         // A chat shows its own work in its panel, so only a task from an agent outside Hush gets a row while it just runs.
-        host.agents.live.values.filter { $0.ask != nil || host.claudeTask == $0.record.name || $0.run.flatMap(host.runs.run) == nil }
+        return host.agents.live.values.filter { $0.ask != nil || host.claudeTask == $0.record.name || $0.run.flatMap(host.runs.run) == nil }
             .sorted { a, b in
                 let left = (a.ask == nil ? 1 : 0, a.record.name), right = (b.ask == nil ? 1 : 0, b.record.name)
                 return left < right

@@ -3,8 +3,12 @@ import HushCore
 
 extension AppController {
     func downloaded(_ download: HushDownload) {
-        let changed = downloads.update(id: download.id, path: download.path, state: download.state, received: download.received,
-                                       total: download.total)
+        let changed = download.isPrivate
+            ? privateDownloads.update(id: download.id, path: download.path, state: download.state, received: download.received, total: download.total)
+            : downloads.update(id: download.id, path: download.path, state: download.state, received: download.received, total: download.total)
+        let shows = download.isPrivate ? privateWindows : [main]
+        let list = download.isPrivate ? privateDownloads : downloads
+        let toast = shows.last?.toast
         if changed {
             let name = (download.path as NSString).lastPathComponent
             Log.line("download \(download.state.rawValue): \(download.logName)")
@@ -18,14 +22,14 @@ extension AppController {
             case .failed: toast?.show("\(name) failed to download", .problem)
             case .running, .cancelled: break
             }
-            refreshSidebar()
+            refreshSidebars()
         } else {
-            main.shell?.sidebar.showDownloads(rows: downloads.rows, ring: downloads.ring)
+            for window in shows { window.shell?.sidebar.showDownloads(rows: list.rows, ring: list.ring) }
         }
     }
 
     func downloadAction(_ id: String, _ action: DownloadAction) {
-        guard let download = downloads.rows.first(where: { $0.id == id }) else { return }
+        guard let download = (downloads.rows + privateDownloads.rows).first(where: { $0.id == id }) else { return }
         switch action {
         case .open: opener.open(download.path)
         case .reveal: opener.reveal(download.path)
@@ -33,7 +37,8 @@ extension AppController {
         case .cancel: if !engine.cancelDownload(id) { Log.line("a download had already stopped") }
         case .remove:
             downloads.remove(id)
-            refreshSidebar()
+            privateDownloads.remove(id)
+            refreshSidebars()
         }
     }
 

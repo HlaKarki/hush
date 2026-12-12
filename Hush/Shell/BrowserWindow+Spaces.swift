@@ -21,19 +21,20 @@ extension BrowserWindow {
     }
 
     func open(_ space: Space, startTab: Bool, meanwhile: (() async -> Void)?) async throws -> SpaceTabs {
-        let profile = try await spaces.profile(for: space)
-        // Every Space's page shows in the main window, so a browser on that window would take the pages of the others on its profile.
+        let regular = try await spaces.profile(for: space)
+        let profile = isPrivate ? try await engine.privateProfile(of: regular) : regular
+        // Every Space's page shows in this window, so a browser on that window would take the pages of the others on its profile.
         let home = HomeWindow(frame: window?.frame ?? AppController.firstFrame)
-        let asking = engine.makeBrowser(profile, window: home, id: "hush-main-\(space.id)")
+        let asking = engine.makeBrowser(profile, window: home, id: isPrivate ? "hush-private-\(number)-\(space.id)" : "hush-main-\(space.id)")
         // A restore uses up the engine's record of the window, so the saved id goes whether it worked or not.
-        let session = tabsFile.sessions?.removeValue(forKey: space.id)
+        let session = isPrivate ? nil : tabsFile.sessions?.removeValue(forKey: space.id)
         var restored: RestoredWindow?
         if let session {
             // The engine reads the profile's closed windows from disk after the first ask, so that ask comes before the window build.
             _ = asking.canRestore(session.window)
             await meanwhile?()
             restored = await engine.restoreSession(session.window, profile: profile, window: home)
-            app.scheduleSave()
+            scheduleSave()
         }
         // The restored browser already holds the Space's pages, so it takes the place of the empty one.
         if restored != nil { asking.close() }
@@ -46,7 +47,7 @@ extension BrowserWindow {
         made.onChange = { [weak self, unowned made] change in self?.tabsChanged(made, change) }
         made.onPageChange = { [weak self, unowned made] page in
             // An agent drives a lent tab, so only a tab in the user's hands counts as the user using the site.
-            if let self, agents.lends.lend(for: page) == nil { sites.note(page.url, in: made.space.id) }
+            if let self, !isPrivate, agents.lends.lend(for: page) == nil { sites.note(page.url, in: made.space.id) }
             self?.pageChanged(page)
         }
         made.onWantsFront = { [weak self, unowned made] page in self?.app.wantsFront(page, in: made) }
@@ -69,12 +70,12 @@ extension BrowserWindow {
         made.browser.onPopupClosed = { [weak self] in self?.extensionPopups?.closed($0) }
         if let restored { made.adoptRestored(restored.pages, session: session?.pages ?? []) }
         spaceTabs[space.id] = made
-        if saved == nil, startTab { made.select(made.openTab(options.startURL)) }
+        if saved == nil, startTab, !isPrivate { made.select(made.openTab(options.startURL)) }
         if session == nil, let meanwhile {
             await meanwhile()
             attach(made)
         }
-        app.armArchive()
+        armArchive()
         return made
     }
 
@@ -107,14 +108,14 @@ extension BrowserWindow {
         previewSpace = nil
         let index = spaces.list.firstIndex(where: { $0.id == space.id })
         if let index, !handOff {
-            let color = SpaceColor.color(for: space, at: index)
+            let color = tint(of: space, at: index)
             if from != nil { shell?.blendTint(to: color, duration: 0.3) } else { shell?.tint = color }
         }
         if let from, let index, !handOff { pagingForward = index > from }
         refreshExtensions()
         showTab(next.list.active)
         refreshSidebar()
-        app.scheduleSave()
+        scheduleSave()
         // The bench reads the hold from this line, so keep its words.
         Log.line("space \(space.id) shows \(next.pages.count) pages, held \(String(format: "%.1f", (CACurrentMediaTime() - began) * 1000)) ms")
     }
@@ -170,7 +171,7 @@ extension BrowserWindow {
         self.swipe = swipe
         sidebar.swipeShow(swipe.shown, side: target == nil ? nil : CGFloat(step))
         if let target, let index = spaces.list.firstIndex(where: { $0.id == target.id }) {
-            shell.tint(between: swipe.color, and: SpaceColor.color(for: target, at: index), progress: abs(swipe.shown) / width)
+            shell.tint(between: swipe.color, and: tint(of: target, at: index), progress: abs(swipe.shown) / width)
         } else {
             shell.tint = swipe.color
         }
@@ -190,7 +191,7 @@ extension BrowserWindow {
         if commit, let target, let index = spaces.list.firstIndex(where: { $0.id == target.id }) {
             committing = target.id
             shell.sidebar.swipeSettle(shown, side: side, commit: true, velocity: velocity) {}
-            shell.springTint(to: SpaceColor.color(for: target, at: index), velocity: speed)
+            shell.springTint(to: tint(of: target, at: index), velocity: speed)
             Task { await activate(target, handOff: true) }
         } else {
             shell.sidebar.swipeSettle(shown, side: side, commit: false, velocity: velocity) { [weak self] in
@@ -212,7 +213,7 @@ extension BrowserWindow {
         refreshSidebar()
         shell?.sidebar.swipeRestoreScroll()
         if let current, let index = spaces.list.firstIndex(where: { $0.id == current.space.id }) {
-            shell?.tint = SpaceColor.color(for: current.space, at: index)
+            shell?.tint = tint(of: current.space, at: index)
         }
     }
 
@@ -268,7 +269,7 @@ extension BrowserWindow {
     }
 
     func askSpaceSites(_ id: String) {
-        guard let space = spaces.list.first(where: { $0.id == id }) else { return NSSound.beep() }
+        guard !isPrivate, let space = spaces.list.first(where: { $0.id == id }) else { return NSSound.beep() }
         // The list ends with a comma, so the next site the user types joins it.
         let text = space.sites.isEmpty ? "" : SiteList.text(space.sites) + ", "
         showAsk(Ask(title: "Sites for \(space.name)",
@@ -283,7 +284,7 @@ extension BrowserWindow {
 
     // A Space picks its profile here once, so nothing moves a Space to another profile later.
     func askNewSpace() {
-        guard spaces.list.count < SpaceStore.limit else { return NSSound.beep() }
+        guard !isPrivate, spaces.list.count < SpaceStore.limit else { return NSSound.beep() }
         let sources = spaces.list.map { space in
             NewSpaceForm.Source(id: space.id, name: space.name, sharing: spaces.sharing(space.id).map(\.name))
         }
@@ -307,11 +308,11 @@ extension BrowserWindow {
     }
 
     func windowTitle(_ title: String?) -> String {
-        title.flatMap { $0.isEmpty ? nil : $0 } ?? "Hush"
+        title.flatMap { $0.isEmpty ? nil : $0 } ?? (isPrivate ? "Private" : "Hush")
     }
 
     func askDeleteSpace(_ id: String) {
-        guard askFree, id != spaces.general.id, let space = spaces.list.first(where: { $0.id == id }) else { return NSSound.beep() }
+        guard !isPrivate, askFree, id != spaces.general.id, let space = spaces.list.first(where: { $0.id == id }) else { return NSSound.beep() }
         guard !app.agentsBlock(space, in: self) else { return }
         let tiles = tabList(of: id)?.favorites.count ?? 0
         let favorites = tiles == 0 ? "" : tiles == 1 ? ", and its favorite leaves every Space" : ", and its \(tiles) favorites leave every Space"

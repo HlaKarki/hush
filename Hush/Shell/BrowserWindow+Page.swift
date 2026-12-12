@@ -88,8 +88,8 @@ extension BrowserWindow {
             if tabs === guest?.tabs { updateNavButtons() }
         }
         if save {
-            app.scheduleSave()
-            app.armArchive()
+            scheduleSave()
+            armArchive()
         }
     }
 
@@ -116,7 +116,7 @@ extension BrowserWindow {
         // A favorite made later goes after the tiles already on screen, so the order shown is the one kept.
         let shown = favoriteTiles
         shownTileHomes = Set(shown.map(\.home.id))
-        app.session.keepFavorites(shown.map(\.id))
+        if !isPrivate { app.session.keepFavorites(shown.map(\.id)) }
         sidebarBuilder.refreshMedia()
         sidebar.update(sidebarBuilder.model(for: current.space), list: previewSpace.map(sidebarBuilder.model(for:)))
         if let forward { sidebar.enterList(forward: forward, leaving: picture) }
@@ -292,9 +292,9 @@ extension BrowserWindow {
     }
 
     func refreshExtensions() {
-        let actions = shownBrowser?.actions ?? []
+        let actions = isPrivate ? [] : shownBrowser?.actions ?? []
         shell?.toolbar.showExtensions(actions)
-        app.showStoreOffer()
+        if !isPrivate { app.showStoreOffer() }
         if let shown = extensionPopups?.shown, !actions.contains(where: { $0.id == shown.popup.id }) {
             extensionPopups?.close("extension removed")
         }

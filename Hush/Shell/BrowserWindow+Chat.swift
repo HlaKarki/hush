@@ -14,7 +14,7 @@ extension BrowserWindow {
 
     // The button carries one dot for a chat or task that needs the user, and an unread answer shows only in the title's dropdown.
     func refreshAskButton() {
-        guard let toolbar = shell?.toolbar else { return }
+        guard let toolbar = shell?.toolbar, !isPrivate else { return }
         let rows = historyRows()
         let waiting = rows.filter { $0.group == .needsYou }.sorted { $0.used > $1.used }
         let fresh = runs.all.filter(\.unread).count
@@ -327,6 +327,7 @@ extension BrowserWindow {
 
     // Picked rows are what the user means to ask about, so with a pick the key adds them to the chat and never closes the panel.
     @objc func toggleAskPanel(_ sender: Any?) {
+        guard !isPrivate else { return NSSound.beep() }
         if let list = shell?.sidebar.list, list.selection.count > 1 {
             let picked = list.selection
             list.dropPicks()
@@ -343,7 +344,7 @@ extension BrowserWindow {
     }
 
     func addToChat(tabs ids: [String]) {
-        guard let current = current, appAsk?.showing == nil, chatTakesTabs else { return }
+        guard !isPrivate, let current = current, appAsk?.showing == nil, chatTakesTabs else { return }
         looseChat = nil
         // A chat that can take no more questions has no use for more tabs, so they start a new chat the way a question would.
         if let run = runs.chat(forTab: shownTab), !canFollowUp(run), run.model.state != .running { runs.setChat(nil, forTab: shownTab) }

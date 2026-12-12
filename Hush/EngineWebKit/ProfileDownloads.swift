@@ -81,7 +81,8 @@ extension HushProfile {
             let size = onDisk?.int64Value
             onUserDownload?(HushDownload(id: entry.id, path: path, logName: logged((path as NSString).lastPathComponent), state: entry.state,
                                         received: size ?? max(0, progress.completedUnitCount),
-                                        total: size ?? max(0, progress.totalUnitCount), blocked: entry.blocked))
+                                        total: size ?? max(0, progress.totalUnitCount), blocked: entry.blocked,
+                                        isPrivate: isPrivate))
         }
         let state: PageDownload.State = switch entry.state {
         case .running: .started

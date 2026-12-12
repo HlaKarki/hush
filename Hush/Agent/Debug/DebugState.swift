@@ -4,9 +4,9 @@ import HushCore
 extension AppController {
     // A hidden page may have no host view yet and asking for one would make it, so only a shown pane gives its frame.
     func pageEntry(_ page: HushPage) -> JSON {
-        let tab = spaceTabs.values.lazy.compactMap { tabs in tabs.pages.first { $0.value === page }?.key }.first
-        let shown = main.shownPanes.contains { $0 === page }
-        let frame = shown ? main.window?.contentView.map { Self.frame(page.hostView, in: $0) } ?? .null : .null
+        let tab = tabID(of: page)
+        let owner = windows.first { $0.shownPanes.contains { $0 === page } }
+        let frame = owner?.window?.contentView.map { Self.frame(page.hostView, in: $0) } ?? .null
         return ["id": JSON(page.sessionID), "tab": JSON(tab), "url": JSON(page.url?.absoluteString), "title": JSON(page.title),
                 "visibility": JSON(page.visibility), "loading": JSON(page.isLoading), "commits": JSON(page.commits),
                 "zoom": JSON(page.zoom), "frame": frame, "process": JSON(Int(driven(page).contentProcess))]
@@ -17,16 +17,15 @@ extension AppController {
             let content = little.window.contentView
             content?.layoutSubtreeIfNeeded()
             let frame = { (view: NSView) -> JSON in content.map { Self.frame(view, in: $0) } ?? .null }
-            return ["space": JSON(little.space.id), "private": JSON(little.isPrivate), "title": JSON(little.window.title), "url": JSON(little.page?.url?.absoluteString),
+            return ["space": JSON(little.space.id), "title": JSON(little.window.title), "url": JSON(little.page?.url?.absoluteString),
                     "loading": JSON(little.page?.isLoading ?? false),
                     "address": JSON(little.address), "fieldFocused": JSON(little.fieldFocused),
                     "pageFocused": JSON(little.page?.hasFocus ?? false), "frame": Self.json(little.window.frame),
                     "field": frame(little.field),
                     "insecure": ["shown": JSON(!little.insecure.isHidden), "frame": frame(little.insecure)],
-                    "open": little.isPrivate ? .null : ["title": JSON(little.open.title), "frame": frame(little.open), "enabled": JSON(little.open.isEnabled),
-                                                         "tip": JSON(little.open.toolTip)],
-                    "chevron": little.isPrivate ? .null : frame(little.chevron), "chevronEnabled": JSON(little.chevron.isEnabled),
-                    "privateLabel": little.isPrivate ? frame(little.privateLabel) : .null,
+                    "open": ["title": JSON(little.open.title), "frame": frame(little.open), "enabled": JSON(little.open.isEnabled),
+                             "tip": JSON(little.open.toolTip)],
+                    "chevron": frame(little.chevron), "chevronEnabled": JSON(little.chevron.isEnabled),
                     "toast": Self.toastState(little.toast, in: content),
                     "webDialog": little.overlay.dialog.map { dialog -> JSON in
                         let responder = little.window.firstResponder as? NSView
@@ -57,17 +56,41 @@ extension AppController {
     static let appIcon = (Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") as? String)
         .flatMap { NSImage(named: $0) == nil ? nil : $0 }
 
+    // Each BrowserWindow's own shell, read through the same readers as the top-level keys, which stay the main window's.
+    func windowState(_ window: BrowserWindow) -> JSON {
+        stateWindow = window
+        defer { stateWindow = nil }
+        window.window?.contentView?.layoutSubtreeIfNeeded()
+        let win = window.window
+        return ["kind": JSON(window.isPrivate ? "private" : "main"), "frame": win.map { Self.json($0.frame) } ?? .null,
+                "key": JSON(win.map { $0 === NSApp.keyWindow || ($0 as? HushWindow)?.actsKey == true } ?? false),
+                "title": JSON(win?.title), "appearance": JSON(win?.effectiveAppearance.name.rawValue),
+                "visible": JSON(win?.isVisible ?? false), "space": JSON(window.current?.space.id),
+                "tint": JSON(window.shell.map { SpaceColor.hex($0.tint) }),
+                "address": JSON(window.addressField?.stringValue),
+                "sidebar": sidebarState(), "toolbar": toolbarState(), "commandBar": commandBarState(), "emptyCard": window.emptyCard.map {
+                    Self.emptyCardState($0, in: window.window?.contentView) } ?? Self.hiddenEmptyCard,
+                "toast": window.toast.map { Self.toastState($0, in: window.window?.contentView) } ?? .null,
+                "tabs": JSON.object(window.spaceTabs.mapValues(tabsState)),
+                "page": window.page.map { p in
+                    ["url": JSON(p.url?.absoluteString), "title": JSON(p.title), "loading": JSON(p.isLoading), "focused": JSON(p.hasFocus)]
+                } ?? .null,
+                "askShown": JSON(window.shell?.toolbar.ask.isHidden == false),
+                "downloads": .array(window.downloads.rows.map { ["id": JSON($0.id), "name": JSON($0.name), "state": JSON($0.state.rawValue)] }),
+                "pageViews": .array(window.pageHost.map { Self.viewLines($0, responder: win?.firstResponder as? NSView) } ?? [])]
+    }
+
     func debugState() -> JSON {
         // A view that changed waits for the next display pass to lay out, so frames read before it would be stale.
-        main.window?.contentView?.layoutSubtreeIfNeeded()
+        subject.window?.contentView?.layoutSubtreeIfNeeded()
         // A layer's shown value follows an animation only from the next commit, so one added this turn is committed before the glow's head is read.
         CATransaction.flush()
-        let responder = main.window?.firstResponder
-        let inPage = (responder as? NSView).map { view in main.pageHost.map { view.isDescendant(of: $0) } ?? false } ?? false
+        let responder = subject.window?.firstResponder
+        let inPage = (responder as? NSView).map { view in subject.pageHost.map { view.isDescendant(of: $0) } ?? false } ?? false
         return [
             "app": ["active": JSON(NSApp.isActive), "hidden": JSON(NSApp.isHidden),
                     "policy": JSON(NSApp.activationPolicy().rawValue), "icon": JSON(Self.appIcon)],
-            "window": main.window.map { w in
+            "window": subject.window.map { w in
                 ["title": JSON(w.title), "key": JSON(w.isKeyWindow), "main": JSON(w.isMainWindow),
                  "visible": JSON(w.isVisible), "occluded": JSON(!w.occlusionState.contains(.visible)),
                  "activeSpace": JSON(w.isOnActiveSpace), "frame": Self.json(w.frame),
@@ -79,17 +102,17 @@ extension AppController {
                  })]
             } ?? .null,
             "responder": ["class": JSON(responder.map { String(describing: type(of: $0)) }),
-                          "inPage": JSON(inPage), "inAddress": JSON(main.addressField?.currentEditor() != nil),
-                          "inDialog": JSON(main.stage?.dialogHas(responder) ?? false)],
-            "address": JSON(main.addressField?.stringValue),
-            "addressEditable": JSON(main.addressField?.isEditable ?? true),
-            "addressSelection": main.addressField?.currentEditor().map { .array([JSON($0.selectedRange.location), JSON($0.selectedRange.length)]) } ?? .null,
-            "nativeSheet": JSON(main.window?.attachedSheet != nil),
-            "space": JSON(main.current?.space.id),
-            "engineFront": main.engineFront.map { JSON($0) } ?? .null,
+                          "inPage": JSON(inPage), "inAddress": JSON(subject.addressField?.currentEditor() != nil),
+                          "inDialog": JSON(subject.stage?.dialogHas(responder) ?? false)],
+            "address": JSON(subject.addressField?.stringValue),
+            "addressEditable": JSON(subject.addressField?.isEditable ?? true),
+            "addressSelection": subject.addressField?.currentEditor().map { .array([JSON($0.selectedRange.location), JSON($0.selectedRange.length)]) } ?? .null,
+            "nativeSheet": JSON(subject.window?.attachedSheet != nil),
+            "space": JSON(subject.current?.space.id),
+            "engineFront": subject.engineFront.map { JSON($0) } ?? .null,
             "appearance": JSON(Self.appearanceName),
-            "guest": main.guest.map { ["space": JSON($0.tabs.space.id), "tab": JSON($0.id)] } ?? .null,
-            "tint": JSON(main.shell.map { SpaceColor.hex($0.tint) }),
+            "guest": subject.guest.map { ["space": JSON($0.tabs.space.id), "tab": JSON($0.id)] } ?? .null,
+            "tint": JSON(subject.shell.map { SpaceColor.hex($0.tint) }),
             "archiveAfter": JSON(archiveAfter),
             "spaces": .array(spaces.list.map { space in
                 ["id": JSON(space.id), "loaded": JSON(spaces.isLoaded(space)),
@@ -101,8 +124,8 @@ extension AppController {
                  "mode": JSON(lend.mode.rawValue), "driver": JSON(lend.driver), "drive": JSON(Self.driveName(lend.drive)),
                  "doing": JSON(lend.doing)]
             }),
-            "drives": .array((main.stage?.driveViews ?? []).map { drive in
-                let content = main.window?.contentView
+            "drives": .array((subject.stage?.driveViews ?? []).map { drive in
+                let content = subject.window?.contentView
                 let pill = drive.view.pill
                 return ["lend": JSON(drive.lend), "frame": content.map { Self.frame(drive.view, in: $0) } ?? .null,
                         "title": JSON(pill.title.stringValue), "detail": JSON(pill.detail.stringValue), "edge": JSON(SpaceColor.hex(drive.view.edge)), "glowDraws": JSON(drive.view.glowDraws),
@@ -124,7 +147,7 @@ extension AppController {
                  }),
                  "origin": run.origin.map { origin -> JSON in
                      ["tab": JSON(origin.tab), "space": JSON(origin.space), "title": JSON(origin.title), "site": JSON(origin.site)]
-                 } ?? .null, "originOpen": JSON(main.originOpen(run))]
+                 } ?? .null, "originOpen": JSON(subject.originOpen(run))]
             }),
             "sidebar": sidebarState(),
             "toolbar": toolbarState(),
@@ -145,11 +168,11 @@ extension AppController {
             "crash": crashState(),
             "hung": hungState(),
             "linkStatus": linkStatusState(),
-            "asks": .array((main.permissionPrompt?.asks ?? []).sorted { $0.ask.site < $1.ask.site }.map { page, ask -> JSON in
+            "asks": .array((subject.permissionPrompt?.asks ?? []).sorted { $0.ask.site < $1.ask.site }.map { page, ask -> JSON in
                 ["tab": JSON(tabID(of: page)), "site": JSON(ask.site),
                  "kinds": .array(ask.kinds.map { JSON($0) })]
             }),
-            "fullScreen": main.fullScreen.map { full -> JSON in
+            "fullScreen": subject.fullScreen.map { full -> JSON in
                 ["tab": JSON(full.page.flatMap(tabID(of:))),
                  "window": .array(full.calls.map { JSON($0) })]
             } ?? .null,
@@ -169,16 +192,16 @@ extension AppController {
             }),
             "pageMenu": pageMenus.items.map { ["items": .array($0.map { JSON($0) }), "picked": JSON(pageMenus.picked)] } ?? .null,
             "nativeMenus": .array(MenuGuard.pops.map { ["entry": JSON($0.entry), "items": .array($0.items.map { JSON($0) }), "view": JSON($0.view), "window": JSON($0.window)] }),
-            "toast": toast.map { Self.toastState($0, in: main.window?.contentView) } ?? .null,
+            "toast": toast.map { Self.toastState($0, in: subject.window?.contentView) } ?? .null,
             "update": ["waiting": JSON(updater?.waiting), "state": JSON(updater?.state ?? "none")],
-            "emptyCard": main.emptyCard.map { Self.emptyCardState($0, in: main.window?.contentView) } ?? Self.hiddenEmptyCard,
+            "emptyCard": subject.emptyCard.map { Self.emptyCardState($0, in: subject.window?.contentView) } ?? Self.hiddenEmptyCard,
             "switcher": switcherState(),
             "splitDrop": splitDropState(),
             "peek": peekState(),
-            "lit": .array(((main.window?.contentView).map { Self.fillButtons(in: $0) }?.filter { $0.lit && !$0.isHiddenOrHasHiddenAncestor }
-                .map { JSON($0.image?.accessibilityDescription ?? $0.title) } ?? []) + (main.shell?.sidebar.spaceBar.downloads.lit == true ? [JSON("Downloads")] : [])
-                + (main.shell?.sidebar.spaceBar.buttons.filter(\.lit).map { JSON($0.space.name) } ?? [])),
-            "tips": .array(Self.tips(in: main.window?.contentView, sidebar: main.shell?.sidebar)),
+            "lit": .array(((subject.window?.contentView).map { Self.fillButtons(in: $0) }?.filter { $0.lit && !$0.isHiddenOrHasHiddenAncestor }
+                .map { JSON($0.image?.accessibilityDescription ?? $0.title) } ?? []) + (subject.shell?.sidebar.spaceBar.downloads.lit == true ? [JSON("Downloads")] : [])
+                + (subject.shell?.sidebar.spaceBar.buttons.filter(\.lit).map { JSON($0.space.name) } ?? [])),
+            "tips": .array(Self.tips(in: subject.window?.contentView, sidebar: subject.shell?.sidebar)),
             "usage": .object(usage.today.mapValues { JSON($0) }),
             "panes": panesState(),
             "clipboard": JSON(TestPasteboard.board.string(forType: .string)),
@@ -202,15 +225,15 @@ extension AppController {
                         "buttons": .array(note.buttons.map { ["index": JSON($0.index), "title": JSON($0.title)] }),
                         "sound": JSON(note.sound), "icon": JSON(note.icon != nil)]
             }),
-            "sheet": Self.sheetState(main.cardDialog, in: main.window?.contentView),
+            "sheet": Self.sheetState(subject.cardDialog, in: subject.window?.contentView),
             "ask": askState(),
-            "page": main.page.map { p in
+            "page": subject.page.map { p in
                 ["url": JSON(p.url?.absoluteString), "title": JSON(p.title), "loading": JSON(p.isLoading),
                  "progress": JSON(p.loadProgress), "focused": JSON(p.hasFocus),
                  "canGoBack": JSON(p.canGoBack), "canGoForward": JSON(p.canGoForward), "zoom": JSON(p.zoom), "security": JSON(p.security.rawValue),
                  "swipeArrow": swipeArrowState(p)]
             } ?? .null,
-            "pageViews": .array(main.pageHost.map { Self.viewLines($0, responder: responder as? NSView) } ?? []),
+            "pageViews": .array(subject.pageHost.map { Self.viewLines($0, responder: responder as? NSView) } ?? []),
             "popups": .array(popups.map { popup -> JSON in
                 let content = popup.window.contentView
                 return ["title": JSON(popup.window.title), "visible": JSON(popup.window.isVisible),
@@ -227,7 +250,7 @@ extension AppController {
             "pages": .array(engine.pages.map(pageEntry)),
             "tasks": .array(agents.live.values.map { task in
                 let card: JSON = {
-                    guard main.claudeTask == task.record.name, let stage = main.stage, stage.claudeWindow === task.window else { return .null }
+                    guard subject.claudeTask == task.record.name, let stage = subject.stage, stage.claudeWindow === task.window else { return .null }
                     let bar = stage.claudeBar
                     return [ "frame": shellFrame(stage.claudeView.pageArea),
                              "bar": ["title": JSON(bar.title.stringValue), "titleCut": JSON(bar.titleCut), "address": JSON(bar.address.stringValue),
@@ -248,7 +271,7 @@ extension AppController {
                 }()
                 return ["name": JSON(task.record.name),
                         "claims": JSON(task.window.panel.claimsOrderedIn), "key": JSON(task.window.panel.reallyKey),
-                        "shownInCard": JSON(main.claudeTask == task.record.name), "card": card,
+                        "shownInCard": JSON(subject.claudeTask == task.record.name), "card": card,
                         "state": JSON(task.paused == nil ? "running" : "paused"), "reason": JSON(task.paused),
                         "needsYou": JSON(task.ask != nil),
                         "handoff": JSON(task.handoff), "approval": JSON(task.approval),
@@ -259,6 +282,7 @@ extension AppController {
                                           : p.hostView.superview == nil ? "none" : "card")]
                         })]
             }),
+            "windows": .array(windows.map(windowState)),
             "little": littleState(),
             "littleLinks": JSON(littleLinks),
             "counts": ["pages": JSON(engine.pages.count), "browsers": JSON(engine.browsers.count)],
@@ -271,7 +295,7 @@ extension AppController {
     }
 
     func askState() -> JSON {
-        guard let asks = main.appAsk, let shown = asks.showing, let content = main.window?.contentView else { return .null }
+        guard let asks = subject.appAsk, let shown = asks.showing, let content = subject.window?.contentView else { return .null }
         return ["title": JSON(shown.ask.title), "message": JSON(shown.ask.message),
                 "text": JSON(shown.field?.stringValue), "placeholder": JSON(shown.field?.placeholderString),
                 "destructive": JSON(shown.ask.destructive), "focused": JSON(asks.holdsKeyboard),
@@ -305,18 +329,18 @@ extension AppController {
     }
 
     func swipeArrowState(_ page: HushPage) -> JSON {
-        guard let arrow = driven(page).swipeArrowShown, let content = main.window?.contentView else { return .null }
+        guard let arrow = driven(page).swipeArrowShown, let content = subject.window?.contentView else { return .null }
         return ["back": JSON(arrow.back), "amount": JSON(arrow.amount), "finished": JSON(arrow.finished), "alpha": JSON(arrow.alpha),
                 "frame": Self.frame(arrow.view, in: content)]
     }
 
     func splitDropState() -> JSON {
-        guard let view = main.splitDropView, !view.isHidden, let content = main.window?.contentView else { return .null }
+        guard let view = subject.splitDropView, !view.isHidden, let content = subject.window?.contentView else { return .null }
         return ["frame": Self.frame(view, in: content), "tab": JSON(view.target), "side": JSON(view.after ? "after" : "before")]
     }
 
     func switcherState() -> JSON {
-        guard let switcher = main.switcher, let view = main.switcherView, let content = main.window?.contentView else { return .null }
+        guard let switcher = subject.switcher, let view = subject.switcherView, let content = subject.window?.contentView else { return .null }
         func name(_ pill: TabSwitcherView.Pill?, space: Bool) -> JSON {
             switch pill {
             case .space(let name, _)? where space: return JSON(name)
@@ -341,15 +365,15 @@ extension AppController {
 
     // Every page the card shows, in order, with its tab, frame and whether it's the focused one.
     func panesState() -> JSON {
-        guard let content = main.window?.contentView else { return .null }
-        return .array(main.shownPanes.map { pane in
-            ["tab": JSON((main.guest?.tabs ?? main.current)?.id(of: pane)), "frame": pane.hostView.window == nil ? .null : Self.frame(pane.hostView, in: content),
-             "focused": JSON(pane === main.page)]
+        guard let content = subject.window?.contentView else { return .null }
+        return .array(subject.shownPanes.map { pane in
+            ["tab": JSON((subject.guest?.tabs ?? subject.current)?.id(of: pane)), "frame": pane.hostView.window == nil ? .null : Self.frame(pane.hostView, in: content),
+             "focused": JSON(pane === subject.page)]
         })
     }
 
     func peekState() -> JSON {
-        guard let peek = main.linkPeek, let view = main.linkPeekView else { return .null }
+        guard let peek = subject.linkPeek, let view = subject.linkPeekView else { return .null }
         return ["tab": JSON(peek.tab), "url": JSON(peek.page.url?.absoluteString), "title": JSON(peek.page.title),
                 "loading": JSON(peek.page.isLoading), "focused": JSON(peek.page.hasFocus), "shown": JSON(!view.isHidden),
                 "frame": shellFrame(view.card), "dim": shellFrame(view), "page": shellFrame(view.card.pageArea),
@@ -377,12 +401,12 @@ extension AppController {
     // shown is how far the fingers moved the old list, and offset is where the list's layer shows, a full width beside it while it waits.
     func swipeState(_ sidebar: SidebarView) -> JSON {
         let offset = sidebar.swipeOffset
-        guard main.swipe != nil || main.previewSpace != nil || main.committing != nil || offset != nil else { return .null }
+        guard subject.swipe != nil || subject.previewSpace != nil || subject.committing != nil || offset != nil else { return .null }
         let width = Double(sidebar.swipeWidth)
-        return ["tracking": JSON(main.swipe != nil), "target": JSON(main.swipe.map { $0.target?.id } ?? main.previewSpace?.id),
-                "shown": main.swipe.map { JSON(Double($0.shown)) } ?? .null, "progress": main.swipe.map { JSON(abs(Double($0.shown)) / width) } ?? .null,
+        return ["tracking": JSON(subject.swipe != nil), "target": JSON(subject.swipe.map { $0.target?.id } ?? subject.previewSpace?.id),
+                "shown": subject.swipe.map { JSON(Double($0.shown)) } ?? .null, "progress": subject.swipe.map { JSON(abs(Double($0.shown)) / width) } ?? .null,
                 "offset": offset.map { JSON(Double($0)) } ?? .null, "picture": JSON(sidebar.swipePictured),
-                "upright": sidebar.swipeUpright.map { JSON($0) } ?? .null, "committing": JSON(main.committing)]
+                "upright": sidebar.swipeUpright.map { JSON($0) } ?? .null, "committing": JSON(subject.committing)]
     }
 
     func tabsState(_ tabs: SpaceTabs) -> JSON {
@@ -412,7 +436,7 @@ extension AppController {
 
     // Every print preview a tab holds, with tab null once its page is gone so a leak shows, and the one over the card.
     func webDialogState() -> JSON {
-        guard let stage = main.stage, let content = main.window?.contentView else { return .null }
+        guard let stage = subject.stage, let content = subject.window?.contentView else { return .null }
         let tab = { (page: HushPage?) in page.flatMap(self.tabID(of:)) }
         let shown = stage.overlay.dialog.map { dialog -> JSON in
             ["tab": JSON(tab(stage.page)), "title": JSON(dialog.title), "frame": Self.frame(dialog.hostView, in: content),
@@ -435,7 +459,7 @@ extension AppController {
     }
 
     func devBarState() -> JSON {
-        guard let bar = main.shell?.devBar.made else {
+        guard let bar = subject.shell?.devBar.made else {
             return ["shown": false, "url": .null, "frame": .null, "offTip": .null, "buttons": [:]]
         }
         return ["shown": JSON(!bar.isHidden), "url": JSON(bar.isHidden ? nil : bar.label.stringValue), "frame": shellFrame(bar),
@@ -445,18 +469,18 @@ extension AppController {
     }
 
     func devToolsState() -> JSON {
-        guard main.stage != nil, let content = main.window?.contentView else { return .null }
+        guard subject.stage != nil, let content = subject.window?.contentView else { return .null }
         // Web Inspector opens nothing in a test instance, so its asks list here with the panel each page asked for, and tab null once the page is gone.
         let asked = InspectorAsks.open.map { ask -> JSON in
             let tab = ask.page.flatMap(tabID(of:))
             return ["tab": JSON(tab), "page": JSON(ask.id), "panel": JSON(ask.panel)]
         }
-        return ["page": main.pageHost.map { Self.frame($0, in: content) } ?? .null, "open": .array(asked)]
+        return ["page": subject.pageHost.map { Self.frame($0, in: content) } ?? .null, "open": .array(asked)]
     }
 
     // Frames are in window content points from the top left, the same frame debug.click and debug.capture use.
     func sidebarState() -> JSON {
-        guard let shell = main.shell, let content = main.window?.contentView else { return .null }
+        guard let shell = subject.shell, let content = subject.window?.contentView else { return .null }
         let sidebar = shell.sidebar
         func lit(_ view: NSView, pressed: Bool = false) -> [String] {
             view.subviews.flatMap { sub -> [String] in
@@ -466,12 +490,12 @@ extension AppController {
             }
         }
         let list = sidebar.list
-        let rows = (main.listShown?.order ?? []).compactMap { tab -> JSON? in
+        let rows = (subject.listShown?.order ?? []).compactMap { tab -> JSON? in
             guard let row = list.rows[tab.id] else {
                 // A row far from view has no view, so it shows only what the layout and model say.
                 guard let laid = list.layout.rows[tab.id] else { return nil }
                 return ["id": JSON(tab.id), "frame": Self.frame(laid, of: list, in: content), "title": JSON(list.title(of: tab.id)),
-                        "active": JSON(tab.id == main.listShown?.active), "view": false]
+                        "active": JSON(tab.id == subject.listShown?.active), "view": false]
             }
             return ["id": JSON(tab.id), "view": true, "glides": JSON(row.layer?.animation(forKey: "hush.glide") != nil), "frame": shellFrame(row), "title": JSON(row.title), "fades": JSON(row.titleFades), "titleShown": JSON(row.titleShows), "tip": JSON(row.toolTip),
                     "lift": JSON(row.lift.map(SpaceColor.hex)), "slash": JSON(row.slashShows), "slashFrame": row.slashMark.map { shellFrame($0) } ?? .null, "home": row.home.map { shellFrame($0) } ?? .null,
@@ -490,7 +514,7 @@ extension AppController {
             let hex = SpaceColor.hex(color)
             return JSON(SpaceColor.palette.first { $0.hex == hex }?.name ?? hex)
         }
-        let folders = (main.current?.list.shelfLines() ?? []).compactMap { line -> JSON? in
+        let folders = (subject.current?.list.shelfLines() ?? []).compactMap { line -> JSON? in
             guard case .folder(let name, let collapsed) = line.kind else { return nil }
             guard let row = list.folderRows[line.id] else {
                 guard let laid = list.layout.rows[line.id] else { return nil }
@@ -511,7 +535,7 @@ extension AppController {
         return ["visible": JSON(shell.sidebarShown), "peek": JSON(shell.sidebarPeeking), "peekFill": JSON(peekFill), "sliding": JSON(Motion.sliding(sidebar)), "dock": shell.sidebarDocking.map { JSON($0) } ?? .null, "frame": shellFrame(sidebar), "card": shellFrame(shell.card),
                 "folders": .array(folders), "cards": .array(cards), "cardViews": JSON(list.cards.count), "laidOut": JSON(Double(sidebar.list.layout.order.count)),
                 "realized": JSON(Double(sidebar.list.rows.count + sidebar.list.folderRows.count)), "selection": .array(sidebar.list.selection.map { JSON($0) }),
-                "favorites": .array(main.favoriteTiles.compactMap { tab -> JSON? in
+                "favorites": .array(subject.favoriteTiles.compactMap { tab -> JSON? in
                     guard let tile = sidebar.list.tiles[tab.id] else { return nil }
                     return ["id": JSON(tab.id), "home": JSON(tab.home.id), "frame": shellFrame(tile), "title": JSON(tile.title), "active": JSON(tile.selected), "raised": JSON(tile.raised),
                             "icon": JSON(tile.hasIcon),
@@ -555,7 +579,7 @@ extension AppController {
     }
 
     func toolbarState() -> JSON {
-        guard let bar = main.shell?.toolbar, let content = main.window?.contentView else { return .null }
+        guard let bar = subject.shell?.toolbar, let content = subject.window?.contentView else { return .null }
         return ["shown": JSON(!bar.isHidden), "frame": shellFrame(bar),
                 "toggle": ["frame": shellFrame(bar.toggle), "label": JSON(bar.toggle.toolTip)],
                 "back": ["frame": shellFrame(bar.back), "enabled": JSON(bar.back.isEnabled)],
@@ -578,13 +602,13 @@ extension AppController {
     }
 
     func commandBarState() -> JSON {
-        guard let bar = main.commandBar, let content = main.window?.contentView else { return .null }
+        guard let bar = subject.commandBar, let content = subject.window?.contentView else { return .null }
         func frame(_ view: NSView) -> JSON {
             var rect = view.convert(view.bounds, to: content)
             if !content.isFlipped { rect.origin.y = content.bounds.height - rect.maxY }
             return Self.json(rect)
         }
-        let editing = (main.window?.firstResponder as? NSText).map { $0.delegate === bar.field } ?? false
+        let editing = (subject.window?.firstResponder as? NSText).map { $0.delegate === bar.field } ?? false
         let selection: JSON = bar.field.currentEditor().map { .array([JSON($0.selectedRange.location), JSON($0.selectedRange.length)]) } ?? .null
         return ["shown": JSON(!bar.isHidden), "text": JSON(bar.field.stringValue), "inField": JSON(editing),
                 "typed": JSON(bar.typed), "fill": JSON(bar.fill), "answered": bar.answered.map { JSON($0) } ?? .null, "selection": selection, "placeholder": JSON(bar.field.placeholderString),
@@ -646,7 +670,7 @@ extension AppController {
     }
 
     func recordingState() -> JSON {
-        guard let view = main.recordingView, !view.isHidden, let content = main.window?.contentView,
+        guard let view = subject.recordingView, !view.isHidden, let content = subject.window?.contentView,
               view.frames.indices.contains(view.index) else { return .null }
         let frame = view.frames[view.index]
         func button(_ button: NSButton) -> JSON {
@@ -664,7 +688,7 @@ extension AppController {
                 "picture": picture(view.picture), "recorded": picture(view.recorded), "frame": Self.frame(view, in: content),
                 "panel": Self.frame(view.panel, in: content), "dots": view.dots.isHidden ? .null : ["count": JSON(view.dots.count), "index": JSON(view.dots.index)],
                 "previous": button(view.previous), "next": button(view.next),
-                "close": button(view.close), "focused": JSON(main.window?.firstResponder === view.panel)]
+                "close": button(view.close), "focused": JSON(subject.window?.firstResponder === view.panel)]
     }
 
     func needsYouState(_ card: AnswerCard, frame: (NSView) -> JSON) -> JSON {
@@ -677,9 +701,9 @@ extension AppController {
     }
 
     func answerCardState() -> JSON {
-        guard let card = main.answerCard, let content = main.window?.contentView else {
+        guard let card = subject.answerCard, let content = subject.window?.contentView else {
             // The panel is built at its first open, so a closed one answers what a built, closed one would.
-            return ["shown": false, "open": false, "run": .null, "frame": .null, "tab": .null, "loose": JSON(main.looseChat),
+            return ["shown": false, "open": false, "run": .null, "frame": .null, "tab": .null, "loose": JSON(subject.looseChat),
                     "title": .null, "titleButton": .null, "empty": .null, "chats": .object(runs.chats.mapValues { JSON($0) }),
                     "newChat": .null, "historyMenu": .null,
                     "chips": [], "add": .null, "composer": .null, "send": .null,
@@ -695,7 +719,7 @@ extension AppController {
             return Self.json(rect)
         }
         let thread = card.thread()
-        let editing = (main.window?.firstResponder as? NSText).map { $0.delegate === card.field } ?? false
+        let editing = (subject.window?.firstResponder as? NSText).map { $0.delegate === card.field } ?? false
         let header = card.header
         func button(_ view: NSView) -> JSON { view.isHidden ? .null : shellFrame(view) }
         let tab = card.emptyTab ?? card.run.flatMap { runs.run($0)?.origin?.tab }
@@ -707,8 +731,8 @@ extension AppController {
         } ?? .null
         // The dropdown can cover the empty state, so it still reports the chat under it.
         let emptyShown = !card.emptyView.isHidden
-        return ["shown": JSON(!card.isHidden), "open": JSON(main.shell?.panelShown == true), "dock": (main.shell?.panelDocking).map { JSON($0) } ?? .null, "run": JSON(card.run), "frame": shellFrame(card),
-                "tab": JSON(tab), "loose": JSON(main.looseChat),
+        return ["shown": JSON(!card.isHidden), "open": JSON(subject.shell?.panelShown == true), "dock": (subject.shell?.panelDocking).map { JSON($0) } ?? .null, "run": JSON(card.run), "frame": shellFrame(card),
+                "tab": JSON(tab), "loose": JSON(subject.looseChat),
                 "title": JSON(header.titleButton.text),
                 "titleButton": ["frame": shellFrame(header.titleButton), "text": JSON(header.titleButton.text),
                                 "textFrame": Self.box(header.titleButton.textFrame, of: header.titleButton, in: content),
@@ -720,7 +744,7 @@ extension AppController {
                     "lineFrame": card.emptyView.line.isHidden ? .null : shellFrame(card.emptyView.line)
                 ] : .null,
                 "chats": .object(runs.chats.mapValues { JSON($0) }), "newChat": button(header.newChat), "originNote": note,
-                "historyMenu": Self.historyState(card.history, in: content, focused: (main.window?.firstResponder as? NSText).map {
+                "historyMenu": Self.historyState(card.history, in: content, focused: (subject.window?.firstResponder as? NSText).map {
                     $0.delegate === card.history.search
                 } ?? false),
                 "chips": .array(card.chipRow.isHiddenOrHasHiddenAncestor ? [] : card.chipRow.views.map { chip in
@@ -809,7 +833,7 @@ extension AppController {
     }
 
     func permissionState() -> JSON {
-        guard let prompt = main.permissionPrompt, let content = main.window?.contentView else { return .null }
+        guard let prompt = subject.permissionPrompt, let content = subject.window?.contentView else { return .null }
         return Self.promptState(prompt, in: content)
     }
 
@@ -828,11 +852,11 @@ extension AppController {
     }
 
     func extensionsState() -> JSON {
-        guard let bar = main.shell?.toolbar.extensionBar, let content = main.window?.contentView else { return .null }
-        let popup = main.extensionPopups?.shown.map { view -> JSON in
+        guard let bar = subject.shell?.toolbar.extensionBar, let content = subject.window?.contentView else { return .null }
+        let popup = subject.extensionPopups?.shown.map { view -> JSON in
             ["id": JSON(view.popup.id), "url": JSON(view.popup.url), "title": JSON(view.popup.title),
              "size": ["w": JSON(Double(view.popup.size.width)), "h": JSON(Double(view.popup.size.height))],
-             "frame": Self.frame(view, in: content), "focused": JSON(main.extensionPopups?.holdsFocus(view) ?? false)]
+             "frame": Self.frame(view, in: content), "focused": JSON(subject.extensionPopups?.holdsFocus(view) ?? false)]
         } ?? .null
         return ["bar": bar.isHidden ? .null : Self.frame(bar, in: content),
                 "actions": .array(bar.actions.map { action in
@@ -847,29 +871,29 @@ extension AppController {
     }
 
     func crashState() -> JSON {
-        guard let cover = main.stage?.cover.made, !cover.isHidden, let content = main.window?.contentView else { return .null }
+        guard let cover = subject.stage?.cover.made, !cover.isHidden, let content = subject.window?.contentView else { return .null }
         return ["title": JSON(cover.title.stringValue), "line": JSON(cover.line.stringValue),
                 "frame": Self.frame(cover, in: content), "reload": Self.frame(cover.reload, in: content)]
     }
 
     func hungState() -> JSON {
-        guard let prompt = main.stage?.hangPrompt.made, !prompt.isHidden, let content = main.window?.contentView else { return .null }
+        guard let prompt = subject.stage?.hangPrompt.made, !prompt.isHidden, let content = subject.window?.contentView else { return .null }
         return ["title": JSON(prompt.title.stringValue), "line": JSON(prompt.line.stringValue), "frame": Self.frame(prompt, in: content),
                 "buttons": .array([prompt.wait, prompt.reload].map { [JSON($0.title), JSON($0.role.rawValue)] }),
                 "wait": Self.frame(prompt.wait, in: content), "reload": Self.frame(prompt.reload, in: content)]
     }
 
     func linkStatusState() -> JSON {
-        guard let pill = main.stage?.linkStatus, !pill.isHidden, let content = main.window?.contentView else { return .null }
+        guard let pill = subject.stage?.linkStatus, !pill.isHidden, let content = subject.window?.contentView else { return .null }
         return ["text": JSON(pill.label.stringValue), "frame": Self.frame(pill, in: content)]
     }
 
     func findState() -> JSON {
-        guard let bar = main.findBar else {
+        guard let bar = subject.findBar else {
             return ["shown": false, "text": "", "inField": false, "selection": .null, "matches": 0, "active": 0, "marked": false, "label": "",
                     "frame": .null, "previous": .null, "next": .null, "close": .null]
         }
-        let editing = (main.window?.firstResponder as? NSText).map { $0.delegate === bar.field } ?? false
+        let editing = (subject.window?.firstResponder as? NSText).map { $0.delegate === bar.field } ?? false
         let selection: JSON = bar.field.currentEditor().map { .array([JSON($0.selectedRange.location), JSON($0.selectedRange.length)]) } ?? .null
         return ["shown": JSON(!bar.isHidden), "text": JSON(bar.field.stringValue), "inField": JSON(editing), "selection": selection,
                 "matches": JSON(bar.matches), "active": JSON(bar.active), "marked": JSON(bar.marked), "label": JSON(bar.count.stringValue),
@@ -884,20 +908,20 @@ extension AppController {
     }
 
     func zapState() -> JSON {
-        guard let zap = main.zap, let content = main.window?.contentView else { return .null }
+        guard let zap = subject.zap, let content = subject.window?.contentView else { return .null }
         let overlay = zap.layer
         return ["site": JSON(zap.site), "count": JSON(zap.count), "label": JSON(overlay.bar.label.stringValue),
                 "hint": JSON(overlay.bar.hint.stringValue), "depth": JSON(zap.picker.depth),
                 "chain": .array(zap.picker.chain.map { JSON($0.selector) }),
                 "frame": Self.frame(overlay, in: content),
                 "highlight": Self.box(overlay.shownBox, of: overlay, in: content),
-                "focused": JSON(main.window?.firstResponder === overlay),
+                "focused": JSON(subject.window?.firstResponder === overlay),
                 "undo": ["frame": Self.frame(overlay.bar.undo, in: content), "enabled": JSON(overlay.bar.undo.isEnabled)],
                 "done": Self.frame(overlay.bar.done, in: content)]
     }
 
     func boostState() -> JSON {
-        guard let boosting = main.boosting, let drawer = main.stage?.drawer.made, let content = main.window?.contentView else { return .null }
+        guard let boosting = subject.boosting, let drawer = subject.stage?.drawer.made, let content = subject.window?.contentView else { return .null }
         var mode = drawer.mode.convert(drawer.mode.bounds, to: content)
         if !content.isFlipped { mode.origin.y = content.bounds.height - mode.maxY }
         mode.size.width /= 2
@@ -908,17 +932,17 @@ extension AppController {
                 "note": drawer.note.isHidden ? .null : JSON(drawer.note.stringValue),
                 "on": JSON(drawer.toggle.state == .on), "placeholder": JSON(!drawer.placeholder.isHidden),
                 "hint": JSON(drawer.placeholder.stringValue),
-                "focused": JSON(main.window?.firstResponder === drawer.editor),
+                "focused": JSON(subject.window?.firstResponder === drawer.editor),
                 "frame": Self.frame(drawer, in: content), "toggle": Self.frame(drawer.toggle, in: content),
                 "done": Self.frame(drawer.done, in: content)]
     }
 
     func captureState() -> JSON {
-        guard let capture = main.capture, let content = main.window?.contentView else { return .null }
+        guard let capture = subject.capture, let content = subject.window?.contentView else { return .null }
         let layer = capture.layer
         return ["site": JSON(capture.site), "label": JSON(layer.bar.label.stringValue), "depth": JSON(capture.picker.depth),
                 "frame": Self.frame(layer, in: content), "highlight": Self.box(layer.shownBox, of: layer, in: content),
-                "area": Self.box(layer.shownArea, of: layer, in: content), "focused": JSON(main.window?.firstResponder === layer),
+                "area": Self.box(layer.shownArea, of: layer, in: content), "focused": JSON(subject.window?.firstResponder === layer),
                 "undo": JSON(!layer.bar.undo.isHidden), "cancel": Self.frame(layer.bar.done, in: content)]
     }
 

@@ -8,7 +8,7 @@ extension AppController {
         if let id = everySpaceTabs.first(where: { $0.pages.values.contains { $0 === page } })?.space.id {
             return spaces.list.first { $0.id == id }
         }
-        if let little = littles.first(where: { $0.page === page }) { return little.isPrivate ? nil : little.space }
+        if let little = littles.first(where: { $0.page === page }) { return little.space }
         guard let id = popups.first(where: { $0.page === page })?.space else { return nil }
         return spaces.list.first { $0.id == id }
     }

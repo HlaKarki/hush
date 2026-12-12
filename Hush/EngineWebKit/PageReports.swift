@@ -46,4 +46,6 @@ struct HushDownload {
     let total: Int64
     // True when macOS's privacy settings keep Hush out of the folder, so the user needs a switch, not a retry.
     var blocked = false
+    // True for a download in a private window, whose row shows only there.
+    var isPrivate = false
 }

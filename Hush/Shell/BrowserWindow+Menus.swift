@@ -41,6 +41,17 @@ extension BrowserWindow {
     }
 
     func validate(_ item: NSMenuItem) -> Bool {
+        // Claude, extensions, new Zaps and Boosts and the regular profile's data stay out of a private window.
+        if isPrivate {
+            switch item.action {
+            case #selector(toggleLend(_:)), #selector(app.toggleAskPanel(_:)), #selector(app.toggleRecording(_:)), #selector(zapElements(_:)),
+                 #selector(boostSite(_:)), #selector(manageExtensions(_:)), #selector(app.importFromArc(_:)), #selector(app.addStoreExtension(_:)),
+                 #selector(toggleDevMode(_:)), #selector(deleteBrowsingData(_:)), #selector(newSpace(_:)), #selector(deleteSpace(_:)),
+                 #selector(editSpaceSites(_:)):
+                return false
+            default: break
+            }
+        }
         if let task = claudeTask.flatMap({ agents.live[$0] }), let answer = claudeAnswers(item.action, shown: task.window.shown) {
             return answer
         }

@@ -19,6 +19,7 @@ final class SidebarView: NSView {
     let mediaBar = MediaBarView()
     let downloadsPanel = DownloadsPanel()
     let claudeRows = ClaudeRowsView()
+    private let privateLabel = NSTextField(labelWithString: "Private")
     var downloadsShown: Bool { !downloadsPanel.isHidden }
     private var downloads: [DownloadList.Entry] = []
 
@@ -93,6 +94,17 @@ final class SidebarView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    // A quiet label in the traffic lights' row, so nothing else in the sidebar moves for it.
+    func showPrivateLabel() {
+        privateLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        privateLabel.textColor = .secondaryLabelColor
+        privateLabel.sizeToFit()
+        addSubview(privateLabel)
+        needsLayout = true
+    }
+
+    var privateLabelFrame: NSRect? { privateLabel.superview == nil ? nil : privateLabel.frame }
+
     override var isFlipped: Bool { true }
 
     // A click on bare sidebar takes focus off the page, so Cmd+Z reopens a closed tab as in Arc.
@@ -138,6 +150,7 @@ final class SidebarView: NSView {
         let w = bounds.width
         // The traffic lights have the top row to themselves, so the list starts under it.
         let top: CGFloat = 42
+        privateLabel.frame.origin = NSPoint(x: w - privateLabel.frame.width - 14, y: (ToolbarView.height - privateLabel.frame.height) / 2)
         spaceBar.frame = NSRect(x: 0, y: bounds.height - 44, width: w, height: 44)
         var bottom: CGFloat = 44
         if !mediaBar.isHidden {

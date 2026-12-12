@@ -93,17 +93,18 @@ extension BrowserWindow {
         endBoost(refocus: false)
         guard let page, let stage, let session = CaptureSession(page: page, layer: stage.pick.view) else { return NSSound.beep() }
         let site = session.site
+        let shown = logged(site)
         session.onEnd = { [weak self] in self?.endCapture() }
         session.onShot = { [weak self] png, size in self?.captured(png, size: size, site: site) }
         session.onFail = { [weak self] why in
-            Log.line("FAIL capture failed on \(site): \(why)")
+            Log.line("FAIL capture failed on \(shown): \(why)")
             self?.endCapture()
             self?.toast?.show("Capture failed", .problem)
         }
         capture = session
         stage.startPick()
         window?.makeFirstResponder(stage.pick.view)
-        Log.line("capture on for \(site)")
+        Log.line("capture on for \(logged(site))")
     }
 
     func endCapture(refocus: Bool = true) {
@@ -111,7 +112,7 @@ extension BrowserWindow {
         self.capture = nil
         let hadFocus = window?.firstResponder === capture.layer
         capture.stop()
-        Log.line("capture off for \(capture.site)")
+        Log.line("capture off for \(logged(capture.site))")
         if refocus, hadFocus { focusPage() }
     }
 
@@ -122,7 +123,7 @@ extension BrowserWindow {
         board.setData(png, forType: .png)
         if let tiff = NSBitmapImageRep(data: png)?.tiffRepresentation { board.setData(tiff, forType: .tiff) }
         endCapture()
-        Log.line("capture copied \(Int(size.width))x\(Int(size.height)) from \(site)")
+        Log.line("capture copied \(Int(size.width))x\(Int(size.height)) from \(logged(site))")
         toast?.show("Copied capture", .copied, action: "Save") { [weak self] in self?.saveCapture(png, site: site) }
     }
 
@@ -135,11 +136,11 @@ extension BrowserWindow {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try png.write(to: file, options: .withoutOverwriting)
         } catch {
-            Log.line("FAIL capture save to \(file.path) failed: \(error)")
+            Log.line("FAIL capture save to \(logged(file.path)) failed: \(error)")
             toast?.show("Couldn't save the capture", .problem)
             return
         }
-        Log.line("capture saved \(file.lastPathComponent)")
+        Log.line("capture saved \(logged(file.lastPathComponent))")
         toast?.show("Saved to Downloads", .done, action: "Show in Finder") { [weak self] in self?.app.opener.reveal(file.path) }
     }
 

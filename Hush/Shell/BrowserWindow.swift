@@ -39,6 +39,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         }
     }
 
+    func logged(_ name: @autoclosure () -> String) -> String { isPrivate ? "a private page" : name() }
     func scheduleSave() { if !isPrivate { app.scheduleSave() } }
     func armArchive() { if !isPrivate { app.armArchive() } }
 

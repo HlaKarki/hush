@@ -37,7 +37,10 @@ extension BrowserWindow {
         if claudeTask != nil { return leaveClaudePage() }
         if linkPeek != nil { return closePeek("Cmd+W") }
         if let picked = shell?.sidebar.list.selection, !picked.isEmpty { return closeSelection(picked) }
-        guard let id = front?.id else { return }
+        guard let id = front?.id else {
+            if isPrivate { window?.close() }
+            return
+        }
         closeAfterEvent(id)
     }
 

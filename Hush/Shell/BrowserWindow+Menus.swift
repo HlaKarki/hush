@@ -118,7 +118,8 @@ extension BrowserWindow {
         case #selector(app.toggleDownloads(_:)): return fullScreen?.active != true
         case #selector(goBack(_:)): return canGoBack
         case #selector(goForward(_:)): return page?.canGoForward ?? false
-        case #selector(closeActiveTab(_:)), #selector(addSplitView(_:)): return front != nil
+        case #selector(closeActiveTab(_:)): return front != nil || isPrivate
+        case #selector(addSplitView(_:)): return front != nil
         case #selector(removeFromSplitView(_:)), #selector(nextSplit(_:)), #selector(previousSplit(_:)): return shownSplit != nil
         case #selector(findInPage(_:)), #selector(findNext(_:)), #selector(findPrevious(_:)): return page != nil
         case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(actualSize(_:)): return page != nil

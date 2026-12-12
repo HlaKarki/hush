@@ -140,14 +140,14 @@ extension AppController {
             item.state = boosting == nil ? .off : .on
             return boosting != nil || coverBlocked == nil
         case #selector(toggleDevMode(_:)):
-            item.title = devHost.map { devMode?.shows($0) == true } == true ? "Turn Off Developer Mode" : "Turn On Developer Mode"
-            return devHost.flatMap(DevModeFile.key) != nil
+            item.title = main.devHost.map { devMode?.shows($0) == true } == true ? "Turn Off Developer Mode" : "Turn On Developer Mode"
+            return main.devHost.flatMap(DevModeFile.key) != nil
         case #selector(hideOrShowSidebar(_:)):
             item.title = shell?.sidebarShown == false ? "Show Sidebar" : "Hide Sidebar"
             return true
         // A full screen page has the window to itself, so the sidebar can't slide out for the panel.
         case #selector(toggleDownloads(_:)): return fullScreen?.active != true
-        case #selector(goBack(_:)): return canGoBack
+        case #selector(goBack(_:)): return main.canGoBack
         case #selector(goForward(_:)): return page?.canGoForward ?? false
         case #selector(closeActiveTab(_:)), #selector(addSplitView(_:)): return front != nil
         case #selector(removeFromSplitView(_:)), #selector(nextSplit(_:)), #selector(previousSplit(_:)): return shownSplit != nil

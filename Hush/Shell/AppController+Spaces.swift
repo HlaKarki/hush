@@ -70,7 +70,7 @@ extension AppController {
             // A service worker can answer a banner pick with a new tab in place of a shown one.
             if foreground, self?.sitePickOpen(for: made) == true { self?.bringForward() }
         }
-        made.peekGate = { [weak self, unowned made] id in self?.peekGate(made, id) ?? false }
+        made.peekGate = { [weak self, unowned made] id in self?.main.peekGate(made, id) ?? false }
         made.browser.onPageClosed = { [weak self, unowned made] in self?.pageClosed($0, in: made) }
         made.browser.onActions = { [weak self, unowned made] in if made.browser === self?.shownBrowser { self?.refreshExtensions() } }
         made.browser.onPopup = { [weak self, unowned made] popup in

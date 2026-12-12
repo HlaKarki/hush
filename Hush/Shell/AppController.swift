@@ -105,7 +105,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     var zap: ZapSession? { get { main.zap } set { main.zap = newValue } }
     var capture: CaptureSession? { get { main.capture } set { main.capture = newValue } }
     var peekLater: Later<LinkPeekView>? { get { main.peekLater } set { main.peekLater = newValue } }
-    var linkPeek: LinkPeek? { get { main.linkPeek } set { main.linkPeek = newValue } }
+    var linkPeek: BrowserWindow.LinkPeek? { get { main.linkPeek } set { main.linkPeek = newValue } }
     var switcher: TabSwitcher? { get { main.switcher } set { main.switcher = newValue } }
     var switches: Int { get { main.switches } set { main.switches = newValue } }
     var switchAsked: [HushPage] { get { main.switchAsked } set { main.switchAsked = newValue } }
@@ -569,7 +569,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         Tracer.watchSystem()
         (NSApp as? HushApplication)?.onFlagsChanged = { [weak self] event in
-            if !event.modifierFlags.contains(.control) { self?.endSwitch(commit: true) }
+            if !event.modifierFlags.contains(.control) { self?.main.endSwitch(commit: true) }
         }
         // Hush's menu had the key before the page, so the shown Space's extensions hear it last.
         (NSApp as? HushApplication)?.onKeyBack = { [weak self] event in
@@ -577,7 +577,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             return browser.runExtensionKey(event, passedOnBy: page)
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.endSwitch(commit: false) }
+            MainActor.assumeIsolated { self?.main.endSwitch(commit: false) }
         }
     }
 
@@ -756,6 +756,39 @@ final class AppController: NSObject, NSApplicationDelegate {
     func scheduleSave() { session.schedule() }
 
     func saveTabs() { session.save() }
+
+    // Chrome lists 12 places in its Back and Forward menus.
+    static let historyRows = 12
+    static let recentlyClosedRows = 10
+    static let archivedRows = 20
+
+    // Every saved change re-arms the one timer for the soonest due tab, so Hush wakes only when a tab can archive.
+    func armArchive() {
+        archiveTimer?.cancel()
+        archiveTimer = nil
+        let after = archiveAfter
+        guard ready, let next = spaceTabs.values.compactMap({ $0.nextArchive(after: after) }).min() else { return }
+        let timer = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            for tabs in self.main.spaceTabs.values { tabs.archiveDue(after: after) }
+            self.armArchive()
+        }
+        archiveTimer = timer
+        DispatchQueue.main.asyncAfter(deadline: .now() + next, execute: timer)
+    }
+
+    @objc func toggleLittleLinks(_ sender: Any?) {
+        tabsFile.littleLinks = !littleLinks
+        scheduleSave()
+    }
+
+    @objc func setArchiveAfter(_ sender: Any?) {
+        guard let choice = sender as? NSMenuItem else { return }
+        archiveAfter = TimeInterval(choice.tag)
+        tabsFile.archiveAfter = archiveAfter
+        scheduleSave()
+        armArchive()
+    }
 
     private func collectTabs() {
         for (id, tabs) in spaceTabs { tabsFile.spaces[id] = tabs.saved }
@@ -938,7 +971,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         showZoom()
         shell?.toolbar.showInsecure(changed.security == .insecure)
         showStoreOffer()
-        showDevBar()
+        main.showDevBar()
         // Focus alone doesn't block the update, only text the user typed and hasn't sent yet.
         if let field = addressField, let url = changed.address,
            field.currentEditor() == nil || field.stringValue == syncedAddress {
@@ -1011,7 +1044,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             showStoreOffer()
             window?.title = windowTitle(page?.title)
             updateNavButtons()
-            showDevBar()
+            main.showDevBar()
             return
         }
         addressField?.isEditable = false
@@ -1025,13 +1058,13 @@ final class AppController: NSObject, NSApplicationDelegate {
         shell?.toolbar.showInsecure(shown.security == .insecure)
         window?.title = windowTitle(shown.title)
         updateNavButtons()
-        showDevBar()
+        main.showDevBar()
     }
 
     func updateNavButtons() {
         guard let toolbar = shell?.toolbar else { return }
         let shown = displayPage
-        toolbar.back.isEnabled = claudeShownPage.map(\.canGoBack) ?? canGoBack
+        toolbar.back.isEnabled = claudeShownPage.map(\.canGoBack) ?? main.canGoBack
         toolbar.forward.isEnabled = shown?.canGoForward ?? false
         toolbar.reload.isEnabled = shown != nil
         toolbar.showStop(shown?.isLoading == true)
@@ -1114,7 +1147,7 @@ extension AppController: NSMenuItemValidation {}
 extension AppController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         fill(menu, "Recently Closed", current?.recentlyClosed(Self.recentlyClosedRows) ?? []) { [weak self] in self?.reopen($0) }
-        fill(menu, "Archived Tabs", current?.archived(Self.archivedRows) ?? []) { [weak self] in self?.unarchive($0) }
+        fill(menu, "Archived Tabs", current?.archived(Self.archivedRows) ?? []) { [weak self] in self?.main.unarchive($0) }
     }
 
     // AppKit asks again on every Cmd key while the command bar holds the items it listed, so the items change only with the list.
@@ -1236,10 +1269,10 @@ extension AppController: PagePiPPresenter {
 }
 
 extension AppController: PageBackPresenter {
-    func canLeaveBack(_ page: HushPage) -> Bool { page === self.page && openerOfShownTab != nil }
+    func canLeaveBack(_ page: HushPage) -> Bool { page === self.page && main.openerOfShownTab != nil }
 
     func leaveBack(_ page: HushPage) {
-        if page === self.page { returnToOpener() }
+        if page === self.page { main.returnToOpener() }
     }
 }
 

@@ -56,7 +56,7 @@ extension AppController {
         if let little { return little.window.close() }
         // Cmd+W on Claude's page goes back to the user's tab, so the tab behind it stays open.
         if claudeTask != nil { return leaveClaudePage() }
-        if linkPeek != nil { return closePeek("Cmd+W") }
+        if linkPeek != nil { return main.closePeek("Cmd+W") }
         if let picked = shell?.sidebar.list.selection, !picked.isEmpty { return closeSelection(picked) }
         guard let id = front?.id else { return }
         closeAfterEvent(id)
@@ -276,5 +276,5 @@ extension AppController {
         }
     }
 
-    @objc func nextTab(_ sender: Any?) { stepTab(1) }
+    @objc func nextTab(_ sender: Any?) { main.stepTab(1) }
 }

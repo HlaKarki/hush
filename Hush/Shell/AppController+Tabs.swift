@@ -91,7 +91,7 @@ extension AppController {
         if !panes.contains(where: { $0 === next }) { panes = [next] }
         // Claude's page can cover the tab while it changes underneath, and the user sees the tab only once that page leaves.
         if claudeTask == nil, let id = (guest?.tabs ?? current)?.id(of: next) { recentTabs.visit(id) }
-        if linkPeek != nil, next !== page { closePeek("tab switch", refocus: false) }
+        if linkPeek != nil, next !== page { main.closePeek("tab switch", refocus: false) }
         if let zap, zap.page !== next { endZap(refocus: false) }
         if let capture, capture.page !== next { endCapture(refocus: false) }
         if boosting != nil, boostPage !== next { endBoost(refocus: false) }
@@ -248,7 +248,7 @@ extension AppController {
 
     // A Space with no tabs keeps the window, so an address typed next opens a tab in that Space.
     func showEmpty() {
-        closePeek("no tab", refocus: false)
+        main.closePeek("no tab", refocus: false)
         looseChat = nil
         let leaving = shownPanes.filter(tracked)
         for gone in leaving where gone.canAutoPiP { gone.startPiP() }
@@ -274,7 +274,7 @@ extension AppController {
     }
 
     func pageOpened(_ opened: HushPage, in tabs: SpaceTabs, foreground: Bool, opener: HushPage?, opening: PageOpening) {
-        if opening == .peek { return openPeek(opened, from: opener, in: tabs) }
+        if opening == .peek { return main.openPeek(opened, from: opener, in: tabs) }
         // The user opens a favorite's link in the Space the user is in, so a Space on the favorite's profile takes the page itself.
         if opening == .tab, tabs === guest?.tabs, opener != nil, opener === page {
             let home = keeper(of: opened, from: tabs)
@@ -329,7 +329,7 @@ extension AppController {
     }
 
     func pageClosed(_ closed: HushPage, in tabs: SpaceTabs) {
-        if closed === linkPeek?.page { return closePeek("page closed", dropPage: false) }
+        if closed === linkPeek?.page { return main.closePeek("page closed", dropPage: false) }
         if !tabs.quitting { agents.lends.pageClosed(closed) }
         let wasGuest = tabs === guest?.tabs && closed === page
         var closing: (next: String?, wasActive: Bool)?

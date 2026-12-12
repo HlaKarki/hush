@@ -40,7 +40,7 @@ final class BrowserWindow: NSObject {
     var appAsk: AppAsk?
     var recordingLater: Later<RecordingView>?
     var page: HushPage? {
-        didSet { if page !== oldValue { app.showDevBar() } }
+        didSet { if page !== oldValue { showDevBar() } }
     }
     // Every page the card shows, which is several for a split, with the focused one as page.
     var shownPanes: [HushPage] = []
@@ -97,7 +97,7 @@ final class BrowserWindow: NSObject {
     var capture: CaptureSession?
     var peekLater: Later<LinkPeekView>?
     // The Peek dims the page under it, so the page's link status pill stays away while the Peek shows.
-    var linkPeek: AppController.LinkPeek? { didSet { stage?.statusHeld = linkPeek != nil } }
+    var linkPeek: LinkPeek? { didSet { stage?.statusHeld = linkPeek != nil } }
     var switcher: TabSwitcher?
     var switches = 0
     // The pages asked for a thumbnail by the open switch, which lets go of each when it ends.
@@ -118,16 +118,16 @@ final class BrowserWindow: NSObject {
         let win = makeWindow()
         let field = makeAddressField()
         let toolbar = ToolbarView(addressField: field)
-        toolbar.onHistoryMenu = { [weak self] forward in self?.app.historyMenu(forward: forward) }
+        toolbar.onHistoryMenu = { [weak self] forward in self?.historyMenu(forward: forward) }
         let sidebar = SidebarView()
         sidebar.actions = app
         let root = ShellView(sidebar: sidebar, toolbar: toolbar)
-        root.onPointer = { [weak self] point in self?.app.sidebarPointer(point) }
+        root.onPointer = { [weak self] point in self?.sidebarPointer(point) }
         root.onDockMoved = { [weak self] in
             guard let bar = self?.commandBar, !bar.isHidden else { return }
             bar.needsLayout = true
         }
-        root.onSidebarResized = { [weak self] width in self?.app.sidebarResized(width) }
+        root.onSidebarResized = { [weak self] width in self?.sidebarResized(width) }
         if let width = app.tabsFile.sidebarWidth { root.resizeSidebar(CGFloat(width)) }
         let bar = makeCommandBar(root: root)
         let panel = makeAnswerCard(root: root)
@@ -294,8 +294,8 @@ final class BrowserWindow: NSObject {
         let peek = Later<LinkPeekView>({ [weak self] in
             let peek = LinkPeekView()
             peek.layer?.cornerRadius = 10
-            peek.onClose = { [weak self] in self?.app.closePeek("click", fade: true) }
-            peek.onExpand = { [weak self] in self?.app.movePeek(grow: true) }
+            peek.onClose = { [weak self] in self?.closePeek("click", fade: true) }
+            peek.onExpand = { [weak self] in self?.movePeek(grow: true) }
             return peek
         }, placed: overCard)
         root.addSubview(peek.slot)
@@ -380,7 +380,7 @@ final class BrowserWindow: NSObject {
             let empty = EmptyCard()
             empty.onNewTab = { [weak self] in self?.app.newTab(nil) }
             empty.onTile = { [weak self] id in self?.app.pick(id) }
-            empty.onRecent = { [weak self] page in page.kind == .closed ? self?.app.reopen(page.id) : self?.app.unarchive(page.id) }
+            empty.onRecent = { [weak self] page in page.kind == .closed ? self?.app.reopen(page.id) : self?.unarchive(page.id) }
             empty.pageIcon = { [weak self] url, done in self?.app.pageIcon(url, done) }
             return empty
         }, placed: { [weak card = root.card] empty in
@@ -407,7 +407,7 @@ final class BrowserWindow: NSObject {
         emptyLater = empty
         let list = TabSwitcherView()
         list.attach(to: root, over: root.card)
-        list.onPick = { [weak self] id in self?.app.endSwitch(commit: true, choice: id) }
+        list.onPick = { [weak self] id in self?.endSwitch(commit: true, choice: id) }
         switcherView = list
         let drop = SplitDropView()
         root.addSubview(drop)
@@ -470,7 +470,7 @@ final class BrowserWindow: NSObject {
         win.onEscape = { [weak self, weak popups] flags in
             if flags.isEmpty, self?.appAsk?.escape() == true { return true }
             if self?.switcher != nil {
-                self?.app.endSwitch(commit: false)
+                self?.endSwitch(commit: false)
                 return true
             }
             if flags.isEmpty, self?.historyShown == true {

@@ -354,3 +354,21 @@ test("a quit keeps each Little window and no private window, and the next launch
   for (let i = 0; i < 40 && tabsFile().littles.length !== 1; i++) await Bun.sleep(50);
   expect(tabsFile().littles.map((l: any) => l.space)).toEqual(["general"]);
 }, 110000);
+
+test("a new Little window opens at the frame the last one was left in, and tabs.json gains only that frame", async () => {
+  const saved = () => JSON.parse(readFileSync(join(hush.dir, "tabs.json"), "utf8"));
+  const before = Object.keys(saved()).sort();
+  expect(before).not.toContain("littleFrame");
+  const count = (await hush.state()).little.length;
+  expect(await hush.call("debug.frameEnd", { kind: "little", x: 150, y: 160, width: 520, height: 400 })).toMatchObject({ frame: { w: 520, h: 400 } });
+  for (let i = 0; i < 40 && !("littleFrame" in saved()); i++) await Bun.sleep(50);
+  expect(Object.keys(saved()).sort()).toEqual([...before, "littleFrame"].sort());
+  expect(saved().littleFrame).toEqual({ x: 150, y: 160, width: 520, height: 400 });
+
+  await hush.key("n", "cmd", "opt");
+  const s = await hush.waitFor("a new Little window", s => s.little.length === count + 1 && little(s).fieldFocused);
+  expect(little(s).frame).toMatchObject({ x: -20000, w: 520, h: 400 });
+  await hush.little().key("w", "cmd");
+  await hush.waitFor("the new Little window closed", s => s.little.length === count);
+  expect(saved().littleFrame.x).toBe(150);
+}, 110000);

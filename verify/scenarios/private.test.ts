@@ -325,3 +325,28 @@ test("a link draws visited after the user's visit and through a relaunch, while 
   await hush.waitFor("the visits page reloaded", s => fixtures.cacheControl("/visits").length > loads && s.page?.title === "Visits" && !s.page.loading);
   expect(await links("visits-deleted")).toEqual(["visited", "unvisited"]);
 });
+
+test("Cmd+W in a private window with no tab showing closes the window, and a private window opens at the frame the last one was left in", async () => {
+  let win = await newPrivate();
+  let s = await hush.state();
+  expect(s.windows[win].tabs.general.open).toEqual([]);
+  const count = s.windows.length;
+  await hush.window(win).key("w", "cmd");
+  await hush.waitFor("the empty private window closed by Cmd+W", s => s.windows.length === count - 1);
+
+  const keys = () => Object.keys(JSON.parse(savedTabs().toString())).sort();
+  const before = keys();
+  expect(before).not.toContain("privateFrame");
+  win = await newPrivate();
+  expect(await hush.call("debug.frameEnd", { kind: "private", x: 120, y: 140, width: 700, height: 500 })).toMatchObject({ frame: { w: 700, h: 500 } });
+  for (let i = 0; i < 40 && !keys().includes("privateFrame"); i++) await Bun.sleep(50);
+  expect(keys()).toEqual([...before, "privateFrame"].sort());
+  expect(JSON.parse(savedTabs().toString()).privateFrame).toEqual({ x: 120, y: 140, width: 700, height: 500 });
+  await closeWindow(win);
+
+  win = await newPrivate();
+  s = await hush.state();
+  expect(s.windows[win].frame).toMatchObject({ x: -20000, w: 700, h: 500 });
+  await closeWindow(win);
+  expect(JSON.parse(savedTabs().toString()).privateFrame.x).toBe(120);
+});

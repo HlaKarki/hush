@@ -241,4 +241,84 @@ private func list(pinned: [String] = [], open: [String] = []) -> TabList {
         #expect(try text(kept[0]) == "2")
         #expect(try text(kept[6]) == "8")
     }
+
+    private func shelfList() -> TabList {
+        var tabs = TabList(pinned: [Tab(id: "p", url: "https://p.test/a", title: "P page"), Tab(id: "f", url: "https://f.test/", title: "F")],
+                           open: [Tab(id: "o", url: "https://o.test/", title: "O"), Tab(id: "o2", url: "https://o2.test/"),
+                                  Tab(id: "o3", url: "https://o3.test/")], active: "o")
+        tabs.move("f", to: .favorite(0))
+        _ = tabs.makeSplit(["o", "o2"])
+        tabs.update("p", url: "https://p.test/deep", title: "Deep")
+        _ = tabs.archive("o3", limit: 5)
+        tabs.idle = ["o": 4]
+        return tabs
+    }
+
+    @Test func sharedKeepsTheShelfAtHomeAndEmptiesTheWindowsOwnPart() {
+        let shared = shelfList().shared
+        #expect(shared.favorites.map(\.id) == ["f"])
+        #expect(shared.pinned.map(\.id) == ["f", "p"])
+        #expect(shared.tab("p")?.url == "https://p.test/a")
+        #expect(shared.tab("p")?.title == "P page")
+        #expect(shared.open.isEmpty && shared.archived.isEmpty && shared.splits.isEmpty && shared.idle.isEmpty)
+        #expect(shared.active == nil)
+        #expect(shelfList().splits.count == 1 && shelfList().archived.count == 1)
+    }
+
+    @Test func sameShelfIgnoresBrowsingAndSeesEdits() {
+        let base = shelfList()
+        var browsed = base
+        browsed.update("p", url: "https://p.test/else", title: "Else")
+        browsed.open(Tab(url: "https://new.test/"))
+        browsed.active = "p"
+        browsed.dissolve("o")
+        #expect(base.sameShelf(as: browsed))
+        var renamed = base
+        renamed.rename("p", to: "Mine")
+        #expect(!base.sameShelf(as: renamed))
+        var moved = base
+        moved.move("o2", to: .pinned(folder: nil, index: 0))
+        #expect(!base.sameShelf(as: moved))
+        var folded = base
+        _ = folded.addFolder(name: "F", in: nil, at: 0)
+        #expect(!base.sameShelf(as: folded))
+        var rehomed = base
+        _ = rehomed.setHome("p")
+        #expect(!base.sameShelf(as: rehomed))
+    }
+
+    @Test func takingAShelfKeepsWhatWasOpenHereAndReportsWhatMoved() {
+        var mine = shelfList()
+        var theirs = TabList(pinned: [Tab(id: "p", url: "https://p.test/a", title: "P page"), Tab(id: "n", url: "https://n.test/", title: "N")])
+        theirs.move("p", to: .pinned(folder: nil, index: 1))
+        let change = mine.takeShelf(from: theirs.shared)
+        #expect(change.left == ["f"])
+        #expect(change.arrived == ["n"])
+        #expect(mine.favorites.isEmpty)
+        #expect(mine.pinned.map(\.id) == ["n", "p"])
+        #expect(mine.tab("p")?.url == "https://p.test/deep")
+        #expect(mine.tab("p")?.title == "Deep")
+        #expect(mine.tab("n")?.url == "https://n.test/")
+        #expect(mine.open.map(\.id) == ["o", "o2"])
+        #expect(mine.splits == [["o", "o2"]])
+    }
+
+    @Test func takingAShelfDropsAnOpenTabNowPinnedAndRevalidatesSplits() {
+        var mine = TabList(pinned: [Tab(id: "p", url: "https://p.test/")], open: [Tab(id: "a", url: "https://a.test/"), Tab(id: "b", url: "https://b.test/")])
+        _ = mine.makeSplit(["a", "b"])
+        let theirs = TabList(pinned: [Tab(id: "p", url: "https://p.test/"), Tab(id: "a", url: "https://a.test/")])
+        _ = mine.takeShelf(from: theirs.shared)
+        #expect(mine.open.map(\.id) == ["b"])
+        #expect(mine.pinned.map(\.id) == ["p", "a"])
+        #expect(mine.splits.isEmpty)
+    }
+
+    @Test func takingAShelfClearsTheShownTabOnlyWhenItLeft() {
+        var mine = TabList(pinned: [Tab(id: "p", url: "https://p.test/"), Tab(id: "q", url: "https://q.test/")], active: "p")
+        let keeps = TabList(pinned: [Tab(id: "p", url: "https://p.test/")])
+        _ = mine.takeShelf(from: keeps.shared)
+        #expect(mine.active == "p")
+        _ = mine.takeShelf(from: TabList().shared)
+        #expect(mine.active == nil)
+    }
 }

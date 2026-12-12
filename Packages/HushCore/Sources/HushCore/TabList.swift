@@ -817,6 +817,60 @@ public struct TabList: Codable, Equatable, Sendable {
         return copy
     }
 
+    // What every window of a Space holds in common: the tiles, pinned tabs and folders, each at its home page.
+    public var shared: TabList {
+        var copy = TabList()
+        copy.favorites = favorites.map(Self.atHome)
+        copy.shelf = Self.mapTabs(shelf, Self.atHome)
+        return copy
+    }
+
+    public func sameShelf(as other: TabList) -> Bool {
+        let (a, b) = (shared, other.shared)
+        return a.favorites == b.favorites && a.shelf == b.shelf
+    }
+
+    // Each kept tab keeps the page it is on here, and each new one opens at its home.
+    public mutating func takeShelf(from shared: TabList) -> (left: [String], arrived: [String]) {
+        let before = pinned.map(\.id)
+        let known = Dictionary(pinned.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let keep = { (tab: Tab) -> Tab in
+            guard let old = known[tab.id] else { return tab }
+            var kept = tab
+            kept.url = old.url
+            kept.title = old.title
+            return kept
+        }
+        favorites = shared.favorites.map(keep)
+        shelf = Self.mapTabs(shared.shelf, keep)
+        let after = Set(pinned.map(\.id))
+        open.removeAll { after.contains($0.id) }
+        splits = Self.valid(splits, sections: Self.sections(shelf) + [open.map(\.id)])
+        let left = before.filter { !after.contains($0) }
+        if let shown = active, left.contains(shown) { active = nil }
+        return (left, pinned.map(\.id).filter { !known.keys.contains($0) })
+    }
+
+    private static func atHome(_ tab: Tab) -> Tab {
+        var home = tab
+        if let page = tab.home {
+            home.url = page
+            home.title = tab.homeTitle ?? ""
+        }
+        return home
+    }
+
+    private static func mapTabs(_ items: [PinnedItem], _ body: (Tab) -> Tab) -> [PinnedItem] {
+        items.map { (item: PinnedItem) -> PinnedItem in
+            switch item {
+            case .tab(let tab): return .tab(body(tab))
+            case .folder(var folder):
+                folder.items = mapTabs(folder.items, body)
+                return .folder(folder)
+            }
+        }
+    }
+
     // A closed folder hides what's inside except the shown tab or split, which shows one level under it, the way Arc
     // keeps the shown tab in view. all lists every row as if every folder were open.
     public func shelfLines(all: Bool = false) -> [ShelfLine] {

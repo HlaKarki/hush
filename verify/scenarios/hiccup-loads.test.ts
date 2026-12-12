@@ -172,7 +172,8 @@ test("a load to a port nothing listens on notes its failure with the error's dom
 
 test("a private window's load that redirects to another host has its steps and names no host", async () => {
   await hush.key("N", "cmd", "shift");
-  const s = await hush.waitFor("a private window", s => s.windows.at(-1)?.kind === "private");
+  // The window lists before its private profile is ready, so keys wait until it shows a Space.
+  const s = await hush.waitFor("a private window", s => s.windows.at(-1)?.kind === "private" && s.windows.at(-1).space != null);
   const win = s.windows.length - 1;
   await hush.window(win).key("t", "cmd");
   await hush.waitFor("the private command bar", s => s.windows[win].commandBar.inField);

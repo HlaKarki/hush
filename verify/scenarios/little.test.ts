@@ -299,7 +299,7 @@ test("a quit keeps each Little window and no private window, and the next launch
   await hush.waitFor("the download done", s => s.downloads.rows.some((d: any) => d.state === "done"), 15_000);
   expect((await hush.state()).little[2].url).toBeNull();
   await hush.key("n", "cmd", "shift");
-  await hush.waitFor("a private window", s => s.windows.length === 2 && s.windows[1].kind === "private");
+  await hush.waitFor("a private window", s => s.windows.length === 2 && s.windows[1].kind === "private" && s.windows[1].space != null);
   await hush.window(1).key("t", "cmd");
   await hush.waitFor("the private command bar", s => s.windows[1].commandBar.inField);
   await hush.window(1).type(fixtures.url("/hello"));

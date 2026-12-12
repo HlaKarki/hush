@@ -25,4 +25,19 @@ extension AppController {
     @objc func toggleDevMode(_ sender: Any?) { acting.toggleDevMode(sender) }
     @objc func goBack(_ sender: Any?) { acting.goBack(sender) }
     @objc func goForward(_ sender: Any?) { acting.goForward(sender) }
+    @objc func addSplitView(_ sender: Any?) { acting.addSplitView(sender) }
+    @objc func removeFromSplitView(_ sender: Any?) { acting.removeFromSplitView(sender) }
+    @objc func nextSplit(_ sender: Any?) { acting.nextSplit(sender) }
+    @objc func previousSplit(_ sender: Any?) { acting.previousSplit(sender) }
+    @objc func selectSplitAt(_ sender: NSMenuItem) { acting.selectSplitAt(sender) }
+    @objc func closeActiveTab(_ sender: Any?) { acting.closeActiveTab(sender) }
+    @objc func reopenTab(_ sender: Any?) { acting.reopenTab(sender) }
+    @objc func zapElements(_ sender: Any?) { acting.zapElements(sender) }
+    @objc func capturePage(_ sender: Any?) { acting.capturePage(sender) }
+    @objc func boostSite(_ sender: Any?) { acting.boostSite(sender) }
+    @objc func undoOrReopen(_ sender: Any?) { acting.undoOrReopen(sender) }
+    @objc func togglePinTab(_ sender: Any?) { acting.togglePinTab(sender) }
+    @objc func duplicateShownTab(_ sender: Any?) { acting.duplicateShownTab(sender) }
+    @objc func toggleLend(_ sender: Any?) { acting.toggleLend(sender) }
+    @objc func nextTab(_ sender: Any?) { acting.nextTab(sender) }
 }

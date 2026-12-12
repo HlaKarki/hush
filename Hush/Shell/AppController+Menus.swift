@@ -44,17 +44,17 @@ extension AppController {
 
     // AppKit validates an undo: item through its target, so a stand-in item with that action asks the same target.
     func validateUndo(_ item: NSMenuItem) -> Bool {
-        if let zap, zapsUndo {
+        if let zap, main.zapsUndo {
             item.title = "Undo Zap"
             return zap.count > 0
         }
-        if undoReopens {
+        if main.undoReopens {
             item.title = "Undo Close Tab"
             return current?.recentlyClosed(1).isEmpty == false
         }
         item.title = "Undo"
-        let stand = NSMenuItem(title: "Undo", action: Self.undoAction, keyEquivalent: "")
-        guard let target = NSApp.target(forAction: Self.undoAction, to: nil, from: stand) else { return false }
+        let stand = NSMenuItem(title: "Undo", action: BrowserWindow.undoAction, keyEquivalent: "")
+        guard let target = NSApp.target(forAction: BrowserWindow.undoAction, to: nil, from: stand) else { return false }
         if let validator = target as? NSMenuItemValidation { return validator.validateMenuItem(stand) }
         if let validator = target as? NSUserInterfaceValidations { return validator.validateUserInterfaceItem(stand) }
         return true
@@ -107,7 +107,7 @@ extension AppController {
         case #selector(setArchiveAfter(_:)):
             item.state = TimeInterval(item.tag) == archiveAfter ? .on : .off
             return true
-        case #selector(selectSplitAt(_:)): return shownSplit?.indices.contains(item.tag) ?? false
+        case #selector(selectSplitAt(_:)): return main.shownSplit?.indices.contains(item.tag) ?? false
         case #selector(togglePinTab(_:)):
             let pinned = front.map { $0.tabs.list.isPinned($0.id) } ?? false
             item.title = pinned ? "Unpin Tab" : "Pin Tab"
@@ -130,15 +130,15 @@ extension AppController {
             return shown || recordingTarget() != nil
         case #selector(zapElements(_:)):
             item.state = zap == nil ? .off : .on
-            return zap != nil || coverBlocked == nil
+            return zap != nil || main.coverBlocked == nil
         case #selector(capturePage(_:)):
             item.state = capture == nil ? .off : .on
-            return capture != nil || coverBlocked == nil
+            return capture != nil || main.coverBlocked == nil
         case #selector(importFromArc(_:)): return askFree
         case #selector(addStoreExtension(_:)): return storeOffer?.state.acts ?? false
         case #selector(boostSite(_:)):
             item.state = boosting == nil ? .off : .on
-            return boosting != nil || coverBlocked == nil
+            return boosting != nil || main.coverBlocked == nil
         case #selector(toggleDevMode(_:)):
             item.title = main.devHost.map { devMode?.shows($0) == true } == true ? "Turn Off Developer Mode" : "Turn On Developer Mode"
             return main.devHost.flatMap(DevModeFile.key) != nil
@@ -150,7 +150,7 @@ extension AppController {
         case #selector(goBack(_:)): return main.canGoBack
         case #selector(goForward(_:)): return page?.canGoForward ?? false
         case #selector(closeActiveTab(_:)), #selector(addSplitView(_:)): return front != nil
-        case #selector(removeFromSplitView(_:)), #selector(nextSplit(_:)), #selector(previousSplit(_:)): return shownSplit != nil
+        case #selector(removeFromSplitView(_:)), #selector(nextSplit(_:)), #selector(previousSplit(_:)): return main.shownSplit != nil
         case #selector(findInPage(_:)), #selector(findNext(_:)), #selector(findPrevious(_:)): return page != nil
         case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(actualSize(_:)): return page != nil
         case #selector(copyURL(_:)), #selector(copyMarkdownURL(_:)): return page != nil

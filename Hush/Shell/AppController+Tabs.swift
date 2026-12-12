@@ -92,9 +92,9 @@ extension AppController {
         // Claude's page can cover the tab while it changes underneath, and the user sees the tab only once that page leaves.
         if claudeTask == nil, let id = (guest?.tabs ?? current)?.id(of: next) { recentTabs.visit(id) }
         if linkPeek != nil, next !== page { main.closePeek("tab switch", refocus: false) }
-        if let zap, zap.page !== next { endZap(refocus: false) }
-        if let capture, capture.page !== next { endCapture(refocus: false) }
-        if boosting != nil, boostPage !== next { endBoost(refocus: false) }
+        if let zap, zap.page !== next { main.endZap(refocus: false) }
+        if let capture, capture.page !== next { main.endCapture(refocus: false) }
+        if boosting != nil, boostPage !== next { main.endBoost(refocus: false) }
         if fullScreen?.active == true, fullScreen?.page !== next { fullScreen?.end() }
         if let shown = page, shown !== next {
             shown.dialogs = nil

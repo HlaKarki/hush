@@ -620,6 +620,27 @@ final class AppController: NSObject, NSApplicationDelegate {
         updater.apply(.front)
     }
 
+    @objc func makeDefaultBrowser(_ sender: Any?) {
+        let app = Bundle.main.bundleURL
+        // macOS may move https along with http, so it asks for https only when it didn't.
+        NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "http") { error in
+            Task { @MainActor in
+                if let error { return Log.line("FAIL \(Self.appName) didn't become the default browser: \(error)") }
+                guard !Self.isDefaultBrowser else { return Log.line("\(Self.appName) is the default browser") }
+                NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: "https") { error in
+                    Log.line(error.map { "FAIL \(Self.appName) didn't take https links: \($0)" } ?? "\(Self.appName) is the default browser")
+                }
+            }
+        }
+    }
+
+    // Two builds can sit side by side, so the default browser item names the one it would make the default.
+    nonisolated static let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Hush"
+
+    static var isDefaultBrowser: Bool {
+        DefaultBrowser.isSelf(opener: NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!), bundle: Bundle.main.bundleURL)
+    }
+
     @objc func showMainWindow(_ sender: Any?) {
         guard let win = window as? HushWindow else { return }
         if win.isMiniaturized { win.deminiaturize(nil) }
@@ -961,10 +982,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         toast?.settle()
         // Zap and Capture belong to one site on a page that answers, so a move to another site, a crash or a hang ends them.
         if let zap, changed === zap.page,
-           changed.crash != nil || changed.isHung || changed.url?.host().flatMap(ZapList.site) != zap.site { endZap() }
+           changed.crash != nil || changed.isHung || changed.url?.host().flatMap(ZapList.site) != zap.site { main.endZap() }
         if let capture, changed === capture.page,
-           changed.crash != nil || changed.isHung || changed.url?.host().flatMap(ZapList.site) != capture.site { endCapture() }
-        if let boosting, changed === boostPage, changed.url?.host().flatMap(ZapList.site) != boosting { endBoost() }
+           changed.crash != nil || changed.isHung || changed.url?.host().flatMap(ZapList.site) != capture.site { main.endCapture() }
+        if let boosting, changed === boostPage, changed.url?.host().flatMap(ZapList.site) != boosting { main.endBoost() }
         // Every page in every Space lands here, so the sidebar redraws only when the media bar would change.
         if sidebarBuilder.mediaRow() != sidebarBuilder.shown { refreshSidebar() }
         guard changed === page else { return }
@@ -1146,7 +1167,7 @@ extension AppController: NSMenuItemValidation {}
 
 extension AppController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
-        fill(menu, "Recently Closed", current?.recentlyClosed(Self.recentlyClosedRows) ?? []) { [weak self] in self?.reopen($0) }
+        fill(menu, "Recently Closed", current?.recentlyClosed(Self.recentlyClosedRows) ?? []) { [weak self] in self?.main.reopen($0) }
         fill(menu, "Archived Tabs", current?.archived(Self.archivedRows) ?? []) { [weak self] in self?.main.unarchive($0) }
     }
 

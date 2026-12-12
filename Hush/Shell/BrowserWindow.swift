@@ -380,7 +380,7 @@ final class BrowserWindow: NSObject {
             let empty = EmptyCard()
             empty.onNewTab = { [weak self] in self?.app.newTab(nil) }
             empty.onTile = { [weak self] id in self?.app.pick(id) }
-            empty.onRecent = { [weak self] page in page.kind == .closed ? self?.app.reopen(page.id) : self?.unarchive(page.id) }
+            empty.onRecent = { [weak self] page in page.kind == .closed ? self?.reopen(page.id) : self?.unarchive(page.id) }
             empty.pageIcon = { [weak self] url, done in self?.app.pageIcon(url, done) }
             return empty
         }, placed: { [weak card = root.card] empty in

@@ -20,6 +20,10 @@ extension AppController: SidebarActions {
     func sweepOpenTabs() { clearOpen(swept: true) }
     func moveFolder(_ id: String, toSpace space: String) { Task { await moveFolder(id, to: space) } }
 
+    func toggleLend(tab id: String) { main.toggleLend(tab: id) }
+    func toggleLendActions(tab id: String) { main.toggleLendActions(tab: id) }
+    func resetPermissions(tab id: String) { main.resetPermissions(tab: id) }
+
     func openSpace(_ id: String) {
         guard let space = spaces.find(id) else { return }
         Task { await activate(space) }

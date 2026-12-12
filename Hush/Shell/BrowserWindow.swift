@@ -49,14 +49,14 @@ final class BrowserWindow: NSObject, SidebarSource {
     var spaceTabs: [String: SpaceTabs] = [:]
     // A Space's open waits on its profile and then on its restore, so a second caller waits for the first one's Space.
     var opening: [String: Task<SpaceTabs, Error>] = [:]
-    var current: SpaceTabs? { didSet { app.settleFrontSoon() } }
+    var current: SpaceTabs? { didSet { settleFrontSoon() } }
     // A favorite of another Space showing in the card, while the Space in front keeps its own shown tab behind it.
-    var guest: (tabs: SpaceTabs, id: String)? { didSet { app.settleFrontSoon() } }
+    var guest: (tabs: SpaceTabs, id: String)? { didSet { settleFrontSoon() } }
     var wantedGuest: String?
     // The Space the user asked for last, so a slow first load can't take the window back from a later switch.
     var wanted: String?
     var sidebarRefreshQueued = false
-    var swipe: AppController.Swipe?
+    var swipe: Swipe?
     // The list shows this Space's rows while a swipe looks at it, so a refresh in between keeps them.
     var previewSpace: Space?
     // A committed swipe waits for its Space's profile, so fingers in that time do nothing.
@@ -149,7 +149,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         root.addSubview(panel.slot)
         // Hush's own questions cover the whole window, so the ask goes on last and sits over the command bar.
         let asks = AppAsk(window: win)
-        asks.onAnswered = { [weak self] in self?.app.focusPage() }
+        asks.onAnswered = { [weak self] in self?.focusPage() }
         appAsk = asks
         for overlay in [bar, asks.view] as [NSView] {
             root.addSubview(overlay)
@@ -167,7 +167,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         window = win
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
             NotificationCenter.default.addObserver(forName: name, object: win, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated { self?.app.settleFront() }
+                MainActor.assumeIsolated { self?.settleFront() }
             }
         }
         // Chats come back from the last launch, so the button knows which of them needs the user before any of them changes.
@@ -200,12 +200,12 @@ final class BrowserWindow: NSObject, SidebarSource {
 
     func makeAddressField() -> AddressField {
         let field = AddressField(string: "")
-        field.onFocus = { [weak self] in self?.app.editAddress() }
+        field.onFocus = { [weak self] in self?.editAddress() }
         syncedAddress = field.stringValue
         field.placeholderString = "Search or enter address"
-        field.target = app
-        field.action = #selector(AppController.addressEntered(_:))
-        field.delegate = app
+        field.target = self
+        field.action = #selector(BrowserWindow.addressEntered(_:))
+        field.delegate = self
         // A text field also fires its action when editing ends, so clicking into the page would reload it.
         field.cell?.sendsActionOnEndEditing = false
         addressField = field
@@ -325,7 +325,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         let dialogs = CardDialog(window: win)
         root.addSubview(dialogs.view)
         dialogs.view.pin(to: root.card)
-        dialogs.onAnswered = { [weak self] in self?.app.focusPage() }
+        dialogs.onAnswered = { [weak self] in self?.focusPage() }
         dialogs.keyboardTaken = { [weak self] in self?.appAsk?.showing != nil }
         cardDialog = dialogs
         let find = Later<FindBar>({ [weak self] in
@@ -384,7 +384,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         note.top = noteTop
         note.drop = { [weak self, weak card = root.card] size in
             guard let self, let card else { return ToastPlacement.margin }
-            return Toast.top(size, in: card, under: [permissionPrompt, app.findBar, stage?.hangPrompt.made, cardDialog?.view.shownPanel])
+            return Toast.top(size, in: card, under: [permissionPrompt, findBar, stage?.hangPrompt.made, cardDialog?.view.shownPanel])
         }
         prompt.onShown = { [weak note] in note?.settle() }
         dialogs.view.onShown = { [weak note] in note?.settle() }
@@ -433,7 +433,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         stage?.onClaudeEnded = { [weak self] in
             MainActor.assumeIsolated { self?.app.claudePageEnded() }
         }
-        stage?.onFocusBack = { [weak self] in self?.app.focusPage() }
+        stage?.onFocusBack = { [weak self] in self?.focusPage() }
         stage?.claudeBar.onBack = { [weak self] in self?.app.leaveClaudePage() }
         stage?.claudeBar.onPause = { [weak self] in self?.app.claudePause() }
         stage?.claudeBar.onDone = { [weak self] in self?.app.claudeAnswer(yes: true) }
@@ -451,7 +451,7 @@ final class BrowserWindow: NSObject, SidebarSource {
     func wireWindowEvents(win: HushWindow, root: ShellView, bar: CommandBar) {
         let popups = ExtensionPopups(root: root, window: win)
         popups.below = bar
-        popups.focusPage = { [weak self] in self?.app.focusPage() }
+        popups.focusPage = { [weak self] in self?.focusPage() }
         extensionPopups = popups
         win.onKeyEquivalent = { [weak self] event in
             guard let self else { return false }
@@ -505,11 +505,11 @@ final class BrowserWindow: NSObject, SidebarSource {
     func wireExtensionBar(_ toolbar: ToolbarView) {
         let extensions = toolbar.extensionBar
         extensions.onRun = { [weak self] id, anchor in
-            guard let self, let browser = self.app.shownBrowser else { return }
+            guard let self, let browser = self.shownBrowser else { return }
             self.extensionPopups?.run(id, from: anchor, in: browser)
         }
-        extensions.onUnpin = { [weak self] id in self?.app.shownBrowser?.unpin(id) }
-        extensions.onManage = { [weak self] id in self?.app.openInNewTab(id.map { "\(HushEngine.extensionsPage)/?id=\($0)" } ?? HushEngine.extensionsPage) }
+        extensions.onUnpin = { [weak self] id in self?.shownBrowser?.unpin(id) }
+        extensions.onManage = { [weak self] id in self?.openInNewTab(id.map { "\(HushEngine.extensionsPage)/?id=\($0)" } ?? HushEngine.extensionsPage) }
         extensions.isShared = { [weak self] id in self?.app.shareable(id)?.shared }
         extensions.onShare = { [weak self] id in self?.app.toggleShare(id) }
     }

@@ -20,7 +20,7 @@ extension AppController {
             }
             refreshSidebar()
         } else {
-            shell?.sidebar.showDownloads(rows: downloads.rows, ring: downloads.ring)
+            main.shell?.sidebar.showDownloads(rows: downloads.rows, ring: downloads.ring)
         }
     }
 
@@ -55,7 +55,7 @@ extension AppController {
             guard let ask = waitingAsk?.ask else { return }
             // The ask shows in the chat that asked, so the banner opens that chat, and the window comes forward with it.
             if let run = ask.run { openAnswer(run) }
-            comeForward()
+            main.comeForward()
         }
     }
 
@@ -65,7 +65,7 @@ extension AppController {
         sitePick = (note.home, ProcessInfo.processInfo.systemUptime)
         guard body else { return }
         let posted = note.page.map { CommandRows.page($0.absoluteString) }
-        let front = current?.space.id
+        let front = main.current?.space.id
         let holders = spaceTabs.filter { $0.value.browser.profile === note.home }.sorted { a, b in a.key == front && b.key != front }
         let home = posted.flatMap { address in
             holders.lazy.compactMap { entry in

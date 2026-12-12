@@ -161,50 +161,50 @@ extension AppController {
     // Window-server captures fail while the screen is locked or the window is offscreen, so Hush draws its own:
     // AppKit renders the shell, and the engine's snapshot fills the page area AppKit can't see.
     func captureWindow(to path: String) async throws -> JSON {
-        guard let content = window?.contentView else { throw ControlFailure("no_window", "there is no window to capture") }
+        guard let content = main.window?.contentView else { throw ControlFailure("no_window", "there is no window to capture") }
         // Claude's page takes the card's place, so its own picture is the one that lands over the page area.
-        let claude = stage?.claudePage
-        let shown = claude ?? page
+        let claude = main.stage?.claudePage
+        let shown = claude ?? main.page
         // A Space with no open tab has no page to screenshot, so AppKit's drawing is the whole capture.
-        guard let shown, let host = claude?.hostView ?? pageHost else {
+        guard let shown, let host = claude?.hostView ?? main.pageHost else {
             let canvas = try ShellCanvas(content, page: nil, in: content)
             for kind in NSWindow.ButtonType.traffic {
-                if let light = window?.standardWindowButton(kind), !light.isHidden { canvas.draw(light) }
+                if let light = main.window?.standardWindowButton(kind), !light.isHidden { canvas.draw(light) }
             }
             return try canvas.write(to: path, page: nil)
         }
         // A page waiting on a dialog, hung or with no renderer can't answer a snapshot, so its area stays as AppKit drew it.
         // WebKit draws about:blank white, so the card's backdrop is the blank a capture shows.
-        let answers = cardDialog?.showing == nil && shown.webDialog == nil && shown.crash == nil && !shown.isHung
+        let answers = main.cardDialog?.showing == nil && shown.webDialog == nil && shown.crash == nil && !shown.isHung
         let pictureless = claude != nil && (shown.commits == 0 || shown.url?.absoluteString == "about:blank")
         let pageImage = answers && !pictureless ? await ShellCanvas.shot(shown) : nil
         // The ask goes back on top at the end, so the shell is drawn without its dim and nothing gets dimmed twice.
-        let ask = appAsk.flatMap { $0.showing == nil ? nil : $0.view }
+        let ask = main.appAsk.flatMap { $0.showing == nil ? nil : $0.view }
         ask?.paintsDim = false
         defer { ask?.paintsDim = true }
-        let sidebar = shell?.sidebar
+        let sidebar = main.shell?.sidebar
         let swipe = sidebar?.swipeParts
         if swipe != nil { sidebar?.hideSwipe(true) }
-        shell?.toolbar.loadGlow.pose(flowing: true)
+        main.shell?.toolbar.loadGlow.pose(flowing: true)
         let drawn = Result { try ShellCanvas(content, page: pageImage, in: host) }
-        shell?.toolbar.loadGlow.pose(flowing: false)
+        main.shell?.toolbar.loadGlow.pose(flowing: false)
         if swipe != nil { sidebar?.hideSwipe(false) }
         let canvas = try drawn.get()
         if let sidebar, let swipe { canvas.paintSwipe(sidebar, swipe) }
         ask?.paintsDim = true
         if claude == nil {
-            for pane in shownPanes where pane !== page && pane.hostView.window != nil && pane.crash == nil && !pane.isHung {
+            for pane in main.shownPanes where pane !== main.page && pane.hostView.window != nil && pane.crash == nil && !pane.isHung {
                 if let image = try? await pane.screenshot() { canvas.paint(image, over: pane.hostView) }
             }
         }
-        if let dialog = stage?.overlay.dialog, let image = await dialog.snapshot() {
+        if let dialog = main.stage?.overlay.dialog, let image = await dialog.snapshot() {
             canvas.paint(image, over: dialog.hostView)
         }
-        if let shown = extensionPopups?.shown, let image = await shown.popup.snapshot() {
+        if let shown = main.extensionPopups?.shown, let image = await shown.popup.snapshot() {
             canvas.paint(image, over: shown.popup.hostView)
         }
         // The main page image covers the Peek, so its dim and card go back on top with the Peek page's own image.
-        if let peek = linkPeek, let view = linkPeekView, !view.isHidden {
+        if let peek = main.linkPeek, let view = main.linkPeekView, !view.isHidden {
             canvas.draw(view)
             if let image = try? await peek.page.screenshot() {
                 canvas.paint(image, over: view.card.pageArea)
@@ -214,31 +214,31 @@ extension AppController {
         // the toast, the switcher, the drop zone, the answer card, the recording and the command bar, and the traffic lights live outside the
         // content view, so all of them go on top.
         let lights = NSWindow.ButtonType.traffic.map { kind in
-            window?.standardWindowButton(kind).flatMap { $0.isHidden ? nil : $0 }
+            main.window?.standardWindowButton(kind).flatMap { $0.isHidden ? nil : $0 }
         }
-        let floating = shell.flatMap { $0.sidebarPeeking ? $0.sidebar : nil }
-        let overlays: [NSView?] = [floating] + lights + [findBar.flatMap { $0.isHidden ? nil : $0 }, permissionPrompt.flatMap { $0.isHidden ? nil : $0 },
-                                            stage?.hangPrompt.made.flatMap { $0.isHidden ? nil : $0 },
+        let floating = main.shell.flatMap { $0.sidebarPeeking ? $0.sidebar : nil }
+        let overlays: [NSView?] = [floating] + lights + [main.findBar.flatMap { $0.isHidden ? nil : $0 }, main.permissionPrompt.flatMap { $0.isHidden ? nil : $0 },
+                                            main.stage?.hangPrompt.made.flatMap { $0.isHidden ? nil : $0 },
                                             // A print preview sits over the pill in the card and AppKit already drew it there, so it isn't drawn again on top.
-                                            stage.flatMap { $0.linkStatus.isHidden || $0.overlay.dialog != nil ? nil : $0.linkStatus }]
-                                           + (stage?.driveViews.map(\.view) ?? [])
-                                           + [stage?.pick.made.flatMap { $0.isHidden ? nil : $0 },
-                                            stage?.drawer.made.flatMap { $0.isHidden ? nil : $0 },
+                                            main.stage.flatMap { $0.linkStatus.isHidden || $0.overlay.dialog != nil ? nil : $0.linkStatus }]
+                                           + (main.stage?.driveViews.map(\.view) ?? [])
+                                           + [main.stage?.pick.made.flatMap { $0.isHidden ? nil : $0 },
+                                            main.stage?.drawer.made.flatMap { $0.isHidden ? nil : $0 },
                                             toast.flatMap { $0.isHidden ? nil : $0 },
-                                            switcherView.flatMap { $0.isHidden ? nil : $0 },
-                                            splitDropView.flatMap { $0.isHidden ? nil : $0 },
-                                            answerCard.flatMap { $0.isHidden ? nil : $0.panel },
-                                            recordingView.flatMap { $0.isHidden ? nil : $0 },
-                                            commandBar.flatMap { $0.isHidden ? nil : $0.panel },
-                                            commandBar.flatMap { $0.isHidden || $0.actionPanel.isHidden ? nil : $0.actionPanel }]
-                                           + shownPanes.map { driven($0).swipeArrowShown?.view.superview }
+                                            main.switcherView.flatMap { $0.isHidden ? nil : $0 },
+                                            main.splitDropView.flatMap { $0.isHidden ? nil : $0 },
+                                            main.answerCard.flatMap { $0.isHidden ? nil : $0.panel },
+                                            main.recordingView.flatMap { $0.isHidden ? nil : $0 },
+                                            main.commandBar.flatMap { $0.isHidden ? nil : $0.panel },
+                                            main.commandBar.flatMap { $0.isHidden || $0.actionPanel.isHidden ? nil : $0.actionPanel }]
+                                           + main.shownPanes.map { driven($0).swipeArrowShown?.view.superview }
         for case let panel? in overlays { canvas.draw(panel) }
         if let ask {
             canvas.draw(ask)
             // The traffic lights sit over the content view, so the ask's dim never reaches them.
             for case let light? in lights { canvas.draw(light) }
         }
-        if let window { canvas.drawSheet(of: window) }
+        if let window = main.window { canvas.drawSheet(of: window) }
         return try canvas.write(to: path, page: pageImage)
     }
 

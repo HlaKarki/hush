@@ -22,7 +22,7 @@ extension AppController {
     // Cmd+T is about the main window, so the main window comes front for it.
     func leaveLittle() {
         guard little != nil, NSApp.activationPolicy() != .prohibited else { return }
-        window?.makeKeyAndOrderFront(nil)
+        main.window?.makeKeyAndOrderFront(nil)
     }
 
     @objc func newLittleWindow(_ sender: Any?) {
@@ -35,7 +35,7 @@ extension AppController {
 
     @discardableResult
     func openLittle(_ url: URL?, privately: Bool = false, in spaceID: String? = nil) async -> LittleWindow? {
-        guard let space = spaceID.flatMap(spaces.find) ?? current?.space else {
+        guard let space = spaceID.flatMap(spaces.find) ?? main.current?.space else {
             NSSound.beep()
             return nil
         }
@@ -86,7 +86,7 @@ extension AppController {
             if let folder = closed.privateFolder, !littles.contains(where: { $0.privateFolder == folder }) {
                 engine.dropPrivateProfile(folder)
             }
-            if testing, NSApp.keyWindow === closed.window, let main = window as? HushWindow { standInKey(main) }
+            if testing, NSApp.keyWindow === closed.window, let main = main.window as? HushWindow { standInKey(main) }
             scheduleSave()
         }
         littles.append(made)
@@ -144,7 +144,7 @@ extension AppController {
 
     // Each further Little window steps down and right, so the one behind it still shows.
     func littleFrame() -> NSRect {
-        let visible = (window?.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let visible = (main.window?.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let size = LittleWindow.size
         let step = CGFloat(littles.count % 8) * 24
         return NSRect(x: visible.midX - size.width / 2 + step, y: visible.midY - size.height / 2 - step,
@@ -157,8 +157,8 @@ extension AppController {
             return NSSound.beep()
         }
         Task {
-            if current?.space.id != space.id { await activate(space) }
-            guard let tabs = current, tabs.space.id == space.id else {
+            if main.current?.space.id != space.id { await main.activate(space) }
+            guard let tabs = main.current, tabs.space.id == space.id else {
                 return Log.line("FAIL a Little window's page stayed put because \(space.id) didn't load")
             }
             little.release()
@@ -167,7 +167,7 @@ extension AppController {
             main.showTab(id)
             little.window.close()
             Log.line("little window moved into tab \(id)")
-            comeForward()
+            main.comeForward()
         }
     }
 
@@ -179,13 +179,13 @@ extension AppController {
         }
         little.window.close()
         Task {
-            if current?.space.id != space.id { await activate(space) }
-            guard let tabs = current, tabs.space.id == space.id else {
+            if main.current?.space.id != space.id { await main.activate(space) }
+            guard let tabs = main.current, tabs.space.id == space.id else {
                 return Log.line("FAIL a Little window's page didn't open because \(space.id) didn't load")
             }
             main.showTab(tabs.openTab(url))
             Log.line("little window opened in \(space.id)")
-            comeForward()
+            main.comeForward()
         }
     }
 
@@ -203,7 +203,7 @@ extension AppController {
         guard let tabs = spaceTabs[little.space.id] else { return little.browser.closePage(page) }
         tabs.browser.take(page, from: little.browser)
         let id = tabs.adopt(page)
-        if foreground, tabs === current { main.showTab(id) }
+        if foreground, tabs === main.current { main.showTab(id) }
     }
 
     // A private page's new tab must never reach a Space's regular browser, so it gets a private window of its own.

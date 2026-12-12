@@ -7,7 +7,7 @@ extension AppController {
     func handleControl(_ request: ControlRequest, client: Int) async -> ControlResponse {
         if testing { screenWatch.check(why: "before a control call") }
         // A scenario reads frames and clicks right after a key, so a dock move ends first unless the scenario holds the clock to read it.
-        if testing, request.verb != "debug.motion" { shell?.landDocks(unlessFrozen: true) }
+        if testing, request.verb != "debug.motion" { main.shell?.landDocks(unlessFrozen: true) }
         defer { if testing { screenWatch.check(why: "after \(request.verb)") } }
         do {
             if let result = try await agents.handle(request, client: client) { return .ok(id: request.id, result: result) }
@@ -15,7 +15,7 @@ extension AppController {
             if testing, ["debug.key", "debug.click", "debug.type", "debug.drag", "debug.swipe", "debug.wheel",
                          "debug.menu", "debug.menuView"].contains(request.verb) {
                 if request.args["window"]?.string != "pip" {
-                    let target = try debugOwnWindow(request.args) ?? window as? HushWindow
+                    let target = try debugOwnWindow(request.args) ?? main.window as? HushWindow
                     if let target { standInKey(target) }
                 }
             }
@@ -78,7 +78,7 @@ extension AppController {
                     throw ControlFailure("bad_args", "args.how must be busy, wait, draw, event or loop")
                 }
                 try await Tracer.debugStall(ms: ms, how: how, mode: request.args["mode"]?.string ?? "hush.debug.loop",
-                                            busy: request.args["busy"]?.number ?? 0, in: window)
+                                            busy: request.args["busy"]?.number ?? 0, in: main.window)
                 result = [:]
             case "debug.nowPlaying":
                 var pages: [JSON] = []
@@ -105,7 +105,7 @@ extension AppController {
                     showClaudePage(task: task, focus: request.args["focus"]?.bool ?? true,
                                    panel: request.args["panel"]?.bool ?? true)
                 }
-                result = ["shown": JSON(claudeTask)]
+                result = ["shown": JSON(main.claudeTask)]
             case "debug.key":
                 result = try input.key(try request.args.required("key"), modifiers: request.args.strings("modifiers"), in: try debugOwnWindow(request.args))
             case "debug.late":
@@ -140,32 +140,32 @@ extension AppController {
                                             press: request.args["press"]?.bool ?? true, release: request.args["release"]?.bool ?? true)
             case "debug.hover":
                 let at = try request.args.point()
-                guard let shell, let content = window?.contentView else { throw ControlFailure("no_window", "no main window") }
+                guard let shell = main.shell, let content = main.window?.contentView else { throw ControlFailure("no_window", "no main window") }
                 let point = NSPoint(x: at.x, y: content.isFlipped ? at.y : content.bounds.height - at.y)
                 let inWindow = content.convert(point, to: nil)
-                if let pick = stage?.pick.made, !pick.isHidden, pick.bounds.contains(pick.convert(inWindow, from: nil)) {
+                if let pick = main.stage?.pick.made, !pick.isHidden, pick.bounds.contains(pick.convert(inWindow, from: nil)) {
                     pick.point(at: pick.convert(inWindow, from: nil))
                 } else {
-                    sidebarPointer(shell.convert(inWindow, from: nil))
+                    main.sidebarPointer(shell.convert(inWindow, from: nil))
                     shell.sidebar.list.pointer(inWindow)
                     shell.toolbar.pointer(inWindow)
-                    answerCard?.history.pointer(inWindow)
-                    answerCard?.chipRow.pointer(inWindow)
-                    answerCard?.text.pointer(inWindow)
+                    main.answerCard?.history.pointer(inWindow)
+                    main.answerCard?.chipRow.pointer(inWindow)
+                    main.answerCard?.text.pointer(inWindow)
                     for button in Self.fillButtons(in: content) { button.pointer(inWindow) }
                     for button in shell.sidebar.spaceBar.buttons { button.pointer(inWindow) }
                     shell.sidebar.spaceBar.downloads.pointer(inWindow)
                     shell.sidebar.mediaBar.pointer(inWindow)
                     shell.sidebar.downloadsPanel.list.pointer(inWindow)
-                    commandBar?.pointer(inWindow)
+                    main.commandBar?.pointer(inWindow)
                     toast?.pointer(inWindow)
-                    appAsk?.showing?.icons?.pointer(inWindow)
+                    main.appAsk?.showing?.icons?.pointer(inWindow)
                 }
                 result = ["sent": JSON(true)]
             // A wheel notch never moves the test window's list, so this scrolls its clip view the way a finished scroll leaves it.
             case "debug.scroll":
                 guard let y = request.args["y"]?.number else { throw ControlFailure("bad_args", "args.y must be a number") }
-                guard let shell else { throw ControlFailure("no_window", "no main window") }
+                guard let shell = main.shell else { throw ControlFailure("no_window", "no main window") }
                 shell.sidebar.list.scroll(NSPoint(x: 0, y: y))
                 let list = shell.sidebar.list
                 // A tab's load can update the list right after a scroll, so the rows the scroll itself made are read in its turn.
@@ -195,7 +195,7 @@ extension AppController {
                 result = try captureMenuView(at: try request.args.point(), title: try request.args.required("title"),
                                              to: try request.args.required("path"), in: try debugOwnWindow(request.args))
             case "debug.siteSearch":
-                guard let space = current?.space else { throw ControlFailure("no_space", "no Space is showing") }
+                guard let space = main.current?.space else { throw ControlFailure("no_space", "no Space is showing") }
                 let profile = try await spaces.profile(for: space)
                 if let add = request.args["add"]?.array?.compactMap(\.string) {
                     guard add.count == 3 else { throw ControlFailure("bad_args", "args.add must be [name, keyword, template]") }
@@ -207,7 +207,7 @@ extension AppController {
                 pageMenus.pick = try request.args.required("pick")
                 result = ["armed": JSON(true)]
             case "debug.extension" where request.args["file"] != nil:
-                guard let space = current?.space else { throw ControlFailure("no_space", "no Space is showing") }
+                guard let space = main.current?.space else { throw ControlFailure("no_space", "no Space is showing") }
                 // Only a Web Store build gets the Chrome face, so `store` lets a test install a fixture as one without the store's prompt.
                 switch await installExtension(fromFile: try request.args.required("file"), in: space, fromStore: request.args["store"]?.bool == true) {
                 case .success(let made):
@@ -218,7 +218,7 @@ extension AppController {
                 }
             case "debug.extension":
                 let path: String = try request.args.required("path")
-                guard let space = current?.space else { throw ControlFailure("no_space", "no Space is showing") }
+                guard let space = main.current?.space else { throw ControlFailure("no_space", "no Space is showing") }
                 let made = await (try await spaces.profile(for: space)).installUnpacked(path)
                 if made.ok { sharedExtensions.remember(made.id, folder: path) }
                 result = ["id": JSON(made.id), "ok": JSON(made.ok)]
@@ -226,7 +226,7 @@ extension AppController {
                 // The Web Store's Add needs the network, so this asks the same way and installs from a folder.
                 let path: String = try request.args.required("path")
                 let name: String = try request.args.required("name")
-                guard let front, let page = front.tabs.pages[front.id] else { throw ControlFailure("no_page", "no tab is showing") }
+                guard let front = main.front, let page = front.tabs.pages[front.id] else { throw ControlFailure("no_page", "no tab is showing") }
                 let space = front.tabs.space
                 page.askAboutExtension(name, kinds: [], verb: .add, allSpaces: spaces.profileCount > 1) { [weak self] yes, everywhere in
                     guard yes, let self else { return }
@@ -253,7 +253,7 @@ extension AppController {
                 let wrapped = "const value = await (async () => {\n\(body)\n})();\ntry { return value === undefined ? undefined : JSON.stringify(value); } catch { return undefined; }"
                 let text: String?
                 if request.args["popup"]?.bool == true {
-                    guard let popup = extensionPopups?.shown?.popup else { throw ControlFailure("no_popup", "no extension popup shows") }
+                    guard let popup = main.extensionPopups?.shown?.popup else { throw ControlFailure("no_popup", "no extension popup shows") }
                     do { text = try await popup.evaluate(asyncBody: wrapped) } catch { throw ControlFailure("eval_failed", "\(error)") }
                 } else {
                     let page = try debugPage(request.args)
@@ -309,7 +309,7 @@ extension AppController {
                 result = try await debugAgentLeft(try request.args.required("tab"))
             case "debug.picture":
                 let path: String = try request.args.required("path")
-                guard let picture = shell?.sidebar.pictureList(), let contents = picture.sublayers?.first?.contents,
+                guard let picture = main.shell?.sidebar.pictureList(), let contents = picture.sublayers?.first?.contents,
                       CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else { throw ControlFailure("no_picture", "the list has no picture") }
                 let rep = NSBitmapImageRep(cgImage: contents as! CGImage)
                 try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
@@ -325,7 +325,7 @@ extension AppController {
                 if let reduced { Motion.override = reduced }
                 if clear { Motion.clearLog() }
                 // A glide ends 0.2 s after it starts, so a check that a row glides stops the window's clock until it has read the row.
-                if let freeze, let layer = window?.contentView?.layer {
+                if let freeze, let layer = main.window?.contentView?.layer {
                     if freeze, layer.speed != 0 {
                         layer.timeOffset = layer.convertTime(CACurrentMediaTime(), from: nil)
                         layer.speed = 0
@@ -338,20 +338,20 @@ extension AppController {
                     }
                 }
                 // A dock move steps real frames, so a held clock moved on by hand shows the frames of that moment.
-                if let advance, let layer = window?.contentView?.layer, layer.speed == 0 {
+                if let advance, let layer = main.window?.contentView?.layer, layer.speed == 0 {
                     layer.timeOffset += advance
                     // A layer's shown value follows the clock only from the next commit, so the move is committed before anything reads it.
                     CATransaction.flush()
-                    shell?.stepDocks()
+                    main.shell?.stepDocks()
                 }
                 // Every other call lands a dock move first, so this answer is the one place a scenario sees a move end with no help.
                 result = ["reduced": JSON(Motion.reduced),
-                          "sidebarDock": (shell?.sidebarDocking).map { JSON($0) } ?? .null,
-                          "panelDock": (shell?.panelDocking).map { JSON($0) } ?? .null,
-                          "dockSteps": .array((shell?.dockSteps ?? []).map { JSON(Double($0)) })]
+                          "sidebarDock": (main.shell?.sidebarDocking).map { JSON($0) } ?? .null,
+                          "panelDock": (main.shell?.panelDocking).map { JSON($0) } ?? .null,
+                          "dockSteps": .array((main.shell?.dockSteps ?? []).map { JSON(Double($0)) })]
             case "debug.windowSize":
                 // The window stays where the harness parked it and only its size changes, the way a drag on its corner would change it.
-                guard let window, let width = request.args["width"]?.number, let height = request.args["height"]?.number else {
+                guard let window = main.window, let width = request.args["width"]?.number, let height = request.args["height"]?.number else {
                     throw ControlFailure("bad_args", "args.width and args.height must be numbers")
                 }
                 var frame = window.frame
@@ -448,7 +448,7 @@ extension AppController {
                 }
                 result = ["windows": .array(frames)]
             case "debug.occlusion":
-                guard let window = window as? HushWindow else { throw ControlFailure("no_window", "the main window isn't up") }
+                guard let window = main.window as? HushWindow else { throw ControlFailure("no_window", "the main window isn't up") }
                 window.standInOcclusion = request.args["covered"]?.bool.map { $0 ? [] : .visible }
                 NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
                 result = ["occluded": JSON(!window.occlusionState.contains(.visible))]
@@ -556,12 +556,12 @@ extension AppController {
     }
 
     var input: FakeInput {
-        FakeInput(window: window, littles: littles) { [self] hit in
-            if let page = stage?.claudePageHit(hit) { claudeTouched(page) }
+        FakeInput(window: main.window, littles: littles) { [self] hit in
+            if let page = main.stage?.claudePageHit(hit) { claudeTouched(page) }
         }
     }
 
-    func shellFrame(_ view: NSView) -> JSON { window?.contentView.map { Self.frame(view, in: $0) } ?? .null }
+    func shellFrame(_ view: NSView) -> JSON { main.window?.contentView.map { Self.frame(view, in: $0) } ?? .null }
 
     func debugSpace(_ args: [String: JSON]) throws -> Space {
         let id: String = try args.required("space")
@@ -585,7 +585,7 @@ extension AppController {
             }
             return page
         }
-        guard let page else { throw ControlFailure("no_page", "no tab is showing") }
+        guard let page = main.page else { throw ControlFailure("no_page", "no tab is showing") }
         return page
     }
 

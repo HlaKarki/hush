@@ -70,7 +70,7 @@ extension AppController {
             : "Delete the Space \(space.name) and its tabs, while its sign-ins and history stay with \(Prose.and(others))"
         let ask = ClaudeAsk(lines: [("trash", line)], button: "Delete Space")
         try await askUser(ask, about: space, event: "space_delete", items: 1, args)
-        await removeSpace(space.id)
+        await removeSpace(space.id, in: main)
         guard !spaces.list.contains(where: { $0.id == space.id }) else {
             throw ControlFailure("space_busy", "\(space.name) got a live agent task while the user answered, so it stays")
         }
@@ -167,10 +167,10 @@ extension AppController {
             for id in tabs { if let page = live.pages[id] { agents.lends.pageClosed(page) } }
             var outcome: (next: String?, wasActive: Bool) = (nil, false)
             let remove = { outcome = live.remove(tabs, folders: folders) }
-            if live === current, let rows = shell?.sidebar.list { rows.gliding(.close, remove) } else { remove() }
-            if outcome.wasActive, live === current { shownTabRemoved(outcome.next) }
+            if live === main.current, let rows = main.shell?.sidebar.list { rows.gliding(.close, remove) } else { remove() }
+            if outcome.wasActive, live === main.current { main.shownTabRemoved(outcome.next) }
         } else {
-            editSaved(space.id) { list in
+            main.editSaved(space.id) { list in
                 for id in tabs { list.remove(id) }
                 for id in folders { list.separateFolder(id) }
             }
@@ -183,7 +183,7 @@ extension AppController {
 
     // One ask waits at a time, and the banner goes with the ask however it ends.
     private func askUser(_ ask: ClaudeAsk, about space: Space, event: String, items: Int, _ args: [String: JSON]) async throws {
-        guard permissionPrompt != nil else { throw ControlFailure("no_window", "Hush has no main window to ask the user in") }
+        guard main.permissionPrompt != nil else { throw ControlFailure("no_window", "Hush has no main window to ask the user in") }
         guard waitingAsk == nil else {
             throw ControlFailure("ask_waiting", "the user hasn't answered Claude's last ask yet, so wait for that one")
         }
@@ -322,8 +322,8 @@ extension AppController {
     private func changeSidebar(_ space: Space, _ body: (inout TabList) throws -> Void) throws {
         var copy = sidebarList(space)
         try body(&copy)
-        guard let live = spaceTabs[space.id] else { return editSaved(space.id) { _ = try? body(&$0) } }
-        if live === current, let rows = shell?.sidebar.list {
+        guard let live = spaceTabs[space.id] else { return main.editSaved(space.id) { _ = try? body(&$0) } }
+        if live === main.current, let rows = main.shell?.sidebar.list {
             rows.gliding(.move) { live.edit { _ = try? body(&$0) } }
         } else {
             live.edit { _ = try? body(&$0) }

@@ -10,14 +10,14 @@ extension BrowserWindow {
 
     // The engine can't tell a script's move or window.open from a click, so a Peek needs the user's click or Return just before.
     func peekGate(_ tabs: SpaceTabs, _ id: String) -> Bool {
-        guard tabs === app.front?.tabs, app.front?.id == id, linkPeek == nil, let shown = tabs.pages[id],
+        guard tabs === front?.tabs, front?.id == id, linkPeek == nil, let shown = tabs.pages[id],
               agents.lends.lend(for: shown) == nil else { return false }
         return ProcessInfo.processInfo.systemUptime - ((window as? HushWindow)?.lastInput ?? 0) < 1
     }
 
     // The page arrives after the decision, so a tab switch in between leaves the Peek nothing to sit over.
     func openPeek(_ opened: HushPage, from opener: HushPage?, in tabs: SpaceTabs) {
-        guard tabs === app.front?.tabs, let opener, opener === page, let tab = tabs.id(of: opener), linkPeek == nil, let view = peekLater?.view else {
+        guard tabs === front?.tabs, let opener, opener === page, let tab = tabs.id(of: opener), linkPeek == nil, let view = peekLater?.view else {
             Log.line("a peek's tab no longer shows, so its page closes")
             return tabs.browser.closePage(opened)
         }
@@ -35,7 +35,7 @@ extension BrowserWindow {
 
     func peekChanged(_ changed: HushPage) {
         guard changed === linkPeek?.page else { return }
-        app.linkPeekView?.update(title: changed.title ?? "", url: changed.url)
+        linkPeekView?.update(title: changed.title ?? "", url: changed.url)
     }
 
     func closePeek(_ reason: String, dropPage: Bool = true, refocus: Bool = true, fade: Bool = false) {
@@ -47,9 +47,9 @@ extension BrowserWindow {
         // A page can close itself while it fades, so the drop skips one its browser already let go.
         let browser = peek.tabs.browser, closed = peek.page
         let drop = { if dropPage, browser.pages.contains(where: { $0 === closed }) { browser.closePage(closed) } }
-        if fade { app.linkPeekView?.leave(done: drop) } else { app.linkPeekView?.hide(); drop() }
+        if fade { linkPeekView?.leave(done: drop) } else { linkPeekView?.hide(); drop() }
         Log.line("peek closed (\(reason))")
-        if refocus { app.focusPage() }
+        if refocus { focusPage() }
     }
 
     @objc func expandPeek(_ sender: Any?) {
@@ -60,9 +60,9 @@ extension BrowserWindow {
     // Only the button's click grows the page out of the Peek card, since Cmd+O is a key.
     func movePeek(grow: Bool) {
         guard let peek = linkPeek else { return }
-        let from = grow ? shell.flatMap { app.linkPeekView?.pageFrame(in: $0) } : nil
+        let from = grow ? shell.flatMap { linkPeekView?.pageFrame(in: $0) } : nil
         linkPeek = nil
-        app.linkPeekView?.hide()
+        linkPeekView?.hide()
         // Like a favorite's link, its Peek grows into a tab of the Space the user is in when the two share a profile.
         let home = peek.tabs === guest?.tabs ? keeper(of: peek.page, from: peek.tabs) : peek.tabs
         let id = home.adopt(peek.page, openedBy: peek.tabs.pages[peek.tab])
@@ -70,7 +70,7 @@ extension BrowserWindow {
         // Another profile's page can't join this Space, so it becomes a tab of the favorite's own Space.
         if home === guest?.tabs {
             home.select(id)
-            Task { await app.activate(home.space) }
+            Task { await activate(home.space) }
             return
         }
         guard home === current else { return }
@@ -93,7 +93,7 @@ extension BrowserWindow {
         let pages = agents.live.values.filter { !$0.window.pages.isEmpty }.map { AppController.recentKey(task: $0.record.name) }
         let others = spaceTabs.values.filter { $0 !== current }.flatMap { $0.list.order.map(\.id) } + pages
         let ids = recentTabs.order(of: current.list.order.map(\.id), seenOnly: others, limit: 5)
-        guard let made = TabSwitcher(ids, back: back, onCurrent: app.front != nil || claudeTask != nil) else { return }
+        guard let made = TabSwitcher(ids, back: back, onCurrent: front != nil || claudeTask != nil) else { return }
         switcher = made
         switches += 1
         let number = switches
@@ -142,7 +142,7 @@ extension BrowserWindow {
         guard owner !== current, !owner.list.isFavorite(id) else { return pick(id) }
         // The Space would show its own last tab first, so the pick becomes its active tab before the switch.
         owner.select(id)
-        Task { await app.activate(owner.space) }
+        Task { await activate(owner.space) }
     }
 
     func switchPage(_ id: String) -> HushPage? {
@@ -171,11 +171,11 @@ extension BrowserWindow {
     // The tiles sit above the Space's rows and hold every Space's favorites, so the keys walk them first.
     var walkOrder: [String] {
         guard let current else { return [] }
-        return app.favoriteTiles.map(\.id) + current.list.order.map(\.id).filter { !current.list.isFavorite($0) }
+        return favoriteTiles.map(\.id) + current.list.order.map(\.id).filter { !current.list.isFavorite($0) }
     }
 
     func stepTab(_ offset: Int) {
-        guard let id = WindowFavorites.step(from: app.front?.id, by: offset, in: walkOrder) else { return }
+        guard let id = WindowFavorites.step(from: front?.id, by: offset, in: walkOrder) else { return }
         pick(id)
     }
 

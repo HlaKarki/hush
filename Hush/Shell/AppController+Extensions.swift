@@ -46,7 +46,7 @@ extension AppController {
 
     func shareable(_ id: String) -> (shared: Bool, name: String, space: String)? {
         // A SpaceTabs' Space can be a copy from before its profile loaded, so the folder comes from the list.
-        guard spaces.profileCount > 1, let shown = (guest?.tabs ?? current)?.space.id,
+        guard spaces.profileCount > 1, let shown = (main.guest?.tabs ?? main.current)?.space.id,
               let space = spaces.list.first(where: { $0.id == shown }), let folder = space.profile,
               let item = engine.profiles[folder]?.installedExtensions().first(where: { $0.id == id }) else { return nil }
         if sharedExtensions.shares.isShared(id) { return (true, item.name, space.id) }
@@ -76,11 +76,11 @@ extension AppController {
             return popup.page?.url?.scheme == "chrome-extension" && popup.page?.url?.host() == ask.id
         }
         if let page = own?.page { return page.askAboutExtension(ask.name, kinds: ask.messages, verb: .grant) { yes, _ in done(yes) } }
-        guard let asking, asking === shownBrowser?.window else { return turnDown("not the user's window") }
-        guard let front, front.tabs.browser.profile === profile else { return turnDown("its Space isn't showing") }
+        guard let asking, asking === main.shownBrowser?.window else { return turnDown("not the user's window") }
+        guard let front = main.front, front.tabs.browser.profile === profile else { return turnDown("its Space isn't showing") }
         guard let page = front.tabs.pages[front.id] else { return turnDown("no tab is showing") }
         let shownURL = page.url
-        let inExtension = extensionPopups?.shown?.popup.id == ask.id
+        let inExtension = main.extensionPopups?.shown?.popup.id == ask.id
             || (shownURL?.scheme == "chrome-extension" && shownURL?.host() == ask.id)
             || HushEngine.showsExtensions(shownURL)
         guard inExtension else { return turnDown("the user isn't in the extension") }

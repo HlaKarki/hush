@@ -122,15 +122,15 @@ extension AppController {
 extension AppController {
     // The store's own Add button does nothing in WebKit, so the shell offers its own. A lent tab adds no extensions and a store page outside a Space has no profile to add to, so neither gets an offer.
     var storeOffer: StoreOffer? {
-        guard let page, !page.lent, let id = page.url.flatMap({ storeFetch.endpoint?.item(on: $0) }),
+        guard let page = main.page, !page.lent, let id = page.url.flatMap({ storeFetch.endpoint?.item(on: $0) }),
               let folder = space(of: page)?.profile, let profile = engine.profiles[folder] else { return nil }
         return StoreOffer(id: id, installed: profile.installedExtensions().contains { $0.id == id }, busy: storeFetch.running)
     }
 
-    func showStoreOffer() { shell?.toolbar.showStore(storeOffer?.state) }
+    func showStoreOffer() { main.shell?.toolbar.showStore(storeOffer?.state) }
 
     @objc func addStoreExtension(_ sender: Any?) {
-        guard let offer = storeOffer, offer.state.acts, let page else { return }
+        guard let offer = storeOffer, offer.state.acts, let page = main.page else { return }
         Task {
             guard let failure = await addFromStore(offer.id, on: page, in: space(of: page)) else { return }
             toast?.show(failure.said, .problem)

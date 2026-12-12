@@ -37,7 +37,7 @@ extension BrowserWindow {
         if claudeTask != nil { return app.leaveClaudePage() }
         if linkPeek != nil { return closePeek("Cmd+W") }
         if let picked = shell?.sidebar.list.selection, !picked.isEmpty { return closeSelection(picked) }
-        guard let id = app.front?.id else { return }
+        guard let id = front?.id else { return }
         closeAfterEvent(id)
     }
 
@@ -79,7 +79,7 @@ extension BrowserWindow {
         let hadFocus = window?.firstResponder === zap.layer
         zap.stop()
         Log.line("zap off for \(zap.site)")
-        if refocus, hadFocus { app.focusPage() }
+        if refocus, hadFocus { focusPage() }
     }
 
     // A second press ends Capture, the way Escape and Cancel do.
@@ -112,7 +112,7 @@ extension BrowserWindow {
         let hadFocus = window?.firstResponder === capture.layer
         capture.stop()
         Log.line("capture off for \(capture.site)")
-        if refocus, hadFocus { app.focusPage() }
+        if refocus, hadFocus { focusPage() }
     }
 
     // Apps that paste images read PNG or TIFF, so the clipboard gets both.
@@ -174,7 +174,7 @@ extension BrowserWindow {
         let saved = app.boosts.boost(for: site)
         let size = saved.map { "\($0.css.count) CSS and \($0.js?.count ?? 0) script characters, \($0.on ? "on" : "off")" }
         Log.line("boost closed for \(site): \(size ?? "none")")
-        if refocus, hadFocus { app.focusPage() }
+        if refocus, hadFocus { focusPage() }
     }
 
     // Every tab of the site restyles, agent pages too, the way they all wear its zaps. A script waits for each page's
@@ -215,17 +215,17 @@ extension BrowserWindow {
     }
 
     @objc func togglePinTab(_ sender: Any?) {
-        guard let front = app.front else { return }
+        guard let front = front else { return }
         front.tabs.togglePin(front.id)
     }
 
     @objc func duplicateShownTab(_ sender: Any?) {
-        guard let id = app.front?.id else { return }
+        guard let id = front?.id else { return }
         duplicateTab(id)
     }
 
     @objc func toggleLend(_ sender: Any?) {
-        guard let id = app.front?.id else { return }
+        guard let id = front?.id else { return }
         toggleLend(tab: id)
     }
 

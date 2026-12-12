@@ -15,7 +15,7 @@ extension BrowserWindow {
             suggest("", preventInline: false)
         }
         bar.isHidden = false
-        if let note = app.emptyCard, !note.isHidden {
+        if let note = emptyCard, !note.isHidden {
             note.isHidden = true
             noteUnderBar = true
         }
@@ -49,7 +49,7 @@ extension BrowserWindow {
         barSites = []
         bar.field.placeholderString = CommandBar.placeholder
         if page != nil {
-            app.focusPage()
+            focusPage()
         } else if let field = addressField {
             window?.makeFirstResponder(field)
         }
@@ -120,7 +120,7 @@ extension BrowserWindow {
     // Most recent first, leaving out the tab already showing, or the split's own tabs when the bar adds to Split View.
     func recentTabGroup() -> TabGroup? {
         guard let current else { return nil }
-        return app.tabGroup(skipping: Set(splitAnchor.map { current.list.split(of: $0) ?? [$0] } ?? [app.front?.id].compactMap { $0 }))
+        return app.tabGroup(skipping: Set(splitAnchor.map { current.list.split(of: $0) ?? [$0] } ?? [front?.id].compactMap { $0 }))
     }
 
     // A removed row forgets its page, so the page's other rows go too and none of them comes back on the next keystroke.
@@ -170,7 +170,7 @@ extension BrowserWindow {
                 return
             }
             closeCommandBar()
-            app.copy(url: link)
+            copy(url: link)
         case .jump:
             guard case .tab(let space, let id) = row.action else { return }
             closeCommandBar()
@@ -183,7 +183,7 @@ extension BrowserWindow {
     func barLink(_ row: CommandRow) -> String? {
         switch row.action {
         case .open(let url): url
-        case .tab(let space, let id): app.tabList(of: space)?.tab(id)?.url
+        case .tab(let space, let id): tabList(of: space)?.tab(id)?.url
         case .command(let id): barPages[id]
         case .site, .ask, .script: nil
         }
@@ -231,8 +231,8 @@ extension BrowserWindow {
         }
         let ordered = [shown] + spaces.list.filter { $0.id != current.space.id }
         return ordered.map { space in
-            let list = app.tabList(of: space.id) ?? TabList()
-            let tabs = list.order.filter { $0.id != app.front?.id }
+            let list = tabList(of: space.id) ?? TabList()
+            let tabs = list.order.filter { $0.id != front?.id }
             return TabGroup(space: space.id, name: space.name, tabs: tabs)
         }
     }
@@ -262,7 +262,7 @@ extension BrowserWindow {
         switch row.action {
         case .tab(let space, let id):
             if let icon = spaceTabs[space]?.icons[id] { return done(icon) }
-            guard let url = app.tabList(of: space)?.tab(id)?.url else { return }
+            guard let url = tabList(of: space)?.tab(id)?.url else { return }
             spec = url
         case .open(let url):
             spec = url
@@ -305,7 +305,7 @@ extension BrowserWindow {
         switch action {
         case .open(let spec):
             guard let url = URL(string: spec) else { return }
-            Task { await app.openURL(url) }
+            Task { await openURL(url) }
         case .tab(let spaceID, let id):
             // LinkRouter could send the page back to its own Space, so another Space's tab opens here directly.
             if let row, row.elsewhere != nil, let current, let spec = barLink(row), let url = URL(string: spec) {
@@ -340,8 +340,8 @@ extension BrowserWindow {
 
     func showTab(_ id: String, in spaceID: String) async {
         // A favorite has its tile in every Space, so it shows in place and the Space in front stays.
-        if current?.space.id != spaceID, let home = app.favoriteHome(id) { return await showGuest(id, home: home) }
-        if let space = spaces.find(spaceID), current?.space.id != spaceID { await app.activate(space) }
+        if current?.space.id != spaceID, let home = favoriteHome(id) { return await showGuest(id, home: home) }
+        if let space = spaces.find(spaceID), current?.space.id != spaceID { await activate(space) }
         guard let current, current.space.id == spaceID, current.list.tab(id) != nil else { return NSSound.beep() }
         showTab(id)
     }

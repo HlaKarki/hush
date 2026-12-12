@@ -5,10 +5,10 @@ extension BrowserWindow {
     // A tile's menu and drags reach a favorite whose Space hasn't loaded, so that Space's profile loads before the change.
     func withOwner(of id: String, _ body: @escaping (SpaceTabs) -> Void) {
         if let owner = app.tabs(holding: id) { return body(owner) }
-        guard let home = app.favoriteHome(id) else { return }
+        guard let home = favoriteHome(id) else { return }
         Task {
             do {
-                let owner = try await app.tabs(for: home, startTab: false)
+                let owner = try await tabs(for: home, startTab: false)
                 if owner.list.tab(id) != nil { body(owner) }
             } catch {
                 Log.line("FAIL the \(home.name) profile failed to load: \(error)")
@@ -20,7 +20,7 @@ extension BrowserWindow {
     // A favorite of another Space shows in place as a guest, and any other tab belongs to the Space in front.
     func pick(_ id: String) {
         app.leaveClaudePage(toTab: false)
-        guard let current, current.list.tab(id) == nil, let home = app.favoriteHome(id) else { return showTab(id) }
+        guard let current, current.list.tab(id) == nil, let home = favoriteHome(id) else { return showTab(id) }
         Task { await showGuest(id, home: home) }
     }
 
@@ -29,7 +29,7 @@ extension BrowserWindow {
         wantedGuest = id
         let owner: SpaceTabs
         do {
-            owner = try await app.tabs(for: home, startTab: false)
+            owner = try await tabs(for: home, startTab: false)
         } catch {
             Log.line("FAIL the \(home.name) profile failed to load: \(error)")
             if wantedGuest == id { NSSound.beep() }
@@ -41,9 +41,9 @@ extension BrowserWindow {
         wantedGuest = nil
         guest = (owner, id)
         show(next)
-        app.refreshSidebar()
-        app.refreshExtensions()
-        app.focusPage()
+        refreshSidebar()
+        refreshExtensions()
+        focusPage()
         Log.line("favorite \(id) of \(home.id) shows in \(current?.space.id ?? "no Space")")
     }
 
@@ -55,8 +55,8 @@ extension BrowserWindow {
         page = nil
         _ = leaving.tabs.close(leaving.id)
         showTab(current?.list.active)
-        app.refreshSidebar()
-        app.refreshExtensions()
+        refreshSidebar()
+        refreshExtensions()
     }
 
     func showTab(_ id: String?) {
@@ -70,8 +70,8 @@ extension BrowserWindow {
         // The Space's own tab can already be its shown one, so no list change redraws the tile that was lit.
         defer {
             if leftGuest {
-                app.refreshSidebar()
-                app.refreshExtensions()
+                refreshSidebar()
+                refreshExtensions()
             }
         }
         guard let id, let next = current.page(for: id) else {
@@ -81,7 +81,7 @@ extension BrowserWindow {
         }
         current.select(id)
         show(next)
-        app.focusPage()
+        focusPage()
     }
 
     // A split shows every pane and focuses next. A pane that stays on screen keeps its view, sleep timer and video.
@@ -106,7 +106,7 @@ extension BrowserWindow {
         // The video floats before its page leaves the window, the way Arc does it.
         for gone in leaving where gone.canAutoPiP { gone.startPiP() }
         stage.show(panes, focused: next)
-        app.emptyCard?.isHidden = true
+        emptyCard?.isHidden = true
         page = next
         for pane in panes {
             app.tabSleep.shown(pane)
@@ -126,7 +126,7 @@ extension BrowserWindow {
         }
         next.dialogs = cardDialog
         permissionPrompt?.show(for: next)
-        app.pageChanged(next)
+        pageChanged(next)
         app.followPanel()
     }
 
@@ -268,7 +268,7 @@ extension BrowserWindow {
         addressField?.stringValue = ""
         syncedAddress = ""
         window?.title = "Hush"
-        app.updateNavButtons()
+        updateNavButtons()
         app.followPanel()
         if let field = addressField { window?.makeFirstResponder(field) }
     }
@@ -308,12 +308,12 @@ extension BrowserWindow {
         }
         guard foreground else { return }
         tabs.select(id)
-        if fromGuest { Task { await app.activate(tabs.space) } }
+        if fromGuest { Task { await activate(tabs.space) } }
         guard tabs === current else { return }
         // A favorite's link that joined this Space leaves the favorite behind, so showTab ends the guest.
         if guest != nil { return showTab(id) }
         show(opened)
-        app.focusPage()
+        focusPage()
     }
 
     // The Space in front when it runs on the guest's profile, which then holds the page, and the guest's own Space otherwise.
@@ -405,7 +405,7 @@ extension BrowserWindow {
 
     // The engine asks Leave this page? only for the tab the user sees, so a close that takes the shown tab asks its page first.
     func askShownFirst(_ ids: [String], then close: @escaping () -> Void) {
-        guard let front = app.front, ids.contains(front.id), let page = front.tabs.pages[front.id] else { return close() }
+        guard let front = front, ids.contains(front.id), let page = front.tabs.pages[front.id] else { return close() }
         page.askToClose { leave in if leave { close() } }
     }
 
@@ -580,7 +580,7 @@ extension BrowserWindow {
         // A Space on the same profile can hold the page itself, so the tab keeps its history, scroll, typed text and lend.
         let sibling = spaces.find(space.id)?.profile.map { engine.profiles[$0] === source.browser.profile } ?? false
         var target = spaceTabs[space.id]
-        if target == nil, sibling { target = try? await app.tabs(for: space, startTab: false) }
+        if target == nil, sibling { target = try? await tabs(for: space, startTab: false) }
         let kept = sibling && target != nil ? source.handOver(moving.map(\.id)) : [:]
         if let target {
             target.edit(place)
@@ -597,7 +597,7 @@ extension BrowserWindow {
             tabsFile.spaces[space.id] = list
         }
         endLends(moving.map(\.id), in: source)
-        if follow { await app.activate(space) }
+        if follow { await activate(space) }
         let next = release()
         if follow, current === source {
             page = nil
@@ -607,10 +607,10 @@ extension BrowserWindow {
 
     // Each tab stays in its own Space's list, so a drop among the tiles records the window's order and lines that Space's favorites up with it.
     func placeFavorite(_ id: String, at index: Int) {
-        guard let home = app.favoriteHome(id) ?? current.flatMap({ $0.list.tab(id) == nil ? nil : $0.space }) else { return }
-        let order = WindowFavorites.placing(id, at: index, in: app.favoriteTiles.map(\.id))
+        guard let home = favoriteHome(id) ?? current.flatMap({ $0.list.tab(id) == nil ? nil : $0.space }) else { return }
+        let order = WindowFavorites.placing(id, at: index, in: favoriteTiles.map(\.id))
         tabsFile.favorites = order
-        let own = Set(app.tabList(of: home.id)?.favorites.map(\.id) ?? [])
+        let own = Set(tabList(of: home.id)?.favorites.map(\.id) ?? [])
         let place = TabPlace.favorite(WindowFavorites.place(of: id, in: order, among: own))
         var redrawn = false
         if let owner = spaceTabs[home.id] {
@@ -619,7 +619,7 @@ extension BrowserWindow {
             editSaved(home.id) { _ = $0.move(id, to: place) }
         }
         // The sidebar glides once for each redraw inside a move, so a move the Space in front already redrew isn't drawn again.
-        if !redrawn { app.refreshSidebar() }
+        if !redrawn { refreshSidebar() }
         app.scheduleSave()
     }
 
@@ -631,11 +631,11 @@ extension BrowserWindow {
             return
         }
         // The drop names a place in this Space's list, and the tab belongs to another, so it pins first there.
-        guard let home = app.favoriteHome(id) else { return }
+        guard let home = favoriteHome(id) else { return }
         withOwner(of: id) { [weak self] owner in
             owner.move(id, to: .pinned(folder: nil, index: 0))
             // Another Space's change redraws a moment later, so the tile leaves now while the move still glides.
-            self?.app.refreshSidebar()
+            self?.refreshSidebar()
             self?.toast?.show("Pinned in \(home.name)", .pinned, action: "Show") { [weak self] in
                 Task { await self?.showTab(id, in: home.id) }
             }
@@ -645,8 +645,8 @@ extension BrowserWindow {
     // A favorite keeps its tile and its place when it moves, so only its profile changes and Hush stays on the Space in front.
     func moveFavorite(_ id: String, from source: SpaceTabs, toSpace spaceID: String) {
         guard spaceID != source.space.id, let space = spaces.find(spaceID), let tab = source.list.tab(id) else { return }
-        let order = app.favoriteTiles.map(\.id)
-        let shown = app.front?.id == id
+        let order = favoriteTiles.map(\.id)
+        let shown = front?.id == id
         endLends([id], in: source)
         let place = { (list: inout TabList) in
             list.place(tab, pinned: true)
@@ -662,9 +662,9 @@ extension BrowserWindow {
         _ = source.release(id)
         if shown {
             showTab(current?.list.active)
-            app.refreshExtensions()
+            refreshExtensions()
         }
-        app.refreshSidebar()
+        refreshSidebar()
         showMoved(tab.url, to: space)
         app.scheduleSave()
     }
@@ -693,8 +693,8 @@ extension BrowserWindow {
     // A title that landed during the edit was held back from the row, so the row refreshes even after Escape.
     func renameTab(_ id: String, to name: String?, byKey: Bool) {
         if let name { current?.rename(id, to: name) }
-        app.refreshSidebar()
-        if byKey { app.focusPage() }
+        refreshSidebar()
+        if byKey { focusPage() }
     }
 
     func newFolder(in parent: String?, at index: Int) {
@@ -712,18 +712,18 @@ extension BrowserWindow {
 
     func setFolderColor(_ id: String, _ hex: String?) {
         current?.setFolderColor(id, hex)
-        app.refreshSidebar()
+        refreshSidebar()
     }
 
     func setFolderIcon(_ id: String, _ text: String?) {
         current?.setFolderIcon(id, text)
-        app.refreshSidebar()
+        refreshSidebar()
     }
 
     func askFolderIcon(_ id: String) {
         guard let folder = current?.list.folder(id) else { return }
         let tint = folder.color.flatMap(SpaceColor.parse) ?? .secondaryLabelColor
-        app.showAsk(Ask(title: "Icon for \(folder.name)",
+        showAsk(Ask(title: "Icon for \(folder.name)",
                     message: "Pick an icon, or type an emoji or a letter. Control Command Space opens the emoji picker, and an empty field brings back the folder icon.",
                     field: .init(text: folder.icon ?? ""), confirm: "OK", icons: .init(tint: tint, picked: folder.icon))) { [weak self] text in
             guard let text else { return }
@@ -733,8 +733,8 @@ extension BrowserWindow {
 
     func renameFolder(_ id: String, to name: String?, byKey: Bool) {
         if let name { current?.renameFolder(id, to: name) }
-        app.refreshSidebar()
-        if byKey { app.focusPage() }
+        refreshSidebar()
+        if byKey { focusPage() }
     }
 
     // A tile's copy joins the favorite's own Space, so Hush goes there when that isn't the Space in front.

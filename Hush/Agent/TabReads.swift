@@ -17,7 +17,7 @@ extension AppController {
             let list = sidebarList(space)
             count += list.pinned.count + list.open.count + list.archived.count
             let names = Names(lends: lendNames(spaceTabs[space.id]), shorts: ShortIDs.make(list.itemIDs), caller: args["run"]?.string)
-            listed.append(["id": JSON(space.id), "name": JSON(space.name), "current": JSON(current?.space.id == space.id),
+            listed.append(["id": JSON(space.id), "name": JSON(space.name), "current": JSON(main.current?.space.id == space.id),
                            "shown": JSON(list.active), "favorites": .array(list.favorites.map { tabRow($0, names) }),
                            "pinned": .array(list.shelf.map { pinnedNode($0, names) }),
                            "open": .array(list.open.map { tabRow($0, names) }), "archived": .array(list.archived.map { tabRow($0, names) })])

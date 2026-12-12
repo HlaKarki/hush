@@ -6,15 +6,15 @@ extension AppController {
     // A chat outlives a launch, so its tab can sit in a Space that hasn't opened yet, whose tabs tabs.json still lists.
     func originSpace(_ run: ClaudeRuns.Run) -> String? {
         guard let origin = run.origin else { return nil }
-        if tabList(of: origin.space)?.tab(origin.tab) != nil { return origin.space }
-        return spaces.list.first { tabList(of: $0.id)?.tab(origin.tab) != nil }?.id
+        if main.tabList(of: origin.space)?.tab(origin.tab) != nil { return origin.space }
+        return spaces.list.first { main.tabList(of: $0.id)?.tab(origin.tab) != nil }?.id
     }
 
     // A chat asked with no tab shown has no tab to lose.
     func originOpen(_ run: ClaudeRuns.Run) -> Bool { run.origin == nil || originSpace(run) != nil }
 
     // A chat whose tab closed can still go on while a page shows, since the reply goes there.
-    func canFollowUp(_ run: ClaudeRuns.Run) -> Bool { runs.canFollowUp(run.name) && (originOpen(run) || page != nil) }
+    func canFollowUp(_ run: ClaudeRuns.Run) -> Bool { runs.canFollowUp(run.name) && (originOpen(run) || main.page != nil) }
 
     // A Space the user hasn't opened this launch has no browser to lend a page from.
     func originLoaded(_ run: ClaudeRuns.Run) -> Bool {
@@ -24,13 +24,13 @@ extension AppController {
     // The tab shows in place for its own Space and for a favorite, and a tab in any other Space waits for Show Tab.
     func showsInPlace(_ run: ClaudeRuns.Run) -> Bool {
         guard let origin = run.origin, let space = originSpace(run) else { return false }
-        return space == current?.space.id || favoriteHome(origin.tab) != nil
+        return space == main.current?.space.id || main.favoriteHome(origin.tab) != nil
     }
 
     func originNote(_ run: ClaudeRuns.Run) -> OriginNote? {
         guard let origin = run.origin, origin.tab != shownTab else { return nil }
         guard let space = originSpace(run) else {
-            let reply = runs.canFollowUp(run.name) ? shownTab.flatMap { front?.tabs.list.tab($0)?.label } : nil
+            let reply = runs.canFollowUp(run.name) ? shownTab.flatMap { main.front?.tabs.list.tab($0)?.label } : nil
             return .closed(replyTo: reply, reopen: spaceTabs[origin.space]?.canReopen(origin.tab) == true)
         }
         return .elsewhere(space: spaces.find(space)?.name ?? origin.space)
@@ -38,7 +38,7 @@ extension AppController {
 
     func showOrigin(_ run: ClaudeRuns.Run) async {
         guard let origin = run.origin, let space = originSpace(run) else { return }
-        if spaceTabs[space] === front?.tabs, front?.id == origin.tab, page != nil { return }
+        if spaceTabs[space] === main.front?.tabs, main.front?.id == origin.tab, main.page != nil { return }
         await main.showTab(origin.tab, in: space)
     }
 
@@ -47,7 +47,7 @@ extension AppController {
         guard let origin = run.origin else { return (nil, false) }
         guard let tabs = originSpace(run).flatMap({ spaceTabs[$0] }), let page = tabs.page(for: origin.tab) else { return nil }
         if page.asleep { page.wake() }
-        if !shownPanes.contains(where: { $0 === page }) { tabSleep.hidden(page) }
+        if !main.shownPanes.contains(where: { $0 === page }) { tabSleep.hidden(page) }
         let lent = agents.lends.lend(forTab: origin.tab) == nil
         return (agents.lends.lend(page, tab: origin.tab, space: tabs.space.id, quiet: true), lent)
     }
@@ -77,7 +77,7 @@ extension AppController {
         let commits = page.commits
         if page.asleep {
             page.wakeUnseen()
-            if !shownPanes.contains(where: { $0 === page }) { tabSleep.hidden(page) }
+            if !main.shownPanes.contains(where: { $0 === page }) { tabSleep.hidden(page) }
             readWoke.add(page)
             Log.line("\(lend.name) wakes its tab for a read")
         }
@@ -132,7 +132,7 @@ extension AppController {
 
     // The shown tab goes along read-only, so Claude can read what the user is looking at. lent says this turn made the lend.
     func lendShown() -> (lend: String?, lent: Bool) {
-        guard let front, let page = front.tabs.pages[front.id] else { return (nil, false) }
+        guard let front = main.front, let page = front.tabs.pages[front.id] else { return (nil, false) }
         let lent = agents.lends.lend(forTab: front.id) == nil
         return (agents.lends.lend(page, tab: front.id, space: front.tabs.space.id, quiet: true), lent)
     }

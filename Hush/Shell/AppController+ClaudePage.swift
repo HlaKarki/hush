@@ -7,7 +7,7 @@ extension AppController {
 
     // Reload, Back and Forward change the agent's page under it, so the user takes the task over first, like a click.
     func inClaudeCard(_ act: (HushPage) -> Void) -> Bool {
-        guard let name = claudeTask, let task = agents.live[name], let shown = task.window.shown else { return false }
+        guard let name = main.claudeTask, let task = agents.live[name], let shown = task.window.shown else { return false }
         agents.touch(task)
         act(shown)
         return true
@@ -22,7 +22,7 @@ extension AppController {
 
     // Cmd+L and Cmd+T are about the user's own browsing, so Claude's page goes back to its tab first.
     func endPeek() {
-        guard claudeTask != nil else { return }
+        guard main.claudeTask != nil else { return }
         leaveClaudePage()
     }
 

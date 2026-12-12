@@ -41,4 +41,24 @@ extension AppController {
     @objc func toggleLend(_ sender: Any?) { acting.toggleLend(sender) }
     @objc func nextTab(_ sender: Any?) { acting.nextTab(sender) }
     @objc func clearOpenTabs(_ sender: Any?) { acting.clearOpenTabs(sender) }
+    @objc func nextSpace(_ sender: Any?) { acting.nextSpace(sender) }
+    @objc func previousSpace(_ sender: Any?) { acting.previousSpace(sender) }
+    @objc func editSpaceSites(_ sender: Any?) { acting.editSpaceSites(sender) }
+    @objc func newSpace(_ sender: Any?) { acting.newSpace(sender) }
+    @objc func deleteSpace(_ sender: Any?) { acting.deleteSpace(sender) }
+    @objc func moveSpaceLeft(_ sender: Any?) { acting.moveSpaceLeft(sender) }
+    @objc func moveSpaceRight(_ sender: Any?) { acting.moveSpaceRight(sender) }
+    @objc func selectSpace(_ sender: NSMenuItem) { acting.selectSpace(sender) }
+    @objc func printPage(_ sender: Any?) { acting.printPage(sender) }
+    @objc func savePage(_ sender: Any?) { acting.savePage(sender) }
+    @objc func copyURL(_ sender: Any?) { acting.copyURL(sender) }
+    @objc func copyMarkdownURL(_ sender: Any?) { acting.copyMarkdownURL(sender) }
+    @objc func zoomIn(_ sender: Any?) { acting.zoomIn(sender) }
+    @objc func zoomOut(_ sender: Any?) { acting.zoomOut(sender) }
+    @objc func actualSize(_ sender: Any?) { acting.actualSize(sender) }
+    @objc func manageExtensions(_ sender: Any?) { acting.manageExtensions(sender) }
+    @objc func showHistory(_ sender: Any?) { acting.showHistory(sender) }
+    @objc func deleteBrowsingData(_ sender: Any?) { acting.deleteBrowsingData(sender) }
+    @objc func openLocation(_ sender: Any?) { acting.openLocation(sender) }
+    @objc func newTab(_ sender: Any?) { acting.newTab(sender) }
 }

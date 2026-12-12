@@ -140,9 +140,10 @@ final class HushEngine: NSObject {
     }
 
     // WebKit loads the pop-up's request into the page once createWebView returns, so the shell hears of the window a turn later.
-    func openPopup(_ profile: HushProfile, configuration: WKWebViewConfiguration, size: NSSize?) -> HushPage {
+    func openPopup(_ profile: HushProfile, configuration: WKWebViewConfiguration, size: NSSize?, opener: HushBrowser? = nil) -> HushPage {
         popupsMade += 1
         let browser = HushBrowser(engine: self, windowID: "hush-popup-\(popupsMade)", profile: profile, popup: true, size: size)
+        browser.opener = opener
         browsers.append(browser)
         profile.extensions.opened(browser)
         let page = browser.makePage(on: configuration)

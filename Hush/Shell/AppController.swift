@@ -58,6 +58,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     var stateWindow: BrowserWindow?
     var subject: BrowserWindow { stateWindow ?? main }
     weak var lastKeyed: BrowserWindow?
+    weak var lastPrivate: BrowserWindow?
     // A sheet on a window, such as a file chooser, takes key while it shows, so the sheet's parent counts too.
     var browser: BrowserWindow? {
         let key = NSApp.keyWindow
@@ -801,7 +802,9 @@ extension AppController: HushEngineDelegate {
         let owner = acting
         let shown = (owner.guest?.tabs ?? owner.current).flatMap { $0.browser.profile === browser.profile ? $0.space.id : nil }
         popup.space = shown ?? everySpaceTabs.first { $0.browser.profile === browser.profile }?.space.id
-        popup.home = (owner.guest?.tabs ?? owner.current).flatMap { $0.browser.profile === browser.profile ? $0.browser : nil }
+        // Private windows share a profile, so the opener's own browser is the only reliable home.
+        popup.home = browser.opener.flatMap { opener in everySpaceTabs.first { $0.browser === opener }?.browser }
+            ?? (owner.guest?.tabs ?? owner.current).flatMap { $0.browser.profile === browser.profile ? $0.browser : nil }
             ?? everySpaceTabs.first { $0.browser.profile === browser.profile }?.browser
         popups.append(popup)
     }

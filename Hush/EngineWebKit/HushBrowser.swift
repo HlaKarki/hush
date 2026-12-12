@@ -31,6 +31,7 @@ final class HushBrowser: NSObject {
     private var closedPages: [(session: Int, state: PageState)] = []
 
     let isPopup: Bool
+    weak var opener: HushBrowser?
     // A pop-up's size from its window.open features, which the shell gives its window.
     let initialFrame: NSRect?
 
@@ -118,7 +119,7 @@ final class HushBrowser: NSObject {
         }
         page.makePopup = { [weak self] conf, size in
             guard let self else { return nil }
-            return engine.openPopup(profile, configuration: conf, size: size)
+            return engine.openPopup(profile, configuration: conf, size: size, opener: self)
         }
         page.browser = self
         pages.append(page)

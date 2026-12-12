@@ -550,378 +550,18 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func openWindow() {
         NSApp.mainMenu = MainMenu.build(spaces: spaces.list, history: self)
-        let win = makeWindow()
-        let field = makeAddressField()
-        let toolbar = ToolbarView(addressField: field)
-        toolbar.onHistoryMenu = { [weak self] forward in self?.historyMenu(forward: forward) }
-        let sidebar = SidebarView()
-        sidebar.actions = self
-        let root = ShellView(sidebar: sidebar, toolbar: toolbar)
-        root.onPointer = { [weak self] point in self?.sidebarPointer(point) }
-        root.onDockMoved = { [weak self] in
-            guard let bar = self?.commandBar, !bar.isHidden else { return }
-            bar.needsLayout = true
-        }
-        root.onSidebarResized = { [weak self] width in self?.sidebarResized(width) }
-        if let width = tabsFile.sidebarWidth { root.resizeSidebar(CGFloat(width)) }
-        let bar = makeCommandBar(root: root)
-        let panel = makeAnswerCard(root: root)
-        let note = makeOverlays(root: root, win: win)
-        makeStage(root: root, win: win, note: note)
-        root.addSubview(panel.slot)
-        // Hush's own questions cover the whole window, so the ask goes on last and sits over the command bar.
-        let asks = AppAsk(window: win)
-        asks.onAnswered = { [weak self] in self?.focusPage() }
-        appAsk = asks
-        for overlay in [bar, asks.view] as [NSView] {
-            root.addSubview(overlay)
-            overlay.pin(to: root)
-        }
-        commandBar = bar
-        tintPanels(root.tint)
-        root.onTint = { [weak self] tint, blend in self?.tintPanels(tint, blend: blend) }
-        bar.toast = toast
-        // Undo can bring a tab back while the bar shows over the empty card, so the bar closes before the toast acts.
-        toast?.willAct = { [weak self] in self?.closeCommandBar() }
-        cardLater = panel
-        win.contentView = root
-        shell = root
-        window = win
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didMoveNotification, NSWindow.didResizeNotification] {
-            NotificationCenter.default.addObserver(forName: name, object: win, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated { self?.settleFront() }
-            }
-        }
-        // Chats come back from the last launch, so the button knows which of them needs the user before any of them changes.
-        refreshAskButton()
-        wireWindowEvents(win: win, root: root, bar: bar)
-        wireExtensionBar(toolbar)
-        showAtLaunch(win, focus: sidebar)
+        installAppHooks()
+        main.build()
+        updater = Updater(dir: supportDir.appending(path: "update"), bundle: Bundle.main.bundleURL, testing: testing, hooks: .init(
+            busy: { [weak self] in self?.updateBusy() ?? [] },
+            typedAgo: { [weak self] in self?.typedAgo() },
+            quit: { NSApp.terminate(nil) },
+            toast: { [weak self] text in self?.toast?.show(text, .done) },
+            changed: { [weak self] in self?.showUpdateItem() }))
+        updater.start()
     }
 
-    private func makeWindow() -> HushWindow {
-        let win = HushWindow(
-            contentRect: Self.firstFrame,
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        win.title = "Hush"
-        win.titleVisibility = .hidden
-        win.titlebarAppearsTransparent = true
-        win.minSize = NSSize(width: 640, height: 420)
-        win.isReleasedWhenClosed = false
-        lights = WindowLights(window: win, row: ToolbarView.height / 2)
-        win.center()
-        if let saved = tabsFile.window,
-           let frame = WindowPlacement.frame(saved: saved.rect, screens: NSScreen.screens.map(\.visibleFrame), minimum: win.minSize) {
-            win.setFrame(frame, display: false)
-        }
-        return win
-    }
-
-    private func makeAddressField() -> AddressField {
-        let field = AddressField(string: "")
-        field.onFocus = { [weak self] in self?.editAddress() }
-        syncedAddress = field.stringValue
-        field.placeholderString = "Search or enter address"
-        field.target = self
-        field.action = #selector(addressEntered(_:))
-        field.delegate = self
-        // A text field also fires its action when editing ends, so clicking into the page would reload it.
-        field.cell?.sendsActionOnEndEditing = false
-        addressField = field
-        return field
-    }
-
-    private func makeCommandBar(root: ShellView) -> CommandBar {
-        let bar = CommandBar()
-        bar.isHidden = true
-        bar.pageCard = root.card
-        bar.onText = { [weak self] text, preventInline in self?.suggest(text, preventInline: preventInline) }
-        bar.onChoose = { [weak self] row, text in self?.choose(row, typed: text) }
-        bar.onClose = { [weak self] in self?.closeCommandBar() }
-        bar.onTile = { [weak self] id in
-            self?.closeCommandBar()
-            self?.pick(id)
-        }
-        bar.onRemove = { [weak self] row in self?.removeSuggestion(row) }
-        bar.loadIcon = { [weak self] row, done in self?.commandIcon(row, done) }
-        bar.siteFor = { [weak self] keyword in self?.barSites.first { $0.keyword == keyword } }
-        bar.actionsFor = { [weak self] row in self?.barActions(row) ?? [] }
-        bar.onAction = { [weak self] kind, row in self?.barAction(kind, row) }
-        bar.onBlocked = { [weak self] reason in self?.toast?.show(reason, .note) }
-        return bar
-    }
-
-    private func makeAnswerCard(root: ShellView) -> Later<AnswerCard> {
-        return Later<AnswerCard>({ [weak self] in
-            let card = AnswerCard()
-            card.onSend = { [weak self, weak card] text in
-                guard let self, let card else { return }
-                if let name = card.run { followUp(name, text: text) } else { startChat(text) }
-                keepPanels()
-            }
-            card.onDraft = { [weak self] in self?.keepPanels() }
-            card.onAddTab = { [weak self] in self?.addChatTab() }
-            card.chipRow.onRemove = { [weak self] id in self?.removeFromChat(id) }
-            card.onLink = { [weak self] url in self?.openFromAnswer(url) }
-            card.onPickModel = { [weak self, weak card] model in
-                guard let self else { return }
-                if let name = card?.run { return runs.pick(model: model, for: name) }
-                runs.pickForNewChats(model: model)
-                refreshPanel()
-            }
-            card.onPickEffort = { [weak self, weak card] effort in
-                guard let self else { return }
-                if let name = card?.run { return runs.pick(effort: effort, for: name) }
-                runs.pickForNewChats(effort: effort)
-                refreshPanel()
-            }
-            card.onClose = { [weak self] in self?.closeAnswer() }
-            card.onAskAnswer = { [weak self] allowed in self?.answerAsk(allowed) }
-            card.onNewChat = { [weak self] in self?.newChat() }
-            card.onHistory = { [weak self] in self?.toggleHistory() }
-            card.onHistoryClose = { [weak self] in self?.closeHistory() }
-            card.onClearChats = { [weak self] in self?.clearChats() }
-            card.onOpenChat = { [weak self] name in self?.agentClicked(name, fromHistory: true) }
-            card.onLeave = { [weak self] in self?.leavePanel() }
-            card.onStop = { [weak self, weak card] in
-                guard let name = card?.run else { return }
-                self?.runs.stop(name)
-            }
-            card.onRetry = { [weak self, weak card] in
-                guard let name = card?.run else { return }
-                self?.retry(name)
-            }
-            card.onShowPage = { [weak self, weak card] in
-                guard let self, let name = card?.run, let task = agentTask(name) else { return }
-                showClaudePage(task: task)
-            }
-            card.onNeedsDone = { [weak self, weak card] in
-                guard let self, let name = card?.run, let task = runs.tasks(of: name).first(where: { $0.ask != nil }) else { return }
-                agents.answer(task, yes: true)
-            }
-            card.onNeedsCancel = { [weak self, weak card] in
-                guard let self, let name = card?.run, let task = runs.tasks(of: name).first(where: { $0.ask != nil }) else { return }
-                agents.answer(task, yes: false)
-            }
-            card.onOriginNote = { [weak self, weak card] in
-                guard let self, let name = card?.run, let note = card?.originNote.shown else { return }
-                switch note {
-                case .closed: reopenOrigin(name)
-                case .elsewhere: showChatTab(name)
-                }
-            }
-            card.onNeedsShowPage = { [weak self, weak card] in
-                guard let self, let name = card?.run, let task = runs.tasks(of: name).first(where: { $0.ask != nil }) else { return }
-                showClaudePage(task: task.record.name)
-            }
-            card.panel.spaceTint = self?.shell?.tint
-            return card
-        }, placed: { [weak root] card in root?.dock(card) })
-    }
-
-    private func makeOverlays(root: ShellView, win: HushWindow) -> Toast {
-        let overCard = { [weak card = root.card] (view: NSView) in
-            if let card { view.pin(to: card) }
-        }
-        let peek = Later<LinkPeekView>({ [weak self] in
-            let peek = LinkPeekView()
-            peek.layer?.cornerRadius = 10
-            peek.onClose = { [weak self] in self?.closePeek("click", fade: true) }
-            peek.onExpand = { [weak self] in self?.movePeek(grow: true) }
-            return peek
-        }, placed: overCard)
-        root.addSubview(peek.slot)
-        peekLater = peek
-        // A page can ask something while the user reads the recording, so the recording goes in under the dialog.
-        let recording = Later<RecordingView>({ [weak self] in
-            let recording = RecordingView()
-            recording.onClose = { [weak self] in self?.closeRecording() }
-            return recording
-        }, placed: overCard)
-        root.addSubview(recording.slot)
-        recordingLater = recording
-        // The dialog covers the Peek too, so a Peek's page asks over it.
-        let dialogs = CardDialog(window: win)
-        root.addSubview(dialogs.view)
-        dialogs.view.pin(to: root.card)
-        dialogs.onAnswered = { [weak self] in self?.focusPage() }
-        dialogs.keyboardTaken = { [weak self] in self?.appAsk?.showing != nil }
-        cardDialog = dialogs
-        let find = Later<FindBar>({ [weak self] in
-            let find = FindBar()
-            find.isHidden = true
-            find.onSearch = { [weak self] text, forward in self?.find(text, forward: forward) }
-            find.onClose = { [weak self] in self?.closeFind(focusPage: true) }
-            return find
-        }, placed: { [weak card = root.card] find in
-            guard let card else { return }
-            find.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                find.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
-                find.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
-                find.widthAnchor.constraint(equalToConstant: 340),
-                find.heightAnchor.constraint(equalToConstant: 38),
-            ])
-        })
-        root.addSubview(find.slot)
-        findLater = find
-        let prompt = PermissionPrompt()
-        prompt.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(prompt)
-        let promptTop = prompt.topAnchor.constraint(equalTo: root.card.topAnchor, constant: PromptPlacement.margin)
-        let promptLeading = prompt.leadingAnchor.constraint(equalTo: root.card.leadingAnchor, constant: PromptPlacement.margin)
-        let promptRight = prompt.trailingAnchor.constraint(lessThanOrEqualTo: root.card.trailingAnchor, constant: -PromptPlacement.margin)
-        let promptBottom = prompt.bottomAnchor.constraint(lessThanOrEqualTo: root.card.bottomAnchor, constant: -PromptPlacement.margin)
-        // A window made smaller pulls a prompt beside a click back inside the card, and none of the four may size the card.
-        for edge in [promptRight, promptBottom] { edge.priority = NSLayoutConstraint.Priority(745) }
-        for place in [promptTop, promptLeading] { place.priority = NSLayoutConstraint.Priority(740) }
-        NSLayoutConstraint.activate([promptTop, promptLeading, promptRight, promptBottom, prompt.widthAnchor.constraint(equalToConstant: 300)])
-        prompt.onPlace = { [weak self, weak prompt, weak card = root.card] asking in
-            guard let self, let prompt, let card else { return }
-            var click: CGPoint?
-            if let asking, let last = self.pageClick, last.page === asking, ProcessInfo.processInfo.systemUptime - last.at <= 5 {
-                let point = card.convert(last.point, from: nil)
-                click = CGPoint(x: point.x, y: card.isFlipped ? point.y : card.bounds.height - point.y)
-            }
-            prompt.layoutSubtreeIfNeeded()
-            let origin = PromptPlacement.origin(card: card.bounds.size, prompt: prompt.fittingSize, click: click)
-            promptLeading.constant = origin.x
-            promptTop.constant = origin.y
-        }
-        prompt.onClaudeAnswer = { [weak self] allowed in self?.answerAsk(allowed) }
-        permissionPrompt = prompt
-        let note = Toast()
-        note.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(note)
-        let noteTop = note.topAnchor.constraint(equalTo: root.card.topAnchor, constant: ToastPlacement.margin)
-        NSLayoutConstraint.activate([
-            note.centerXAnchor.constraint(equalTo: root.card.centerXAnchor),
-            note.widthAnchor.constraint(lessThanOrEqualTo: root.card.widthAnchor, constant: -32),
-            noteTop,
-            note.heightAnchor.constraint(equalToConstant: 32),
-        ])
-        note.top = noteTop
-        note.drop = { [weak self, weak card = root.card] size in
-            guard let self, let card else { return ToastPlacement.margin }
-            return Toast.top(size, in: card, under: [permissionPrompt, findBar, stage?.hangPrompt.made, cardDialog?.view.shownPanel])
-        }
-        prompt.onShown = { [weak note] in note?.settle() }
-        dialogs.view.onShown = { [weak note] in note?.settle() }
-        toast = note
-        let empty = Later<EmptyCard>({ [weak self] in
-            let empty = EmptyCard()
-            empty.onNewTab = { [weak self] in self?.newTab(nil) }
-            empty.onTile = { [weak self] id in self?.pick(id) }
-            empty.onRecent = { [weak self] page in page.kind == .closed ? self?.reopen(page.id) : self?.unarchive(page.id) }
-            empty.pageIcon = { [weak self] url, done in self?.pageIcon(url, done) }
-            return empty
-        }, placed: { [weak card = root.card] empty in
-            guard let card else { return }
-            empty.translatesAutoresizingMaskIntoConstraints = false
-            // The lists change under the field, so the field keeps a fixed height on the card and gives way only in a short window.
-            let above = NSLayoutGuide()
-            card.addLayoutGuide(above)
-            let resting = empty.topAnchor.constraint(equalTo: above.bottomAnchor)
-            // The clamps stay active while the card hides, so they sit under the window's own size or they would hold a short window tall.
-            resting.priority = NSLayoutConstraint.Priority(480)
-            let clear = empty.bottomAnchor.constraint(lessThanOrEqualTo: card.bottomAnchor, constant: -24)
-            clear.priority = NSLayoutConstraint.Priority(490)
-            NSLayoutConstraint.activate([
-                above.topAnchor.constraint(equalTo: card.topAnchor),
-                above.heightAnchor.constraint(equalTo: card.heightAnchor, multiplier: 0.28),
-                resting,
-                clear,
-                empty.topAnchor.constraint(greaterThanOrEqualTo: card.topAnchor, constant: 24),
-                empty.centerXAnchor.constraint(equalTo: card.centerXAnchor),
-            ])
-        })
-        root.addSubview(empty.slot)
-        emptyLater = empty
-        let list = TabSwitcherView()
-        list.attach(to: root, over: root.card)
-        list.onPick = { [weak self] id in self?.endSwitch(commit: true, choice: id) }
-        switcherView = list
-        let drop = SplitDropView()
-        root.addSubview(drop)
-        splitDropView = drop
-        return note
-    }
-
-    private func makeStage(root: ShellView, win: HushWindow, note: Toast) {
-        stage = PageStage(card: root.card, window: win)
-        stage?.onClaudeEnded = { [weak self] in
-            MainActor.assumeIsolated { self?.claudePageEnded() }
-        }
-        stage?.onFocusBack = { [weak self] in self?.focusPage() }
-        stage?.claudeBar.onBack = { [weak self] in self?.leaveClaudePage() }
-        stage?.claudeBar.onPause = { [weak self] in self?.claudePause() }
-        stage?.claudeBar.onDone = { [weak self] in self?.claudeAnswer(yes: true) }
-        stage?.claudeBar.onCancel = { [weak self] in self?.claudeAnswer(yes: false) }
-        stage?.claudeBar.onReject = { [weak self] in self?.claudeAnswer(yes: false) }
-        stage?.claudeBar.onPick = { [weak self] index in self?.claudePick(index) }
-        stage?.claudeBar.onPickerOpen = { [weak self] in self?.refreshClaudePage() }
-        let full = FullScreenMode(shell: root, window: win, toast: note, testing: testing)
-        full.isShown = { [weak self] in self?.page === $0 }
-        full.onEnter = { [weak self] in self?.extensionPopups?.close("full screen") }
-        full.onSolo = { [weak self] page in self?.stage?.solo = page }
-        fullScreen = full
-    }
-
-    private func wireWindowEvents(win: HushWindow, root: ShellView, bar: CommandBar) {
-        let popups = ExtensionPopups(root: root, window: win)
-        popups.below = bar
-        popups.focusPage = { [weak self] in self?.focusPage() }
-        extensionPopups = popups
-        win.onKeyEquivalent = { [weak self] event in
-            guard let self else { return false }
-            if quitKey(event, toast: toast) { return true }
-            // The ask covers the command bar, so the bar's keys wait until the ask is answered.
-            if let appAsk, appAsk.showing != nil { return appAsk.keyEquivalent(event) }
-            return commandBar?.keyEquivalent(event) == true
-        }
-        win.onScroll = { [weak self] event in self?.shell?.sidebar.claimTracked(event) == true }
-        win.onMouseDown = { [weak self, weak popups] event in
-            if let self, historyShown, !historyTakes(event) { closeHistory(focus: false) }
-            self?.shell?.sidebar.clickEndsRename(event)
-            if let sidebar = self?.shell?.sidebar, sidebar.downloadsShown, !sidebar.downloadsTake(event.locationInWindow) {
-                sidebar.showDownloads(false)
-            }
-            popups?.mouseDown(event)
-            self?.paneClicked(event)
-            self?.pageTouched(event)
-        }
-        win.onKeyDown = { [weak self] event in self?.pageTouched(event) }
-        win.inTitleRow = { [weak self, weak win] point in
-            guard let shell = self?.shell, let win, let content = win.contentView,
-                  !shell.toolbar.isHidden, !win.styleMask.contains(.fullScreen),
-                  point.y >= content.bounds.height - ToolbarView.height,
-                  let hit = content.hitTest(point) else { return false }
-            return hit.mouseDownCanMoveWindow && !hit.isDescendant(of: shell.card) && !hit.isDescendant(of: shell.toolbar.pill)
-        }
-        // Ctrl is still down while the switcher shows, so its Escape comes with flags.
-        win.onEscape = { [weak self, weak popups] flags in
-            if flags.isEmpty, self?.appAsk?.escape() == true { return true }
-            if self?.switcher != nil {
-                self?.endSwitch(commit: false)
-                return true
-            }
-            if flags.isEmpty, self?.historyShown == true {
-                self?.closeHistory()
-                return true
-            }
-            if flags.isEmpty, self?.shell?.sidebar.downloadsShown == true {
-                self?.shell?.sidebar.showDownloads(false)
-                return true
-            }
-            if flags.isEmpty, self?.panelFocused == true {
-                self?.leavePanel()
-                return true
-            }
-            return flags.isEmpty && popups?.escape() == true
-        }
+    private func installAppHooks() {
         (NSApp as? HushApplication)?.onAction = { [weak self] action in
             self?.usage.record(action)
             Tracer.note(.command(NSStringFromSelector(action)))
@@ -938,46 +578,6 @@ final class AppController: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.endSwitch(commit: false) }
         }
-    }
-
-    private func wireExtensionBar(_ toolbar: ToolbarView) {
-        let extensions = toolbar.extensionBar
-        extensions.onRun = { [weak self] id, anchor in
-            guard let self, let browser = self.shownBrowser else { return }
-            self.extensionPopups?.run(id, from: anchor, in: browser)
-        }
-        extensions.onUnpin = { [weak self] id in self?.shownBrowser?.unpin(id) }
-        extensions.onManage = { [weak self] id in self?.openInNewTab(id.map { "\(HushEngine.extensionsPage)/?id=\($0)" } ?? HushEngine.extensionsPage) }
-        extensions.isShared = { [weak self] id in self?.shareable(id)?.shared }
-        extensions.onShare = { [weak self] id in self?.toggleShare(id) }
-    }
-
-    private func showAtLaunch(_ win: HushWindow, focus sidebar: SidebarView) {
-        // AppKit hands a new window's focus to its first text field and builds the field editor for it, so the sidebar holds focus until a page or a field takes it.
-        win.makeFirstResponder(sidebar)
-        if testing {
-            win.placeOffscreen = true
-            win.setFrameOrigin(NSPoint(x: -20000, y: 0))
-            win.orderFrontRegardless()
-            actAsKey(win)
-        } else if options.afterUpdate == .hidden {
-            Log.line("opened hidden after an update")
-            if !NSApp.isHidden { NSApp.hide(nil) }
-            win.orderFront(nil)
-        } else if options.afterUpdate == .background {
-            Log.line("opened behind the front app after an update")
-            win.orderFront(nil)
-        } else {
-            win.makeKeyAndOrderFront(nil)
-            NSApp.activate()
-        }
-        updater = Updater(dir: supportDir.appending(path: "update"), bundle: Bundle.main.bundleURL, testing: testing, hooks: .init(
-            busy: { [weak self] in self?.updateBusy() ?? [] },
-            typedAgo: { [weak self] in self?.typedAgo() },
-            quit: { NSApp.terminate(nil) },
-            toast: { [weak self] text in self?.toast?.show(text, .done) },
-            changed: { [weak self] in self?.showUpdateItem() }))
-        updater.start()
     }
 
     // MARK: Updates
@@ -1044,7 +644,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     var shownBrowser: HushBrowser? { (guest?.tabs ?? current)?.browser }
 
     // Extensions and the engine's own asks go by the browser the engine calls focused, so that is the shown Space's while the main window is key.
-    private func settleFront() {
+    func settleFront() {
         frontLater?.cancel()
         frontLater = nil
         guard let window else { return }
@@ -1173,7 +773,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     // The read-only address over Claude's page shows that page's URL, so Return there must not load it into the tab underneath.
-    @objc private func addressEntered(_ sender: NSTextField) {
+    @objc func addressEntered(_ sender: NSTextField) {
         guard sender.isEditable, let url = AddressInput.resolve(sender.stringValue), current != nil else { return }
         if page == nil {
             Task { await openURL(url) }
@@ -1298,7 +898,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     // Claude's page keeps the field read only, so a click there selects the whole URL for a copy and typing changes nothing.
-    private func editAddress() {
+    func editAddress() {
         guard let field = addressField, let url = displayPage?.address, field.stringValue == syncedAddress else { return }
         field.stringValue = AddressInput.full(url)
         syncedAddress = field.stringValue

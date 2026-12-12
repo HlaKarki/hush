@@ -97,6 +97,9 @@ test("the command bar opens in the private window, and a new tab link becomes a 
   await w.key("t", "cmd");
   let s = await hush.waitFor("the private command bar", s => s.windows[win].commandBar.shown && s.windows[win].commandBar.inField);
   expect(s.windows[0].commandBar.shown).toBe(false);
+  await w.type("quillask words");
+  await hush.waitFor("the typed row", s => s.windows[win].commandBar.rows.some((r: any) => r.title === "quillask words"));
+  expect(s.windows[win].commandBar.rows.filter((r: any) => r.kind === "ask" || r.kind === "script")).toEqual([]);
   await w.capture("private-command-bar");
   await w.key("escape");
   await hush.waitFor("the bar gone", s => !s.windows[win].commandBar.shown);
@@ -186,6 +189,10 @@ test("a private window's load, alert, pop-up, download and self-close log no hos
   const shown = (await hush.state()).windows[win].downloads;
   expect(shown.map((r: any) => r.name)).toContain("quillmark-private.txt");
   expect((await hush.state()).downloads.rows.map((r: any) => r.name)).not.toContain("quillmark-private.txt");
+  await hush.window(win).key("2", "cmd", "shift");
+  await hush.waitFor("capture on in the private window", () => hush.log().includes("capture on for a private page"));
+  await hush.window(win).key("2", "cmd", "shift");
+  await hush.waitFor("capture off in the private window", () => hush.log().includes("capture off for a private page"));
   await closeWindow(win);
   const privately = lines();
   const pageLines = privately.filter(l => !l.includes(" hostmap: "));

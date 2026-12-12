@@ -97,7 +97,7 @@ extension AppController {
                 if request.args["window"]?.string == "pip" { result = try capturePiP(to: path) }
                 else if request.args["window"]?.string == "little" { result = try await captureLittle(try debugLittleWindow(), to: path) }
                 else if request.args["window"]?.string == "popup" { result = try await capturePopup(try debugPopupWindow(), to: path) }
-                else { result = try await captureWindow(to: path) }
+                else { result = try await captureWindow(to: path, of: try debugBrowserWindow(request.args)) }
             case "debug.claudePage":
                 if request.args["close"]?.bool == true {
                     main.leaveClaudePage()
@@ -601,11 +601,19 @@ extension AppController {
         return popup
     }
 
+    // window: 0 is the main window and each later number is the next private window, as debug.state's windows lists them.
+    func debugBrowserWindow(_ args: [String: JSON]) throws -> BrowserWindow? {
+        guard let index = args["window"]?.number else { return nil }
+        guard let at = Int(exactly: index), windows.indices.contains(at) else { throw ControlFailure("no_window", "no window \(index)") }
+        return windows[at]
+    }
+
     func debugOwnWindow(_ args: [String: JSON]) throws -> HushWindow? {
+        if let shell = try debugBrowserWindow(args) { return shell.window as? HushWindow }
         switch args["window"]?.string {
-        case "little": try debugLittleWindow().window
-        case "popup": try debugPopupWindow().window
-        default: nil
+        case "little": return try debugLittleWindow().window
+        case "popup": return try debugPopupWindow().window
+        default: return nil
         }
     }
 }

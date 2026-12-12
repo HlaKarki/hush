@@ -160,7 +160,8 @@ struct ShellCanvas {
 extension AppController {
     // Window-server captures fail while the screen is locked or the window is offscreen, so Hush draws its own:
     // AppKit renders the shell, and the engine's snapshot fills the page area AppKit can't see.
-    func captureWindow(to path: String) async throws -> JSON {
+    func captureWindow(to path: String, of shell: BrowserWindow? = nil) async throws -> JSON {
+        let main: BrowserWindow = shell ?? self.main
         guard let content = main.window?.contentView else { throw ControlFailure("no_window", "there is no window to capture") }
         // Claude's page takes the card's place, so its own picture is the one that lands over the page area.
         let claude = main.stage?.claudePage
@@ -224,7 +225,7 @@ extension AppController {
                                            + (main.stage?.driveViews.map(\.view) ?? [])
                                            + [main.stage?.pick.made.flatMap { $0.isHidden ? nil : $0 },
                                             main.stage?.drawer.made.flatMap { $0.isHidden ? nil : $0 },
-                                            toast.flatMap { $0.isHidden ? nil : $0 },
+                                            main.toast.flatMap { $0.isHidden ? nil : $0 },
                                             main.switcherView.flatMap { $0.isHidden ? nil : $0 },
                                             main.splitDropView.flatMap { $0.isHidden ? nil : $0 },
                                             main.answerCard.flatMap { $0.isHidden ? nil : $0.panel },

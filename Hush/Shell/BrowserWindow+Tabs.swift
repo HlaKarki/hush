@@ -4,7 +4,7 @@ import HushCore
 extension BrowserWindow {
     // A tile's menu and drags reach a favorite whose Space hasn't loaded, so that Space's profile loads before the change.
     func withOwner(of id: String, _ body: @escaping (SpaceTabs) -> Void) {
-        if let owner = app.tabs(holding: id) { return body(owner) }
+        if let owner = tabs(holding: id) { return body(owner) }
         guard let home = favoriteHome(id) else { return }
         Task {
             do {
@@ -396,7 +396,7 @@ extension BrowserWindow {
                 if guest?.id == id { return closeGuest() }
                 if current?.list.tab(id) != nil { return closeTab(id, showing: chosen) }
                 // A tile of another Space that isn't showing closes there, which only drops its page.
-                guard let owner = app.tabs(holding: id) else { return }
+                guard let owner = tabs(holding: id) else { return }
                 endLends([id], in: owner)
                 _ = owner.close(id)
             }
@@ -753,7 +753,7 @@ extension BrowserWindow {
     }
 
     func toggleMute(tab id: String) {
-        guard let page = app.tabs(holding: id)?.pages[id] else { return }
+        guard let page = tabs(holding: id)?.pages[id] else { return }
         page.setMuted(page.audio != .muted)
     }
 }

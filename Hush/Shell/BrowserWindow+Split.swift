@@ -246,7 +246,7 @@ extension BrowserWindow {
     }
 
     func toggleLendActions(tab id: String) {
-        guard let page = app.tabs(holding: id)?.pages[id], let lend = agents.lends.lend(for: page) else { return }
+        guard let page = tabs(holding: id)?.pages[id], let lend = agents.lends.lend(for: page) else { return }
         agents.lends.setActions(lend.name, lend.mode != .actions)
     }
 

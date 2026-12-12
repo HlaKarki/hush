@@ -3,7 +3,7 @@ import HushCore
 
 extension AppController {
     func tabs(holding id: String) -> SpaceTabs? {
-        everySpaceTabs.first { $0.list.tab(id) != nil }
+        main.tabs(holding: id)
     }
 
     func profile(holding id: String) -> HushProfile? {

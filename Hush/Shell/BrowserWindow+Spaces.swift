@@ -10,6 +10,10 @@ extension BrowserWindow {
         if let window { made.browser.follow(window.frame) }
     }
 
+    func tabs(holding id: String) -> SpaceTabs? {
+        spaceTabs.values.first { $0.list.tab(id) != nil }
+    }
+
     // meanwhile runs once the engine has the Space's pages to work on, so a launch builds its window during that work.
     func tabs(for space: Space, startTab: Bool = true, meanwhile: (() async -> Void)? = nil) async throws -> SpaceTabs {
         if let made = spaceTabs[space.id] { return made }

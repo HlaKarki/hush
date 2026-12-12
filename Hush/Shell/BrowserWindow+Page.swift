@@ -53,7 +53,7 @@ extension BrowserWindow {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: work)
     }
 
-    // A Space the user hasn't opened this launch has its list in tabs.json only.
+    // A Space this window hasn't opened yet reads its saved list, which a private window takes from the main window.
     func tabList(of space: String) -> TabList? { spaceTabs[space]?.list ?? savedList(of: space) }
 
     var listShown: TabList? { previewSpace.flatMap { tabList(of: $0.id) } ?? current?.list }

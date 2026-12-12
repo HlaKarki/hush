@@ -1,7 +1,7 @@
 import AppKit
 import HushCore
 
-// One Space in the main window: its browser on the Space's profile and its tab list. A tab gets a page only once
+// One Space in one window: its browser on the Space's profile and its tab list. A tab gets a page only once
 // the user opens it, so restored tabs cost no memory.
 @MainActor
 final class SpaceTabs {
@@ -84,7 +84,7 @@ final class SpaceTabs {
         return shelfEdited
     }
 
-    // Another window changed the Space's shared list. The pages of entries that left close with no Recently Closed row.
+    // The pages of entries that left close with no Recently Closed row.
     func takeShared(_ shared: TabList) -> (next: String?, wasActive: Bool) {
         var taken = list
         let change = taken.takeShelf(from: shared)

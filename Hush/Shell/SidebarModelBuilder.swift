@@ -27,7 +27,7 @@ final class SidebarModelBuilder {
 
     func refreshMedia() { shown = mediaRow() }
 
-    // A Space the user hasn't opened this launch has no pages, so a swipe's look at it shows its rows from tabs.json with no icons.
+    // A Space this window hasn't opened has no pages, so a swipe's look at it shows its saved rows with no icons.
     func model(for space: Space) -> SidebarModel {
         let tabs = host.spaceTabs[space.id]
         let list = tabs?.list ?? host.tabList(of: space.id)

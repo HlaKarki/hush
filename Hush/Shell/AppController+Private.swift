@@ -54,7 +54,7 @@ extension AppController {
         scheduleSave()
     }
 
-    // A private window's frame is the one thing it writes to tabs.json, since it carries no page data.
+    // A frame carries no page data, so a private window's frame may reach tabs.json.
     func rememberPrivateFrame(_ frame: NSRect) {
         tabsFile.privateFrame = WindowFrame(frame)
         scheduleSave()

@@ -103,7 +103,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
     func sharedList(of space: String) -> TabList? { (main.spaceTabs[space]?.list ?? tabsFile.spaces[space])?.shared }
 
-    // The other windows take the list the moment an explicit edit lands. A Space the main window never opened has its list in tabs.json only.
+    // The other windows take the list the moment an explicit edit lands.
     func shareShelf(_ space: String, list shared: TabList, from window: BrowserWindow) {
         for other in windows where other !== window {
             if other.spaceTabs[space] != nil { other.takeShared(shared, in: space) } else { other.refreshSidebarSoon() }

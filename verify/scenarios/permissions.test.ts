@@ -419,17 +419,21 @@ test("a grant the user makes later never reaches the task's page", async () => {
 test("a private window's notifications ask is turned down with no prompt", async () => {
   const before = asked();
   await hush.key("N", "cmd", "shift");
-  await hush.waitFor("a private window", s => s.little.at(-1)?.private && s.little.at(-1).fieldFocused);
-  await hush.little().type(local("/noteask"));
-  await hush.little().key("return");
-  const loaded = await hush.waitFor("the load's ask turned down", s => s.little.at(-1).title === "asked 1 denied" && !s.little.at(-1).loading);
-  const page = loaded.little.at(-1).page;
-  await hush.little().click(page.x + page.w / 2, page.y + page.h / 2);
-  await hush.waitFor("the click's ask turned down", s => s.little.at(-1).title === "asked 2 denied");
-  expect((await hush.state()).little.at(-1).prompt).toBe(false);
+  let s = await hush.waitFor("a private window", s => s.windows.length === 2);
+  const win = 1;
+  const w = hush.window(win);
+  await w.key("t", "cmd");
+  await hush.waitFor("its command bar", s => s.windows[win].commandBar.shown && s.windows[win].commandBar.inField);
+  await w.type(local("/noteask"));
+  await w.key("return");
+  const loaded = await hush.waitFor("the load's ask turned down", s => s.windows[win].page?.title === "asked 1 denied" && !s.windows[win].page.loading);
+  const page = loaded.windows[win].page.frame;
+  await w.click(page.x + page.w / 2, page.y + page.h / 2);
+  s = await hush.waitFor("the click's ask turned down", s => s.windows[win].page?.title === "asked 2 denied");
+  expect(s.windows[win].permission).toBeNull();
   expect(asked()).toBe(before);
-  await hush.little().key("w", "cmd");
-  await hush.waitFor("no private window", s => s.little.length === 0);
+  await w.key("w", "cmd", "shift");
+  await hush.waitFor("no private window", s => s.windows.length === 1);
 });
 
 test("a relaunch keeps the site's grant, so its ask at load reads granted and its banner carries the icon it served unless the icon passes 1 MB", async () => {

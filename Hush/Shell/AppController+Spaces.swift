@@ -136,7 +136,7 @@ extension AppController {
         spaces.setColor(id, hex)
         for window in windows {
             if let index = spaces.list.firstIndex(where: { $0.id == id }), id == window.current?.space.id {
-                window.shell?.tint = SpaceColor.color(for: spaces.list[index], at: index)
+                window.shell?.tint = window.tint(of: spaces.list[index], at: index)
             }
         }
         refreshSidebars()

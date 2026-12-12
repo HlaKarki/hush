@@ -7,7 +7,7 @@ extension AppController {
     func handleControl(_ request: ControlRequest, client: Int) async -> ControlResponse {
         if testing { screenWatch.check(why: "before a control call") }
         // A scenario reads frames and clicks right after a key, so a dock move ends first unless the scenario holds the clock to read it.
-        if testing, request.verb != "debug.motion" { main.shell?.landDocks(unlessFrozen: true) }
+        if testing, request.verb != "debug.motion" { for window in windows { window.shell?.landDocks(unlessFrozen: true) } }
         defer { if testing { screenWatch.check(why: "after \(request.verb)") } }
         do {
             if let result = try await agents.handle(request, client: client) { return .ok(id: request.id, result: result) }
@@ -561,7 +561,7 @@ extension AppController {
         }
     }
 
-    func shellFrame(_ view: NSView) -> JSON { main.window?.contentView.map { Self.frame(view, in: $0) } ?? .null }
+    func shellFrame(_ view: NSView) -> JSON { subject.window?.contentView.map { Self.frame(view, in: $0) } ?? .null }
 
     func debugSpace(_ args: [String: JSON]) throws -> Space {
         let id: String = try args.required("space")

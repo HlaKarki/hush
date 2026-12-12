@@ -222,7 +222,7 @@ extension HushPage: WKNavigationDelegate {
         Tracer.note(.process(pid: pid, change: .ended(reason: reason)))
     }
 
-    // Only tabs are timed, so a private window and a task's page leave no host in the log.
+    // Only tabs are timed, so a task's page leaves no host in the log and a private tab's line names none.
     private func logLoad() {
         guard inTabs?() == true, url?.scheme?.hasPrefix("http") == true, let began = loadBegan, let committed = loadCommitted, committed >= began, let host = url?.host() else { return }
         loadBegan = nil

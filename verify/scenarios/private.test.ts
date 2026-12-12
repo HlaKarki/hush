@@ -1,61 +1,88 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Hush, expectQuit, macprobe } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
+import { Mcp } from "../lib/mcp";
+import { center } from "../lib/sidebar";
 
-// S42 private window: Shift+Cmd+N opens a Little window on the Space's incognito profile, dark and marked Private.
-// Its cookies stay out of the Space and are gone once the last private window closes, its pages leave no history,
-// a link it opens in a new tab gets another private window, and the page menu opens a link in one. Its loads, pop-ups,
+// S42 private window: Shift+Cmd+N opens a full BrowserWindow on the private profile of each Space, always dark, with the
+// sidebar, command bar, pins and folders of a main window, and a quiet Private label at the top of its sidebar. Each Space starts
+// empty. Its cookies stay out of the Space and are gone once the last private window closes, its pages leave no history,
+// a link it opens in a new tab becomes a tab in the same window, and the page menu opens a link in a private window.
+// It has no Ask Claude, no lending and no agent task, and Claude's tabs_list never lists its tabs. Nothing it holds reaches
+// tabs.json, so a pin and a folder made in it are gone after it closes and the file is byte-identical. Its loads, pop-ups,
 // dialogs, downloads and self-closes log with "a private page" where a tab's lines name the host and the file.
 const fixtures = serveFixtures();
 const port = new URL(fixtures.url("/")).port;
 const host = `127.0.0.1:${port}`;
 let hush: Hush;
+let mcp: Mcp;
 
 beforeAll(async () => {
   hush = await Hush.launch("private", { args: ["--hush-url", fixtures.url("/jar"), "--host-resolver-rules=MAP privmark.test 127.0.0.1,MAP tabmark.test 127.0.0.1"] });
   await hush.waitFor("the jar tab", s => s.page?.title === "Jar empty");
+  mcp = await Mcp.start(join(hush.dir, "control.sock"));
 });
 
 afterAll(async () => {
+  await mcp.close();
   fixtures.stop();
   const quit = await hush.quit();
   expectQuit(quit);
   hush.dropProfile();
 });
 
-const little = (s: any) => s.little.at(-1);
 const open = (s: any) => s.tabs.general.open as any[];
+const privates = (s: any) => s.windows.map((w: any, i: number) => ({ ...w, i })).filter((w: any) => w.kind === "private");
+const lastPrivate = (s: any) => privates(s).at(-1);
+const savedTabs = () => readFileSync(join(hush.dir, "tabs.json"));
 
 async function newPrivate() {
+  const count = privates(await hush.state()).length;
   await hush.key("N", "cmd", "shift");
-  return hush.waitFor("a private window with its field focused", s => little(s)?.private && little(s).fieldFocused);
+  const s = await hush.waitFor("a new private window", s => privates(s).length === count + 1);
+  return lastPrivate(s).i as number;
 }
 
-async function load(url: string, title: string) {
-  await hush.little().key("l", "cmd");
-  await hush.waitFor("the private field focused", s => little(s)?.fieldFocused);
-  await hush.little().key("a", "cmd");
-  await hush.little().type(url);
-  await hush.little().key("return");
-  return hush.waitFor(`${title} in the private window`, s => little(s)?.title === title && !little(s).loading);
+// Cmd+T in the window opens its command bar, and the typed address opens a tab in its own sidebar.
+async function load(win: number, url: string, title: string) {
+  const w = hush.window(win);
+  await w.key("t", "cmd");
+  await hush.waitFor("the private command bar", s => s.windows[win].commandBar.shown && s.windows[win].commandBar.inField);
+  await w.type(url);
+  await w.key("return");
+  return hush.waitFor(`${title} in private window ${win}`, s => s.windows[win].page?.title === title && !s.windows[win].page.loading);
 }
 
-test("Shift+Cmd+N opens a private window whose cookie stays out of the Space", async () => {
-  const timed = () => hush.log().split("\n").filter(l => /^\d{4}-\d\d-\d\d \S+ page loaded /.test(l)).length;
+async function closeWindow(win: number) {
+  const count = (await hush.state()).windows.length;
+  await hush.window(win).key("w", "cmd", "shift");
+  await hush.waitFor("the window closed", s => s.windows.length === count - 1);
+}
+
+test("Shift+Cmd+N opens a dark window with a sidebar, an empty Space and a Private label, and its cookie stays out of the Space", async () => {
+  const timed = () => hush.log().split("\n").filter(l => /^\d{4}-\d\d-\d\d \S+ page loaded (?!a private page)/.test(l)).length;
   const before = timed();
   expect(before).toBeGreaterThan(0);
-  let s = await newPrivate();
-  expect(s.little).toHaveLength(1);
-  expect(little(s)).toMatchObject({ space: "general", private: true, title: "Private", open: null, chevron: null });
-  expect(little(s).privateLabel.w).toBeGreaterThan(0);
-  expect(s.window.key).toBe(false);
+  const win = await newPrivate();
+  let s = await hush.state();
+  expect(s.windows).toHaveLength(2);
+  const w = s.windows[win];
+  expect([w.kind, w.title, w.space, w.askShown]).toEqual(["private", "Private", "general", false]);
+  expect(w.appearance).toContain("DarkAqua");
+  expect(w.sidebar.privateLabel.w).toBeGreaterThan(0);
+  expect(w.tabs.general.open).toEqual([]);
+  expect(s.windows[0].kind).toBe("main");
+  await hush.window(win).capture("private-empty");
 
-  await load(fixtures.url("/bake"), "Baked");
-  s = await load(fixtures.url("/jar"), "Jar crumb=1");
-  expect(little(s).address).toBe(host);
-  await hush.little().capture("private-window");
-  // A tab's load times go to the log with its host, and a private page leaves neither.
+  await load(win, fixtures.url("/bake"), "Baked");
+  s = await load(win, fixtures.url("/jar"), "Jar crumb=1");
+  expect(s.windows[win].tabs.general.open).toHaveLength(2);
+  const row = s.windows[win].sidebar.rows.find((r: any) => r.title === "Jar crumb=1");
+  expect(row).toBeTruthy();
+  await hush.window(win).capture("private-with-tabs");
+  // A tab's load times go to the log with its host, and a private tab's line names none.
   expect(timed()).toBe(before);
 
   await hush.key("r", "cmd");
@@ -64,28 +91,63 @@ test("Shift+Cmd+N opens a private window whose cookie stays out of the Space", a
   expect(open(s)).toHaveLength(1);
 });
 
-test("a new tab link in a private window opens in another private window", async () => {
-  await hush.waitForPage("the private jar", () => hush.pages().filter(p => p.url() === fixtures.url("/jar")).length === 2);
-  let s = await hush.state();
-  const page = little(s).page;
-  await hush.little().click(page.x + page.w / 2, page.y + page.h / 4);
-  s = await hush.waitFor("Third in a second private window", s => s.little.length === 2 && little(s).url === fixtures.url("/third"));
-  expect(s.little.map((w: any) => w.private)).toEqual([true, true]);
-  expect(s.little[0].title).toBe("Jar crumb=1");
+test("the command bar opens in the private window, and a new tab link becomes a tab in the same window", async () => {
+  const win = lastPrivate(await hush.state()).i;
+  const w = hush.window(win);
+  await w.key("t", "cmd");
+  let s = await hush.waitFor("the private command bar", s => s.windows[win].commandBar.shown && s.windows[win].commandBar.inField);
+  expect(s.windows[0].commandBar.shown).toBe(false);
+  await w.capture("private-command-bar");
+  await w.key("escape");
+  await hush.waitFor("the bar gone", s => !s.windows[win].commandBar.shown);
+
+  const page = s.windows[win].page.frame;
+  await w.click(page.x + page.w / 2, page.y + page.h / 4);
+  s = await hush.waitFor("Third in the same private window", s => s.windows[win].page?.url === fixtures.url("/third") && !s.windows[win].page.loading);
+  expect(s.windows).toHaveLength(2);
+  expect(s.windows[win].tabs.general.open).toHaveLength(3);
   expect(open(s)).toHaveLength(1);
 });
 
-test("closing every private window drops its cookies, and history keeps only the Space's pages", async () => {
-  await hush.little().key("w", "cmd");
-  await hush.waitFor("one private window", s => s.little.length === 1);
-  await hush.little().key("w", "cmd");
-  await hush.waitFor("no private window", s => s.little.length === 0);
-  expect(hush.log()).toContain("private profile dropped for");
+test("a pin and a folder made in a private window are gone after it closes, tabs.json is byte-identical, and Claude lists none of its tabs", async () => {
+  const win = lastPrivate(await hush.state()).i;
+  const w = hush.window(win);
+  const before = savedTabs();
+  let s = await hush.state();
+  const jar = s.windows[win].sidebar.rows.find((r: any) => r.title === "Jar crumb=1");
+  await w.menu(...center(jar.frame), "Pin Tab");
+  s = await hush.waitFor("a pinned tab in the private window", s => s.windows[win].tabs.general.pinned.length === 1);
+  await w.menu(...center(s.windows[win].sidebar.rows.find((r: any) => r.title === "Jar crumb=1").frame), "New Folder");
+  s = await hush.waitFor("the folder's name field", s => s.windows[win].sidebar.folders[0]?.renaming);
+  await w.type("Secret");
+  await w.key("return");
+  s = await hush.waitFor("the folder named", s => s.windows[win].tabs.general.folders[0]?.name === "Secret");
+  expect(open(s)).toHaveLength(1);
+  expect(s.tabs.general.pinned).toEqual([]);
 
+  const listed = await mcp.tool("tabs_list", {});
+  expect(listed.isError).toBe(false);
+  for (const leak of ["Secret", fixtures.url("/third"), "Third", "Baked", "crumb=1"]) expect(listed.text).not.toContain(leak);
+
+  await new Promise(r => setTimeout(r, 1500));
+  expect(savedTabs().equals(before)).toBe(true);
+
+  await closeWindow(win);
+  expect(savedTabs().equals(before)).toBe(true);
+  expect(hush.log()).toContain("private profile dropped for");
   await newPrivate();
-  await load(fixtures.url("/jar"), "Jar empty");
-  await hush.little().key("w", "cmd");
-  await hush.waitFor("no private window again", s => s.little.length === 0);
+  s = await hush.state();
+  const again = lastPrivate(s);
+  expect(again.tabs.general.open).toEqual([]);
+  expect(again.tabs.general.pinned).toEqual([]);
+  expect(again.tabs.general.folders).toEqual([]);
+  await closeWindow(again.i);
+});
+
+test("closing every private window drops its cookies, and history keeps only the Space's pages", async () => {
+  let win = await newPrivate();
+  await load(win, fixtures.url("/jar"), "Jar empty");
+  await closeWindow(win);
 
   await hush.newTab(fixtures.url("/second"));
   await hush.waitFor("Second in the Space", s => s.page?.title === "Second" && open(s).length === 2);
@@ -100,7 +162,7 @@ test("closing every private window drops its cookies, and history keeps only the
   await hush.waitFor("the bar gone", s => !s.commandBar.shown);
 });
 
-async function visit(url: string, file: string, sheet: (s: any) => any, key: (name: string) => Promise<unknown>) {
+async function visit(url: string, file: string, sheet: (s: any) => any, key: (name: string) => Promise<unknown>, rows: (s: any) => any[]) {
   const page = await hush.waitForPage("the marked page", p => p.url() === url, 15000);
   await page.evaluate(() => { document.title = "Quillmark Title"; });
   await page.evaluate(() => { setTimeout(() => alert("quill"), 0); });
@@ -111,18 +173,20 @@ async function visit(url: string, file: string, sheet: (s: any) => any, key: (na
   await page.evaluate(() => { window.open("/popped", "_blank", "width=420,height=320"); });
   await hush.waitFor("the pop-up closed itself", () => hush.log().split("page closed itself").length > closed, 15000);
   await page.evaluate(path => { location.href = path; }, `/files/${file}`);
-  await hush.waitFor("the download done", s => s.downloads.rows.some((r: any) => r.name === file && r.state === "done"), 15000);
+  await hush.waitFor("the download done", s => rows(s).some((r: any) => r.name === file && r.state === "done"), 15000);
 }
 
 test("a private window's load, alert, pop-up, download and self-close log no host, title or file, where a tab's keep theirs", async () => {
   const start = hush.log().split("\n").length - 1;
   const lines = () => hush.log().split("\n").slice(start);
   const privateURL = `http://privmark.test:${port}/hello`;
-  await newPrivate();
-  await load(privateURL, "Hello");
-  await visit(privateURL, "quillmark-private.txt", s => little(s)?.sheet, name => hush.little().key(name));
-  await hush.little().key("w", "cmd");
-  await hush.waitFor("no private window", s => s.little.length === 0);
+  const win = await newPrivate();
+  await load(win, privateURL, "Hello");
+  await visit(privateURL, "quillmark-private.txt", s => s.windows[win].sheet, name => hush.window(win).key(name), s => s.windows[win].downloads);
+  const shown = (await hush.state()).windows[win].downloads;
+  expect(shown.map((r: any) => r.name)).toContain("quillmark-private.txt");
+  expect((await hush.state()).downloads.rows.map((r: any) => r.name)).not.toContain("quillmark-private.txt");
+  await closeWindow(win);
   const privately = lines();
   const pageLines = privately.filter(l => !l.includes(" hostmap: "));
   for (const leak of ["privmark.test", "quillmark-private.txt", "Quillmark Title"]) expect(pageLines.filter(l => l.includes(leak))).toEqual([]);
@@ -135,7 +199,7 @@ test("a private window's load, alert, pop-up, download and self-close log no hos
   const tabs = open(await hush.state()).length;
   await hush.newTab(tabURL);
   await hush.waitFor("the marked tab", s => s.page?.url === tabURL && !s.page.loading);
-  await visit(tabURL, "quillmark-tab.txt", s => s.sheet, name => hush.key(name));
+  await visit(tabURL, "quillmark-tab.txt", s => s.sheet, name => hush.key(name), s => s.downloads.rows);
   const tabbed = lines().slice(privately.length - 1);
   for (const line of [/ page loaded tabmark\.test: /, / alert on tabmark\.test$/, / page opened a pop-up window on tabmark\.test$/,
     / page closed itself at tabmark\.test$/, / download started from tabmark\.test$/, / download done: quillmark-tab\.txt$/]) {
@@ -145,7 +209,7 @@ test("a private window's load, alert, pop-up, download and self-close log no hos
   await hush.waitFor("the marked tab closed", s => open(s).length === tabs);
 });
 
-test("the page menu's Open Link in Private Window opens the link in a private window", async () => {
+test("the page menu's Open Link in Private Window opens the link in a private window, and the next one adds a tab to it", async () => {
   let s = await hush.state();
   const row = s.sidebar.rows.find((r: any) => r.title === "Jar empty");
   await hush.click(row.frame.x + row.frame.w / 2, row.frame.y + row.frame.h / 2);
@@ -153,21 +217,27 @@ test("the page menu's Open Link in Private Window opens the link in a private wi
   const card = s.sidebar.card;
   await hush.call("debug.pageMenu", { pick: "Open Link in Private Window" });
   await hush.click(card.x + card.w / 2, card.y + card.h / 4, "right");
-  s = await hush.waitFor("Third in a private window", s => little(s)?.private && little(s).url === fixtures.url("/third"));
+  s = await hush.waitFor("Third in a private window", s => privates(s).length === 1 && lastPrivate(s).page?.url === fixtures.url("/third"));
   expect(s.pageMenu).toEqual({
     items: ["Open Link in New Tab", "Open Link in Split View", "Open Link in Private Window", "", "Save Link As…", "Copy Link Address", "", "Inspect"],
     picked: "Open Link in Private Window",
   });
-  expect(s.little).toHaveLength(1);
+  expect(lastPrivate(s).tabs.general.open).toHaveLength(1);
   expect(open(s)).toHaveLength(2);
   expect(s.page.title).toBe("Jar empty");
+
+  await hush.call("debug.pageMenu", { pick: "Open Link in Private Window" });
+  await hush.click(card.x + card.w / 2, card.y + card.h / 4, "right");
+  s = await hush.waitFor("a second tab in the same private window", s => lastPrivate(s)?.tabs.general.open.length === 2);
+  expect(privates(s)).toHaveLength(1);
+  await closeWindow(lastPrivate(s).i);
 });
 
 // Scripts can't read :visited, so the fixture paints each link blue and a visited one red, read from a capture.
-async function links(name: string, window?: "little") {
+async function links(name: string, win?: number) {
   const s = await hush.state();
-  const shot = window ? await hush.little().capture(name) : await hush.capture(name);
-  const [frame, width] = window ? [little(s).page, little(s).frame.w] : [s.panes[0].frame, s.window.frame.w];
+  const shot = win ? await hush.window(win).capture(name) : await hush.capture(name);
+  const [frame, width] = win ? [s.windows[win].page.frame, s.windows[win].frame.w] : [s.panes[0].frame, s.window.frame.w];
   const k = readFileSync(shot).readUInt32BE(16) / width;
   const x = String(Math.round((frame.x + frame.w / 2) * k));
   const at = (y: number) => macprobe("row", shot, String(Math.round(y * k)), x, x).rgbs[0];
@@ -177,8 +247,6 @@ async function links(name: string, window?: "little") {
 
 test("a link draws visited after the user's visit and through a relaunch, while private, task, removed and deleted visits leave it unvisited", async () => {
   const visits = fixtures.url("/visits"), second = fixtures.url("/second");
-  await hush.little().key("w", "cmd");
-  await hush.waitFor("no private window", s => s.little.length === 0);
   let s = await hush.state();
   const row = s.sidebar.rows.find((r: any) => r.title === "Second");
   await hush.click(row.frame.x + row.frame.w / 2, row.frame.y + row.frame.h / 2);
@@ -187,19 +255,17 @@ test("a link draws visited after the user's visit and through a relaunch, while 
   await hush.waitFor("the visits page", s => s.page?.title === "Visits" && !s.page.loading);
   expect(await links("visits-space")).toEqual(["visited", "unvisited"]);
 
-  await newPrivate();
-  await load(visits, "Visits");
-  expect(await links("visits-private", "little")).toEqual(["unvisited", "unvisited"]);
-  await load(fixtures.url("/third"), "Third");
-  await load(visits, "Visits");
-  expect(await links("visits-private-third", "little")).toEqual(["unvisited", "visited"]);
-  await hush.little().key("w", "cmd");
-  await hush.waitFor("no private window", s => s.little.length === 0);
-  await newPrivate();
-  await load(visits, "Visits");
-  expect(await links("visits-private-again", "little")).toEqual(["unvisited", "unvisited"]);
-  await hush.little().key("w", "cmd");
-  await hush.waitFor("no private window", s => s.little.length === 0);
+  let win = await newPrivate();
+  await load(win, visits, "Visits");
+  expect(await links("visits-private", win)).toEqual(["unvisited", "unvisited"]);
+  await load(win, fixtures.url("/third"), "Third");
+  await load(win, visits, "Visits");
+  expect(await links("visits-private-third", win)).toEqual(["unvisited", "visited"]);
+  await closeWindow(win);
+  win = await newPrivate();
+  await load(win, visits, "Visits");
+  expect(await links("visits-private-again", win)).toEqual(["unvisited", "unvisited"]);
+  await closeWindow(win);
 
   const started = await hush.call("task.start", { name: "links", space: "general", allow: ["*"] });
   const task = await hush.pageFor(started.targetIDs[0]);

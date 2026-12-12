@@ -267,7 +267,7 @@ extension BrowserWindow {
         page = nil
         addressField?.stringValue = ""
         syncedAddress = ""
-        window?.title = "Hush"
+        window?.title = isPrivate ? "Private" : "Hush"
         updateNavButtons()
         followPanel()
         if let field = addressField { window?.makeFirstResponder(field) }

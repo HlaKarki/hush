@@ -256,7 +256,7 @@ export class Hush {
   }
 
   // The whole window as the user would see it, drawn by Hush itself, so it works locked and offscreen.
-  async capture(label: string, task?: string, window?: "pip" | "little" | "popup"): Promise<string> {
+  async capture(label: string, task?: string, window?: "pip" | "little" | "popup" | number): Promise<string> {
     const path = join(this.dir, `${String(++this.shots).padStart(2, "0")}-${label}.png`);
     const shot = await this.call("debug.capture", { path, ...(task ? { task } : {}), ...(window ? { window } : {}) });
     // A label cut off at its edge is easy to miss in a PNG, so every capture fails on one.
@@ -281,6 +281,20 @@ export class Hush {
       type: (text: string) => this.call("debug.type", { text, window }),
       menu: (x: number, y: number, title: string) => this.call("debug.menu", { x, y, title, window }),
       capture: (label: string) => this.capture(label, undefined, window),
+    };
+  }
+
+  // The input and capture verbs aimed at one BrowserWindow, in its own points from the top left. 0 is the main window and each
+  // later number is the next window debug.state's windows lists, so a private window is 1 unless another was opened before it.
+  window(index: number) {
+    const window = index;
+    return {
+      click: (x: number, y: number) => this.call("debug.click", { x, y, window }),
+      key: (key: string, ...modifiers: string[]) => this.call("debug.key", { key, modifiers, window }),
+      type: (text: string) => this.call("debug.type", { text, window }),
+      menu: (x: number, y: number, title: string) => this.call("debug.menu", { x, y, title, window }),
+      capture: (label: string) => this.capture(label, undefined, window),
+      state: async () => (await this.state()).windows[index],
     };
   }
 

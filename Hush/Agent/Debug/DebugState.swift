@@ -73,8 +73,10 @@ extension AppController {
                 "toast": window.toast.map { Self.toastState($0, in: window.window?.contentView) } ?? .null,
                 "tabs": JSON.object(window.spaceTabs.mapValues(tabsState)),
                 "page": window.page.map { p in
-                    ["url": JSON(p.url?.absoluteString), "title": JSON(p.title), "loading": JSON(p.isLoading), "focused": JSON(p.hasFocus)]
+                    ["url": JSON(p.url?.absoluteString), "title": JSON(p.title), "loading": JSON(p.isLoading), "focused": JSON(p.hasFocus),
+                     "frame": window.window?.contentView.map { Self.frame(p.hostView, in: $0) } ?? .null]
                 } ?? .null,
+                "permission": permissionState(), "sheet": Self.sheetState(window.cardDialog, in: window.window?.contentView),
                 "askShown": JSON(window.shell?.toolbar.ask.isHidden == false),
                 "downloads": .array(window.downloads.rows.map { ["id": JSON($0.id), "name": JSON($0.name), "state": JSON($0.state.rawValue)] }),
                 "pageViews": .array(window.pageHost.map { Self.viewLines($0, responder: win?.firstResponder as? NSView) } ?? [])]
@@ -554,6 +556,7 @@ extension AppController {
                 "spaceTitle": sidebar.list.spaceTitle.isHidden ? .null : ["text": JSON(sidebar.list.spaceTitle.stringValue), "frame": shellFrame(sidebar.list.spaceTitle)],
                 "clear": sidebar.list.clear.isHidden ? .null : shellFrame(sidebar.list.clear),
                 "leaving": JSON(sidebar.list.leaving.count),
+                "privateLabel": sidebar.privateLabelView.map { shellFrame($0) } ?? .null,
                 "downloadsButton": ["frame": shellFrame(sidebar.spaceBar.downloads), "tip": JSON(sidebar.spaceBar.downloads.toolTip),
                                     "alpha": JSON(Double(sidebar.spaceBar.downloads.strength)),
                                     "ring": sidebar.spaceBar.downloads.ring.map { JSON($0) } ?? .null],

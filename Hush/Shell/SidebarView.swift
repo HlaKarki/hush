@@ -103,7 +103,7 @@ final class SidebarView: NSView {
         needsLayout = true
     }
 
-    var privateLabelFrame: NSRect? { privateLabel.superview == nil ? nil : privateLabel.frame }
+    var privateLabelView: NSView? { privateLabel.superview == nil ? nil : privateLabel }
 
     override var isFlipped: Bool { true }
 

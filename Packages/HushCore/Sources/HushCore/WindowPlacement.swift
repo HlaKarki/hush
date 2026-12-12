@@ -39,4 +39,16 @@ public enum WindowPlacement {
         let y = max(min(saved.minY, screen.maxY - height), screen.minY)
         return CGRect(x: x, y: y, width: width, height: height)
     }
+
+    // A window of the same kind already at the saved place makes the new one step down and right, so the first still shows.
+    public static func opening(saved: CGRect, taken: [CGRect], screens: [CGRect], minimum: CGSize) -> CGRect? {
+        var candidate = saved
+        var placed = frame(saved: candidate, screens: screens, minimum: minimum)
+        for _ in 0..<16 {
+            guard let current = placed, taken.contains(where: { abs($0.minX - current.minX) < 1 && abs($0.minY - current.minY) < 1 }) else { break }
+            candidate = CGRect(x: current.minX + 24, y: current.minY - 24, width: current.width, height: current.height)
+            placed = frame(saved: candidate, screens: screens, minimum: minimum)
+        }
+        return placed
+    }
 }

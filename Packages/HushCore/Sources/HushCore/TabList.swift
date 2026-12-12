@@ -918,6 +918,9 @@ public struct TabsFile: Codable, Equatable, Sendable {
     public var sessions: [String: SavedSession]?
     // The Little windows open at the last save, oldest first.
     public var littles: [SavedLittle]?
+    // Where the user last left a Little window and a private window, which a new one of that kind opens at.
+    public var littleFrame: WindowFrame?
+    public var privateFrame: WindowFrame?
 
     public init(active: String? = nil, spaces: [String: TabList] = [:]) {
         self.active = active

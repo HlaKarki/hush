@@ -43,14 +43,35 @@ final class HushWindow: NSWindow {
         if onScroll?(event) != true { view.scrollWheel(with: event) }
     }
 
-    // Fires once after a click on the title bar or an edge ends with the window moved or resized, and never in a test window that sits offscreen.
-    var onFrameSettled: ((NSRect) -> Void)?
+    // A title-bar move ends in the window server after the click returns, and tiling or zoom moves a window with no click, so this listens for the moves themselves.
+    var onFrameSettled: ((NSRect) -> Void)? {
+        didSet {
+            guard frameWatch.isEmpty else { return }
+            let center = NotificationCenter.default
+            frameWatch = [
+                center.addObserver(forName: NSWindow.didMoveNotification, object: self, queue: nil) { [weak self] _ in
+                    MainActor.assumeIsolated { if self?.inLiveResize == false { self?.frameSettled() } }
+                },
+                center.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: self, queue: nil) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.frameSettled() }
+                },
+            ]
+        }
+    }
+    private var frameWatch: [NSObjectProtocol] = []
+
+    override func close() {
+        frameWatch.forEach(NotificationCenter.default.removeObserver)
+        frameWatch = []
+        super.close()
+    }
+
+    private func frameSettled() {
+        guard isVisible, !placeOffscreen, !styleMask.contains(.fullScreen) else { return }
+        onFrameSettled?(frame)
+    }
 
     override func sendEvent(_ event: NSEvent) {
-        let before = frame
-        defer {
-            if event.type == .leftMouseDown, frame != before, !placeOffscreen, !styleMask.contains(.fullScreen) { onFrameSettled?(frame) }
-        }
         switch event.type {
         case .keyDown:
             keyDownFlags = event.modifierFlags

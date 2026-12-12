@@ -40,4 +40,5 @@ extension AppController {
     @objc func duplicateShownTab(_ sender: Any?) { acting.duplicateShownTab(sender) }
     @objc func toggleLend(_ sender: Any?) { acting.toggleLend(sender) }
     @objc func nextTab(_ sender: Any?) { acting.nextTab(sender) }
+    @objc func clearOpenTabs(_ sender: Any?) { acting.clearOpenTabs(sender) }
 }

@@ -1,12 +1,12 @@
 import AppKit
 import HushCore
 
-extension AppController {
+extension BrowserWindow {
     func openCommandBar() {
         guard let bar = commandBar, current != nil else { return }
         // The bar takes the keys, so an open downloads panel or history dropdown would leave Escape with two things to close.
         shell?.sidebar.showDownloads(false)
-        closeHistory(focus: false)
+        app.closeHistory(focus: false)
         if bar.isHidden {
             bar.reset()
             listBarCommands()
@@ -15,7 +15,7 @@ extension AppController {
             suggest("", preventInline: false)
         }
         bar.isHidden = false
-        if let note = emptyCard, !note.isHidden {
+        if let note = app.emptyCard, !note.isHidden {
             note.isHidden = true
             noteUnderBar = true
         }
@@ -49,7 +49,7 @@ extension AppController {
         barSites = []
         bar.field.placeholderString = CommandBar.placeholder
         if page != nil {
-            focusPage()
+            app.focusPage()
         } else if let field = addressField {
             window?.makeFirstResponder(field)
         }
@@ -60,7 +60,7 @@ extension AppController {
         guard let bar = commandBar, let browser = current?.browser else { return }
         // The chat's bar picks one of this Space's tabs, so it asks the engine for nothing.
         if barJob == .chat {
-            bar.show(chatTabGroup().map { CommandRows.pick(text: text, from: $0, detail: "Add to chat") } ?? [], for: text)
+            bar.show(app.chatTabGroup().map { CommandRows.pick(text: text, from: $0, detail: "Add to chat") } ?? [], for: text)
             bar.answered = text
             return
         }
@@ -100,8 +100,8 @@ extension AppController {
     }
 
     func listBarCommands() {
-        let closed = current?.recentlyClosed(Self.recentlyClosedRows) ?? []
-        let tabs = closed + (current?.archived(Self.archivedRows) ?? [])
+        let closed = current?.recentlyClosed(AppController.recentlyClosedRows) ?? []
+        let tabs = closed + (current?.archived(AppController.archivedRows) ?? [])
         let urls = Dictionary(tabs.map { ($0.id, $0.url) }, uniquingKeysWith: { first, _ in first })
         barPages = [:]
         var byTab: [String: Command] = [:]
@@ -120,7 +120,7 @@ extension AppController {
     // Most recent first, leaving out the tab already showing, or the split's own tabs when the bar adds to Split View.
     func recentTabGroup() -> TabGroup? {
         guard let current else { return nil }
-        return tabGroup(skipping: Set(splitAnchor.map { current.list.split(of: $0) ?? [$0] } ?? [front?.id].compactMap { $0 }))
+        return app.tabGroup(skipping: Set(splitAnchor.map { current.list.split(of: $0) ?? [$0] } ?? [app.front?.id].compactMap { $0 }))
     }
 
     // A removed row forgets its page, so the page's other rows go too and none of them comes back on the next keystroke.
@@ -170,7 +170,7 @@ extension AppController {
                 return
             }
             closeCommandBar()
-            copy(url: link)
+            app.copy(url: link)
         case .jump:
             guard case .tab(let space, let id) = row.action else { return }
             closeCommandBar()
@@ -183,7 +183,7 @@ extension AppController {
     func barLink(_ row: CommandRow) -> String? {
         switch row.action {
         case .open(let url): url
-        case .tab(let space, let id): tabList(of: space)?.tab(id)?.url
+        case .tab(let space, let id): app.tabList(of: space)?.tab(id)?.url
         case .command(let id): barPages[id]
         case .site, .ask, .script: nil
         }
@@ -231,8 +231,8 @@ extension AppController {
         }
         let ordered = [shown] + spaces.list.filter { $0.id != current.space.id }
         return ordered.map { space in
-            let list = tabList(of: space.id) ?? TabList()
-            let tabs = list.order.filter { $0.id != front?.id }
+            let list = app.tabList(of: space.id) ?? TabList()
+            let tabs = list.order.filter { $0.id != app.front?.id }
             return TabGroup(space: space.id, name: space.name, tabs: tabs)
         }
     }
@@ -262,7 +262,7 @@ extension AppController {
         switch row.action {
         case .tab(let space, let id):
             if let icon = spaceTabs[space]?.icons[id] { return done(icon) }
-            guard let url = tabList(of: space)?.tab(id)?.url else { return }
+            guard let url = app.tabList(of: space)?.tab(id)?.url else { return }
             spec = url
         case .open(let url):
             spec = url
@@ -287,12 +287,12 @@ extension AppController {
         if chat {
             // The bar lists tabs alone, so typed text that matched none adds nothing.
             guard row != nil, case .tab(_, let id) = action else { return }
-            return addToChat(tabs: [id])
+            return app.addToChat(tabs: [id])
         }
-        if case .ask(let job) = action { return ask(job) }
+        if case .ask(let job) = action { return app.ask(job) }
         if case .script(let id) = action {
             guard let script = runs.savedScripts.first(where: { $0.id == id }) else { return NSSound.beep() }
-            return replay(id, in: script.space)
+            return app.replay(id, in: script.space)
         }
         if let anchor, let current, current.list.tab(anchor) != nil {
             return addToSplit(action, anchor: anchor, in: current)
@@ -305,7 +305,7 @@ extension AppController {
         switch action {
         case .open(let spec):
             guard let url = URL(string: spec) else { return }
-            Task { await openURL(url) }
+            Task { await app.openURL(url) }
         case .tab(let spaceID, let id):
             // LinkRouter could send the page back to its own Space, so another Space's tab opens here directly.
             if let row, row.elsewhere != nil, let current, let spec = barLink(row), let url = URL(string: spec) {
@@ -340,8 +340,8 @@ extension AppController {
 
     func showTab(_ id: String, in spaceID: String) async {
         // A favorite has its tile in every Space, so it shows in place and the Space in front stays.
-        if current?.space.id != spaceID, let home = favoriteHome(id) { return await showGuest(id, home: home) }
-        if let space = spaces.find(spaceID), current?.space.id != spaceID { await activate(space) }
+        if current?.space.id != spaceID, let home = app.favoriteHome(id) { return await showGuest(id, home: home) }
+        if let space = spaces.find(spaceID), current?.space.id != spaceID { await app.activate(space) }
         guard let current, current.space.id == spaceID, current.list.tab(id) != nil else { return NSSound.beep() }
         showTab(id)
     }

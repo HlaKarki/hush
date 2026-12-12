@@ -73,7 +73,7 @@ extension AppController {
             }.first
         }
         Task {
-            if let (space, tab) = home { await showTab(tab, in: space) }
+            if let (space, tab) = home { await main.showTab(tab, in: space) }
             bringForward()
         }
     }
@@ -87,7 +87,7 @@ extension AppController {
         guard let tab = tabs.id(of: page) else { return }
         guard sitePickOpen(for: tabs) else { return Log.line("a page asked to come forward with no banner pick, so it stays where it is") }
         Task {
-            await showTab(tab, in: tabs.space.id)
+            await main.showTab(tab, in: tabs.space.id)
             bringForward()
         }
     }

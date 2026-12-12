@@ -63,15 +63,15 @@ extension AppController {
         made.onBackedOut = { [weak self, unowned made] page, url in
             guard let id = made.id(of: page) else { return }
             made.backOut(id, from: url)
-            self?.closeAfterEvent(id)
+            self?.main.closeAfterEvent(id)
         }
         made.browser.onNewPage = { [weak self, unowned made] page, foreground, opener, opening in
-            self?.pageOpened(page, in: made, foreground: foreground, opener: opener, opening: opening)
+            self?.main.pageOpened(page, in: made, foreground: foreground, opener: opener, opening: opening)
             // A service worker can answer a banner pick with a new tab in place of a shown one.
             if foreground, self?.sitePickOpen(for: made) == true { self?.bringForward() }
         }
         made.peekGate = { [weak self, unowned made] id in self?.main.peekGate(made, id) ?? false }
-        made.browser.onPageClosed = { [weak self, unowned made] in self?.pageClosed($0, in: made) }
+        made.browser.onPageClosed = { [weak self, unowned made] in self?.main.pageClosed($0, in: made) }
         made.browser.onActions = { [weak self, unowned made] in if made.browser === self?.shownBrowser { self?.refreshExtensions() } }
         made.browser.onPopup = { [weak self, unowned made] popup in
             self?.main.extensionPopups?.arrived(popup, from: made.browser, current: made.browser === self?.shownBrowser)
@@ -122,7 +122,7 @@ extension AppController {
         }
         if let from, let index, !handOff { pagingForward = index > from }
         refreshExtensions()
-        showTab(next.list.active)
+        main.showTab(next.list.active)
         refreshSidebar()
         scheduleSave()
         // The bench reads the hold from this line, so keep its words.
@@ -245,7 +245,7 @@ extension AppController {
 
     func showAsk(_ ask: Ask, reply: @escaping (String?) -> Void) {
         guard askFree, let appAsk else { return NSSound.beep() }
-        closeCommandBar()
+        main.closeCommandBar()
         appAsk.show(ask, reply: reply)
     }
 
@@ -430,9 +430,9 @@ extension AppController {
         guard !agentsBlock(space) else { return }
         if current?.space.id == id { await activate(spaces.list[index - 1]) }
         guard current?.space.id != id else { return NSSound.beep() }
-        if guest?.tabs.space.id == id { showTab(current?.list.active) }
+        if guest?.tabs.space.id == id { main.showTab(current?.list.active) }
         if let tabs = spaceTabs[id] {
-            endLends(tabs.pages.keys, in: tabs)
+            main.endLends(tabs.pages.keys, in: tabs)
             tabs.quitting = true
         }
         // Other Spaces can share the profile, so only this Space's own windows close.

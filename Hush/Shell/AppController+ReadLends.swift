@@ -39,7 +39,7 @@ extension AppController {
     func showOrigin(_ run: ClaudeRuns.Run) async {
         guard let origin = run.origin, let space = originSpace(run) else { return }
         if spaceTabs[space] === front?.tabs, front?.id == origin.tab, page != nil { return }
-        await showTab(origin.tab, in: space)
+        await main.showTab(origin.tab, in: space)
     }
 
     // A follow-up reads the chat's own tab, wherever it is now, and nil means that tab is gone.

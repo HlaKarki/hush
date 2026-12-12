@@ -7,7 +7,7 @@ enum WindowKind {
 
 // One browser window's state: its shell, shown Space and overlays. AppController keeps what the app shares.
 @MainActor
-final class BrowserWindow: NSObject {
+final class BrowserWindow: NSObject, SidebarSource {
     unowned let app: AppController
     let kind: WindowKind
 
@@ -61,9 +61,19 @@ final class BrowserWindow: NSObject {
     var previewSpace: Space?
     // A committed swipe waits for its Space's profile, so fingers in that time do nothing.
     var committing: String?
-    lazy var sidebarBuilder = SidebarModelBuilder(host: app)
+    lazy var sidebarBuilder = SidebarModelBuilder(host: self)
     var commandBar: CommandBar?
-    var barJob = AppController.BarJob.tab
+    var barJob = BarJob.tab
+    // The tab Add Split View opened the command bar for, until the bar closes.
+    // What Return in the open bar does: a new tab, a tab beside this tab's split, a new tab in this folder, or a tab for the shown chat.
+    enum BarJob: Equatable {
+        case tab, split(String), folder(String), chat
+    }
+    var splitAnchor: String? { if case .split(let anchor) = barJob { anchor } else { nil } }
+    var barFolder: String? { if case .folder(let id) = barJob { id } else { nil } }
+    var commandIcons: [String: NSImage] = [:]
+    // The bar asks again on every keystroke, so one lookup per address serves every row waiting on it.
+    var iconWaiters: [String: [(NSImage) -> Void]] = [:]
     // What the bar held when Cmd+T closed it, so the next Cmd+T brings it back.
     var keptBar: CommandBar.Kept?
     var barCommands: [MenuCommands.Entry] = []
@@ -114,13 +124,16 @@ final class BrowserWindow: NSObject {
     // The old list's picture is a main-thread draw, so the refresh that swaps the list takes it and the page is asked to show first.
     var pagingForward: Bool?
 
+    func favoriteIcon(_ id: String) -> NSImage? { app.favoriteIcons.icon(id) }
+    var downloads: DownloadList { app.downloads }
+
     func build() {
         let win = makeWindow()
         let field = makeAddressField()
         let toolbar = ToolbarView(addressField: field)
         toolbar.onHistoryMenu = { [weak self] forward in self?.historyMenu(forward: forward) }
         let sidebar = SidebarView()
-        sidebar.actions = app
+        sidebar.actions = self
         let root = ShellView(sidebar: sidebar, toolbar: toolbar)
         root.onPointer = { [weak self] point in self?.sidebarPointer(point) }
         root.onDockMoved = { [weak self] in
@@ -143,11 +156,11 @@ final class BrowserWindow: NSObject {
             overlay.pin(to: root)
         }
         commandBar = bar
-        app.tintPanels(root.tint)
-        root.onTint = { [weak self] tint, blend in self?.app.tintPanels(tint, blend: blend) }
+        tintPanels(root.tint)
+        root.onTint = { [weak self] tint, blend in self?.tintPanels(tint, blend: blend) }
         bar.toast = toast
         // Undo can bring a tab back while the bar shows over the empty card, so the bar closes before the toast acts.
-        toast?.willAct = { [weak self] in self?.app.closeCommandBar() }
+        toast?.willAct = { [weak self] in self?.closeCommandBar() }
         cardLater = panel
         win.contentView = root
         shell = root
@@ -203,18 +216,18 @@ final class BrowserWindow: NSObject {
         let bar = CommandBar()
         bar.isHidden = true
         bar.pageCard = root.card
-        bar.onText = { [weak self] text, preventInline in self?.app.suggest(text, preventInline: preventInline) }
-        bar.onChoose = { [weak self] row, text in self?.app.choose(row, typed: text) }
-        bar.onClose = { [weak self] in self?.app.closeCommandBar() }
+        bar.onText = { [weak self] text, preventInline in self?.suggest(text, preventInline: preventInline) }
+        bar.onChoose = { [weak self] row, text in self?.choose(row, typed: text) }
+        bar.onClose = { [weak self] in self?.closeCommandBar() }
         bar.onTile = { [weak self] id in
-            self?.app.closeCommandBar()
-            self?.app.pick(id)
+            self?.closeCommandBar()
+            self?.pick(id)
         }
-        bar.onRemove = { [weak self] row in self?.app.removeSuggestion(row) }
-        bar.loadIcon = { [weak self] row, done in self?.app.commandIcon(row, done) }
+        bar.onRemove = { [weak self] row in self?.removeSuggestion(row) }
+        bar.loadIcon = { [weak self] row, done in self?.commandIcon(row, done) }
         bar.siteFor = { [weak self] keyword in self?.barSites.first { $0.keyword == keyword } }
-        bar.actionsFor = { [weak self] row in self?.app.barActions(row) ?? [] }
-        bar.onAction = { [weak self] kind, row in self?.app.barAction(kind, row) }
+        bar.actionsFor = { [weak self] row in self?.barActions(row) ?? [] }
+        bar.onAction = { [weak self] kind, row in self?.barAction(kind, row) }
         bar.onBlocked = { [weak self] reason in self?.toast?.show(reason, .note) }
         return bar
     }
@@ -379,9 +392,9 @@ final class BrowserWindow: NSObject {
         let empty = Later<EmptyCard>({ [weak self] in
             let empty = EmptyCard()
             empty.onNewTab = { [weak self] in self?.app.newTab(nil) }
-            empty.onTile = { [weak self] id in self?.app.pick(id) }
+            empty.onTile = { [weak self] id in self?.pick(id) }
             empty.onRecent = { [weak self] page in page.kind == .closed ? self?.reopen(page.id) : self?.unarchive(page.id) }
-            empty.pageIcon = { [weak self] url, done in self?.app.pageIcon(url, done) }
+            empty.pageIcon = { [weak self] url, done in self?.pageIcon(url, done) }
             return empty
         }, placed: { [weak card = root.card] empty in
             guard let card else { return }
@@ -455,10 +468,10 @@ final class BrowserWindow: NSObject {
                 sidebar.showDownloads(false)
             }
             popups?.mouseDown(event)
-            self?.app.paneClicked(event)
-            self?.app.pageTouched(event)
+            self?.paneClicked(event)
+            self?.pageTouched(event)
         }
-        win.onKeyDown = { [weak self] event in self?.app.pageTouched(event) }
+        win.onKeyDown = { [weak self] event in self?.pageTouched(event) }
         win.inTitleRow = { [weak self, weak win] point in
             guard let shell = self?.shell, let win, let content = win.contentView,
                   !shell.toolbar.isHidden, !win.styleMask.contains(.fullScreen),

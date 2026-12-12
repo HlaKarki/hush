@@ -80,7 +80,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     var committing: String? { get { main.committing } set { main.committing = newValue } }
     var sidebarBuilder: SidebarModelBuilder { get { main.sidebarBuilder } set { main.sidebarBuilder = newValue } }
     private(set) var commandBar: CommandBar? { get { main.commandBar } set { main.commandBar = newValue } }
-    var barJob: BarJob { get { main.barJob } set { main.barJob = newValue } }
+    var barJob: BrowserWindow.BarJob { get { main.barJob } set { main.barJob = newValue } }
     var keptBar: CommandBar.Kept? { get { main.keptBar } set { main.keptBar = newValue } }
     var barCommands: [MenuCommands.Entry] { get { main.barCommands } set { main.barCommands = newValue } }
     var barPages: [String: String] { get { main.barPages } set { main.barPages = newValue } }
@@ -147,7 +147,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var quitLittles: [String: Int] = [:]
     // A save rewrites tabs.json whole, so it keeps the Little windows a launch hasn't brought back yet and the ones an import brought for the next launch.
     var pendingLittles: [SavedLittle] = []
-    private lazy var favoriteIcons = FavoriteIcons(folder: supportDir.appending(path: "favorite-icons"))
+    lazy var favoriteIcons = FavoriteIcons(folder: supportDir.appending(path: "favorite-icons"))
     private lazy var session = SessionStore(url: supportDir.appending(path: "tabs.json")) { [unowned self] in collectTabs() }
     var tabsFile: TabsFile {
         get { session.file }
@@ -183,16 +183,6 @@ final class AppController: NSObject, NSApplicationDelegate {
         weak var page: HushPage?
     }
     var loadWaits: [LoadWait] = []
-    // The tab Add Split View opened the command bar for, until the bar closes.
-    // What Return in the open bar does: a new tab, a tab beside this tab's split, a new tab in this folder, or a tab for the shown chat.
-    enum BarJob: Equatable {
-        case tab, split(String), folder(String), chat
-    }
-    var splitAnchor: String? { if case .split(let anchor) = barJob { anchor } else { nil } }
-    var barFolder: String? { if case .folder(let id) = barJob { id } else { nil } }
-    var commandIcons: [String: NSImage] = [:]
-    // The bar asks again on every keystroke, so one lookup per address serves every row waiting on it.
-    var iconWaiters: [String: [(NSImage) -> Void]] = [:]
     var findBar: FindBar? { findLater?.made }
     private(set) var zaps: Zaps!
     private(set) var boosts: Boosts!
@@ -453,7 +443,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         agents.lends.onChange = { [weak self] in
             self?.refreshSidebar()
-            self?.refreshDrives()
+            self?.main.refreshDrives()
             self?.showStoreOffer()
         }
     }
@@ -712,13 +702,13 @@ final class AppController: NSObject, NSApplicationDelegate {
     func tabsChanged(_ tabs: SpaceTabs, _ change: SpaceTabs.Change) {
         let save = change != .redraw
         // Only a favorite shows outside its own Space, so one that stops being a favorite gives the card back.
-        if let guest, guest.tabs === tabs, !tabs.list.isFavorite(guest.id) { showTab(current?.list.active) }
+        if let guest, guest.tabs === tabs, !tabs.list.isFavorite(guest.id) { main.showTab(current?.list.active) }
         if tabs === current {
             // A launch or an Arc import brings hundreds of icons at once, and a page rewrites its title often, so only the user's own moves redraw at once.
             if change == .save { refreshSidebar() } else { refreshSidebarSoon() }
             // Closing or pinning a tab's opener changes whether Back can leave it.
             updateNavButtons()
-            if save { syncPanesSoon() }
+            if save { main.syncPanesSoon() }
         } else if shownReads(tabs.space.id, favorites: !tabs.list.favorites.isEmpty) {
             refreshSidebarSoon()
             if tabs === guest?.tabs { updateNavButtons() }
@@ -757,7 +747,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         sidebarBuilder.refreshMedia()
         sidebar.update(sidebarBuilder.model(for: current.space), list: previewSpace.map(sidebarBuilder.model(for:)))
         if let forward { sidebar.enterList(forward: forward, leaving: picture) }
-        if emptyCard?.isHidden == false { showEmptyNote() }
+        if emptyCard?.isHidden == false { main.showEmptyNote() }
         // A chat redraws its whole transcript, so only the empty state follows a title change from here.
         // A chat's text stays as it is through a sidebar change, while its chips follow a closed or renamed tab.
         if answerCard?.run == nil { refreshPanel() } else if shell?.panelShown == true, panelKey == shownPanelKey {
@@ -769,7 +759,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     func media(_ command: MediaCommand) {
         guard let shown = sidebarBuilder.shown, let page = spaceTabs[shown.space]?.pages[shown.tab] else { return }
         switch command {
-        case .show: Task { await showTab(shown.tab, in: shown.space) }
+        case .show: Task { await main.showTab(shown.tab, in: shown.space) }
         case .control(let control): page.controlMedia(control)
         }
     }
@@ -940,7 +930,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             return nil
         }
         // A Space switch already pages the list in, so only a tab in the Space the user is in drops in.
-        showTab(target == from ? dropIn(url, in: tabs) : tabs.openTab(url))
+        main.showTab(target == from ? dropIn(url, in: tabs) : tabs.openTab(url))
         return window
     }
 
@@ -1043,7 +1033,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     func openInNewTab(_ address: String) {
         guard let current, let url = URL(string: address) else { return }
-        showTab(dropIn(url, in: current))
+        main.showTab(dropIn(url, in: current))
     }
 
     // A new tab drops into the list the way a background link's row does, while its page shows at once.
@@ -1104,11 +1094,11 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     @objc func newTab(_ sender: Any?) {
-        if let bar = commandBar, !bar.isHidden { return closeCommandBar(keep: true) }
+        if let bar = commandBar, !bar.isHidden { return main.closeCommandBar(keep: true) }
         leaveLittle()
         endPeek()
         extensionPopups?.close("new tab")
-        openCommandBar()
+        main.openCommandBar()
         guard let kept = keptBar, commandBar?.isHidden == false else { return }
         keptBar = nil
         commandBar?.restore(kept)
@@ -1282,7 +1272,7 @@ extension AppController: PagePiPPresenter {
             return page.endPiP(stopPlayback: false)
         }
         Task {
-            await showTab(id, in: spaceID)
+            await main.showTab(id, in: spaceID)
             page.endPiP(stopPlayback: false)
             comeForward()
         }
@@ -1298,7 +1288,3 @@ extension AppController: PageBackPresenter {
 }
 
 extension AppController: ArcImportHost {}
-
-extension AppController: SidebarSource {
-    func favoriteIcon(_ id: String) -> NSImage? { favoriteIcons.icon(id) }
-}

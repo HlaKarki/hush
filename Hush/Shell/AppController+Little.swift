@@ -164,7 +164,7 @@ extension AppController {
             little.release()
             tabs.browser.take(page, from: little.browser)
             let id = tabs.adopt(page)
-            showTab(id)
+            main.showTab(id)
             little.window.close()
             Log.line("little window moved into tab \(id)")
             comeForward()
@@ -183,7 +183,7 @@ extension AppController {
             guard let tabs = current, tabs.space.id == space.id else {
                 return Log.line("FAIL a Little window's page didn't open because \(space.id) didn't load")
             }
-            showTab(tabs.openTab(url))
+            main.showTab(tabs.openTab(url))
             Log.line("little window opened in \(space.id)")
             comeForward()
         }
@@ -203,7 +203,7 @@ extension AppController {
         guard let tabs = spaceTabs[little.space.id] else { return little.browser.closePage(page) }
         tabs.browser.take(page, from: little.browser)
         let id = tabs.adopt(page)
-        if foreground, tabs === current { showTab(id) }
+        if foreground, tabs === current { main.showTab(id) }
     }
 
     // A private page's new tab must never reach a Space's regular browser, so it gets a private window of its own.

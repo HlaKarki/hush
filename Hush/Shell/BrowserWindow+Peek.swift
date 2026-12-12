@@ -64,7 +64,7 @@ extension BrowserWindow {
         linkPeek = nil
         app.linkPeekView?.hide()
         // Like a favorite's link, its Peek grows into a tab of the Space the user is in when the two share a profile.
-        let home = peek.tabs === guest?.tabs ? app.keeper(of: peek.page, from: peek.tabs) : peek.tabs
+        let home = peek.tabs === guest?.tabs ? keeper(of: peek.page, from: peek.tabs) : peek.tabs
         let id = home.adopt(peek.page, openedBy: peek.tabs.pages[peek.tab])
         Log.line("peek moved into tab \(id)")
         // Another profile's page can't join this Space, so it becomes a tab of the favorite's own Space.
@@ -74,7 +74,7 @@ extension BrowserWindow {
             return
         }
         guard home === current else { return }
-        app.showTab(id)
+        showTab(id)
         if let from, let card = shell?.card { Motion.morph(card, from: from, name: "peekExpand", duration: 0.25) }
     }
 
@@ -139,7 +139,7 @@ extension BrowserWindow {
         // The switch is about pages, so Claude's page comes back with the chat panel left as the user has it.
         if let task = AppController.recentTask(id) { return app.showClaudePage(task: task, panel: false) }
         guard let owner = app.tabs(holding: id) else { return }
-        guard owner !== current, !owner.list.isFavorite(id) else { return app.pick(id) }
+        guard owner !== current, !owner.list.isFavorite(id) else { return pick(id) }
         // The Space would show its own last tab first, so the pick becomes its active tab before the switch.
         owner.select(id)
         Task { await app.activate(owner.space) }
@@ -176,16 +176,16 @@ extension BrowserWindow {
 
     func stepTab(_ offset: Int) {
         guard let id = WindowFavorites.step(from: app.front?.id, by: offset, in: walkOrder) else { return }
-        app.pick(id)
+        pick(id)
     }
 
     // Tags 0 to 7 pick a tab by its place in the sidebar, and 8 picks the last one, like Cmd+9 in Chrome.
     @objc func selectTabAt(_ sender: NSMenuItem) {
         let order = walkOrder
         guard let last = order.last else { return }
-        if sender.tag == 8 { return app.pick(last) }
+        if sender.tag == 8 { return pick(last) }
         guard order.indices.contains(sender.tag) else { return }
-        app.pick(order[sender.tag])
+        pick(order[sender.tag])
     }
 
     // NSWindow answers toggleSidebar: itself, so this action needs a name of its own.
@@ -278,13 +278,13 @@ extension BrowserWindow {
     // Back at the start of a link's tab closes it and shows the tab that opened it, the way Arc does.
     func returnToOpener() {
         guard let id = current?.list.active, let opener = openerOfShownTab else { return }
-        app.closeAfterEvent(id, showing: opener)
+        closeAfterEvent(id, showing: opener)
     }
     @objc func goForward(_ sender: Any?) { if !app.inWindow({ $0.goForward() }) { page?.goForward() } }
 
     func unarchive(_ id: String) {
         guard let tabs = current, tabs.unarchive(id) else { return NSSound.beep() }
-        app.showTab(id)
+        showTab(id)
     }
 
     func historyMenu(forward: Bool) -> NSMenu? {

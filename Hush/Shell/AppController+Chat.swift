@@ -371,14 +371,14 @@ extension AppController {
         openBar(for: .chat, placeholder: "Add Tab to Chat")
     }
 
-    func openBar(for job: BarJob, placeholder: String) {
+    func openBar(for job: BrowserWindow.BarJob, placeholder: String) {
         endPeek()
         extensionPopups?.close("new tab")
         let wasOpen = commandBar?.isHidden == false
         barJob = job
         commandBar?.field.placeholderString = placeholder
-        openCommandBar()
-        if wasOpen, let bar = commandBar { suggest(bar.field.stringValue, preventInline: true) }
+        main.openCommandBar()
+        if wasOpen, let bar = commandBar { main.suggest(bar.field.stringValue, preventInline: true) }
     }
 
     // Most recent first, leaving out the chat's own tab and the tabs it already holds.
@@ -416,7 +416,7 @@ extension AppController {
     @objc func toggleDownloads(_ sender: Any?) {
         guard let shell, appAsk?.showing == nil else { return }
         if shell.sidebar.downloadsShown { return shell.sidebar.showDownloads(false) }
-        closeCommandBar()
+        main.closeCommandBar()
         extensionPopups?.close("downloads")
         // The panel lives in the sidebar, so a hidden sidebar slides out to show it.
         if !shell.sidebarShown { shell.peekSidebar(true) }

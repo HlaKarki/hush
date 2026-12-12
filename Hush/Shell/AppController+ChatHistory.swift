@@ -177,7 +177,7 @@ extension AppController {
     // A chat whose tab is closed or in another Space opens loose and says so, since opening an answer never leaves the page the user is on.
     func openAnswer(_ name: String, then: (() -> Void)? = nil) {
         guard cardLater != nil, let run = runs.run(name) else { return }
-        closeCommandBar()
+        main.closeCommandBar()
         historyShown = false
         Task {
             if showsInPlace(run) { await showOrigin(run) }
@@ -215,7 +215,7 @@ extension AppController {
                 toast?.show("Couldn't reopen the tab", .problem)
                 return
             }
-            await showTab(origin.tab, in: origin.space)
+            await main.showTab(origin.tab, in: origin.space)
             guard runs.run(name) === run else { return }
             attach(run)
         }

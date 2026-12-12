@@ -1,14 +1,14 @@
 import AppKit
 import HushCore
 
-extension AppController {
+extension BrowserWindow {
     // A tile's menu and drags reach a favorite whose Space hasn't loaded, so that Space's profile loads before the change.
     func withOwner(of id: String, _ body: @escaping (SpaceTabs) -> Void) {
-        if let owner = tabs(holding: id) { return body(owner) }
-        guard let home = favoriteHome(id) else { return }
+        if let owner = app.tabs(holding: id) { return body(owner) }
+        guard let home = app.favoriteHome(id) else { return }
         Task {
             do {
-                let owner = try await tabs(for: home, startTab: false)
+                let owner = try await app.tabs(for: home, startTab: false)
                 if owner.list.tab(id) != nil { body(owner) }
             } catch {
                 Log.line("FAIL the \(home.name) profile failed to load: \(error)")
@@ -19,8 +19,8 @@ extension AppController {
 
     // A favorite of another Space shows in place as a guest, and any other tab belongs to the Space in front.
     func pick(_ id: String) {
-        leaveClaudePage(toTab: false)
-        guard let current, current.list.tab(id) == nil, let home = favoriteHome(id) else { return showTab(id) }
+        app.leaveClaudePage(toTab: false)
+        guard let current, current.list.tab(id) == nil, let home = app.favoriteHome(id) else { return showTab(id) }
         Task { await showGuest(id, home: home) }
     }
 
@@ -29,7 +29,7 @@ extension AppController {
         wantedGuest = id
         let owner: SpaceTabs
         do {
-            owner = try await tabs(for: home, startTab: false)
+            owner = try await app.tabs(for: home, startTab: false)
         } catch {
             Log.line("FAIL the \(home.name) profile failed to load: \(error)")
             if wantedGuest == id { NSSound.beep() }
@@ -41,9 +41,9 @@ extension AppController {
         wantedGuest = nil
         guest = (owner, id)
         show(next)
-        refreshSidebar()
-        refreshExtensions()
-        focusPage()
+        app.refreshSidebar()
+        app.refreshExtensions()
+        app.focusPage()
         Log.line("favorite \(id) of \(home.id) shows in \(current?.space.id ?? "no Space")")
     }
 
@@ -55,23 +55,23 @@ extension AppController {
         page = nil
         _ = leaving.tabs.close(leaving.id)
         showTab(current?.list.active)
-        refreshSidebar()
-        refreshExtensions()
+        app.refreshSidebar()
+        app.refreshExtensions()
     }
 
     func showTab(_ id: String?) {
         guard let current else { return }
         // A new tab or another Space's tab takes the user away from Claude's page, so the card gives the page back first.
         // Showing the tab the user already has keeps the page, since a chat asked on it opens its own panel.
-        if claudeTask != nil, id == nil || id != current.list.active { leaveClaudePage(toTab: false) }
+        if claudeTask != nil, id == nil || id != current.list.active { app.leaveClaudePage(toTab: false) }
         let leftGuest = guest != nil
         guest = nil
         wantedGuest = nil
         // The Space's own tab can already be its shown one, so no list change redraws the tile that was lit.
         defer {
             if leftGuest {
-                refreshSidebar()
-                refreshExtensions()
+                app.refreshSidebar()
+                app.refreshExtensions()
             }
         }
         guard let id, let next = current.page(for: id) else {
@@ -81,7 +81,7 @@ extension AppController {
         }
         current.select(id)
         show(next)
-        focusPage()
+        app.focusPage()
     }
 
     // A split shows every pane and focuses next. A pane that stays on screen keeps its view, sleep timer and video.
@@ -91,14 +91,14 @@ extension AppController {
         if !panes.contains(where: { $0 === next }) { panes = [next] }
         // Claude's page can cover the tab while it changes underneath, and the user sees the tab only once that page leaves.
         if claudeTask == nil, let id = (guest?.tabs ?? current)?.id(of: next) { recentTabs.visit(id) }
-        if linkPeek != nil, next !== page { main.closePeek("tab switch", refocus: false) }
-        if let zap, zap.page !== next { main.endZap(refocus: false) }
-        if let capture, capture.page !== next { main.endCapture(refocus: false) }
-        if boosting != nil, boostPage !== next { main.endBoost(refocus: false) }
+        if linkPeek != nil, next !== page { closePeek("tab switch", refocus: false) }
+        if let zap, zap.page !== next { endZap(refocus: false) }
+        if let capture, capture.page !== next { endCapture(refocus: false) }
+        if boosting != nil, boostPage !== next { endBoost(refocus: false) }
         if fullScreen?.active == true, fullScreen?.page !== next { fullScreen?.end() }
         if let shown = page, shown !== next {
             shown.dialogs = nil
-            main.closeFind(focusPage: false)
+            closeFind(focusPage: false)
             extensionPopups?.close("tab switch")
         }
         if page !== next { looseChat = nil }
@@ -106,18 +106,18 @@ extension AppController {
         // The video floats before its page leaves the window, the way Arc does it.
         for gone in leaving where gone.canAutoPiP { gone.startPiP() }
         stage.show(panes, focused: next)
-        emptyCard?.isHidden = true
+        app.emptyCard?.isHidden = true
         page = next
         for pane in panes {
-            tabSleep.shown(pane)
-            readWoke.remove(pane)
-            if let made = readMade.first(where: { $0.value.page === pane }) {
-                readMade[made.key] = nil
-                profile(holding: made.key)?.keepInHistory(pane)
+            app.tabSleep.shown(pane)
+            app.readWoke.remove(pane)
+            if let made = app.readMade.first(where: { $0.value.page === pane }) {
+                app.readMade[made.key] = nil
+                app.profile(holding: made.key)?.keepInHistory(pane)
             }
             pane.wake()
         }
-        for gone in leaving { tabSleep.hidden(gone) }
+        for gone in leaving { app.tabSleep.hidden(gone) }
         shownPanes = panes
         refreshDrives(animated: false)
         for pane in panes {
@@ -126,8 +126,8 @@ extension AppController {
         }
         next.dialogs = cardDialog
         permissionPrompt?.show(for: next)
-        pageChanged(next)
-        followPanel()
+        app.pageChanged(next)
+        app.followPanel()
     }
 
     // A closed page can still sit in shownPanes until the next show, and it must not get a sleep timer or a video.
@@ -141,10 +141,10 @@ extension AppController {
         panesPending = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.main.panesPending = false
-            guard let current = self.main.current, let page = self.page, let id = current.id(of: page) else { return }
+            self.panesPending = false
+            guard let current = self.current, let page = self.page, let id = current.id(of: page) else { return }
             let wanted = current.panes(for: id)
-            guard wanted.count != self.main.shownPanes.count || zip(wanted, self.main.shownPanes).contains(where: { $0 !== $1 }) else { return }
+            guard wanted.count != self.shownPanes.count || zip(wanted, self.shownPanes).contains(where: { $0 !== $1 }) else { return }
             self.show(page)
         }
     }
@@ -248,16 +248,16 @@ extension AppController {
 
     // A Space with no tabs keeps the window, so an address typed next opens a tab in that Space.
     func showEmpty() {
-        main.closePeek("no tab", refocus: false)
+        closePeek("no tab", refocus: false)
         looseChat = nil
         let leaving = shownPanes.filter(tracked)
         for gone in leaving where gone.canAutoPiP { gone.startPiP() }
         fullScreen?.end()
-        main.closeFind(focusPage: false)
+        closeFind(focusPage: false)
         shell?.toolbar.showZoom(nil)
         shell?.toolbar.showInsecure(false)
         shell?.toolbar.showStore(nil)
-        for gone in leaving { tabSleep.hidden(gone) }
+        for gone in leaving { app.tabSleep.hidden(gone) }
         shownPanes = []
         refreshDrives(animated: false)
         page?.dialogs = nil
@@ -268,13 +268,13 @@ extension AppController {
         addressField?.stringValue = ""
         syncedAddress = ""
         window?.title = "Hush"
-        updateNavButtons()
-        followPanel()
+        app.updateNavButtons()
+        app.followPanel()
         if let field = addressField { window?.makeFirstResponder(field) }
     }
 
     func pageOpened(_ opened: HushPage, in tabs: SpaceTabs, foreground: Bool, opener: HushPage?, opening: PageOpening) {
-        if opening == .peek { return main.openPeek(opened, from: opener, in: tabs) }
+        if opening == .peek { return openPeek(opened, from: opener, in: tabs) }
         // The user opens a favorite's link in the Space the user is in, so a Space on the favorite's profile takes the page itself.
         if opening == .tab, tabs === guest?.tabs, opener != nil, opener === page {
             let home = keeper(of: opened, from: tabs)
@@ -308,12 +308,12 @@ extension AppController {
         }
         guard foreground else { return }
         tabs.select(id)
-        if fromGuest { Task { await activate(tabs.space) } }
+        if fromGuest { Task { await app.activate(tabs.space) } }
         guard tabs === current else { return }
         // A favorite's link that joined this Space leaves the favorite behind, so showTab ends the guest.
         if guest != nil { return showTab(id) }
         show(opened)
-        focusPage()
+        app.focusPage()
     }
 
     // The Space in front when it runs on the guest's profile, which then holds the page, and the guest's own Space otherwise.
@@ -329,7 +329,7 @@ extension AppController {
     }
 
     func pageClosed(_ closed: HushPage, in tabs: SpaceTabs) {
-        if closed === linkPeek?.page { return main.closePeek("page closed", dropPage: false) }
+        if closed === linkPeek?.page { return closePeek("page closed", dropPage: false) }
         if !tabs.quitting { agents.lends.pageClosed(closed) }
         let wasGuest = tabs === guest?.tabs && closed === page
         var closing: (next: String?, wasActive: Bool)?
@@ -350,7 +350,7 @@ extension AppController {
         var list = tabsFile.spaces[id] ?? TabList()
         body(&list)
         tabsFile.spaces[id] = list
-        scheduleSave()
+        app.scheduleSave()
     }
 
     func shownTabRemoved(_ next: String?) {
@@ -377,7 +377,7 @@ extension AppController {
         guard let current, let card = emptyLater?.view else { return }
         let tiles = emptyCardTiles()
         let recent = EmptyTab.recent(closed: current.recentlyClosed(SpaceTabs.closedLimit), archived: current.archived(SpaceTabs.archiveLimit))
-        let tint = SpaceColor.mark(spaceColor(current.space.id), in: card.effectiveAppearance)
+        let tint = SpaceColor.mark(app.spaceColor(current.space.id), in: card.effectiveAppearance)
         card.show(EmptyCard.Content(tiles: tiles, recent: recent), tint: tint)
     }
 
@@ -396,7 +396,7 @@ extension AppController {
                 if guest?.id == id { return closeGuest() }
                 if current?.list.tab(id) != nil { return closeTab(id, showing: chosen) }
                 // A tile of another Space that isn't showing closes there, which only drops its page.
-                guard let owner = tabs(holding: id) else { return }
+                guard let owner = app.tabs(holding: id) else { return }
                 endLends([id], in: owner)
                 _ = owner.close(id)
             }
@@ -405,7 +405,7 @@ extension AppController {
 
     // The engine asks Leave this page? only for the tab the user sees, so a close that takes the shown tab asks its page first.
     func askShownFirst(_ ids: [String], then close: @escaping () -> Void) {
-        guard let front, ids.contains(front.id), let page = front.tabs.pages[front.id] else { return close() }
+        guard let front = app.front, ids.contains(front.id), let page = front.tabs.pages[front.id] else { return close() }
         page.askToClose { leave in if leave { close() } }
     }
 
@@ -440,7 +440,7 @@ extension AppController {
     // The engine holds a close while sendEvent runs, so the folder's pages close on the next turn as a single close does.
     func deleteFolder(_ id: String) {
         DispatchQueue.main.async { [weak self] in
-            guard let folder = self?.main.current?.list.folder(id) else { return }
+            guard let folder = self?.current?.list.folder(id) else { return }
             self?.askShownFirst(folder.tabs.map(\.id)) { [weak self] in self?.deleteFolderNow(id) }
         }
     }
@@ -461,7 +461,7 @@ extension AppController {
             toast?.hide()
             var back: [String] = []
             glideRows(in: current) { back = current.undelete(outcome.was) }
-            if outcome.wasActive, let shown, back.contains(shown), current === self.main.current, guest == nil { showTab(shown) }
+            if outcome.wasActive, let shown, back.contains(shown), current === self.current, guest == nil { showTab(shown) }
         }
     }
 
@@ -562,14 +562,14 @@ extension AppController {
         } else {
             toast?.show("Moved \(moving.count) tabs to \(space.name)", .moved)
         }
-        scheduleSave()
+        app.scheduleSave()
     }
 
     func moveFolder(_ id: String, to spaceID: String) async {
         guard let source = current, spaceID != source.space.id, let space = spaces.find(spaceID), let folder = source.list.folder(id) else { return }
         await carry(folder.tabs, from: source, to: space, place: { $0.placeFolder(folder) }, release: { source.releaseFolder(id) })
         toast?.show("Moved \(folder.name) to \(space.name)", .moved)
-        scheduleSave()
+        app.scheduleSave()
     }
 
     // The tabs join the other Space before they leave this one, so a switch that waits on a profile never shows a
@@ -580,7 +580,7 @@ extension AppController {
         // A Space on the same profile can hold the page itself, so the tab keeps its history, scroll, typed text and lend.
         let sibling = spaces.find(space.id)?.profile.map { engine.profiles[$0] === source.browser.profile } ?? false
         var target = spaceTabs[space.id]
-        if target == nil, sibling { target = try? await tabs(for: space, startTab: false) }
+        if target == nil, sibling { target = try? await app.tabs(for: space, startTab: false) }
         let kept = sibling && target != nil ? source.handOver(moving.map(\.id)) : [:]
         if let target {
             target.edit(place)
@@ -597,7 +597,7 @@ extension AppController {
             tabsFile.spaces[space.id] = list
         }
         endLends(moving.map(\.id), in: source)
-        if follow { await activate(space) }
+        if follow { await app.activate(space) }
         let next = release()
         if follow, current === source {
             page = nil
@@ -607,10 +607,10 @@ extension AppController {
 
     // Each tab stays in its own Space's list, so a drop among the tiles records the window's order and lines that Space's favorites up with it.
     func placeFavorite(_ id: String, at index: Int) {
-        guard let home = favoriteHome(id) ?? current.flatMap({ $0.list.tab(id) == nil ? nil : $0.space }) else { return }
-        let order = WindowFavorites.placing(id, at: index, in: favoriteTiles.map(\.id))
+        guard let home = app.favoriteHome(id) ?? current.flatMap({ $0.list.tab(id) == nil ? nil : $0.space }) else { return }
+        let order = WindowFavorites.placing(id, at: index, in: app.favoriteTiles.map(\.id))
         tabsFile.favorites = order
-        let own = Set(tabList(of: home.id)?.favorites.map(\.id) ?? [])
+        let own = Set(app.tabList(of: home.id)?.favorites.map(\.id) ?? [])
         let place = TabPlace.favorite(WindowFavorites.place(of: id, in: order, among: own))
         var redrawn = false
         if let owner = spaceTabs[home.id] {
@@ -619,8 +619,8 @@ extension AppController {
             editSaved(home.id) { _ = $0.move(id, to: place) }
         }
         // The sidebar glides once for each redraw inside a move, so a move the Space in front already redrew isn't drawn again.
-        if !redrawn { refreshSidebar() }
-        scheduleSave()
+        if !redrawn { app.refreshSidebar() }
+        app.scheduleSave()
     }
 
     func move(_ id: String, to place: TabPlace) {
@@ -631,12 +631,12 @@ extension AppController {
             return
         }
         // The drop names a place in this Space's list, and the tab belongs to another, so it pins first there.
-        guard let home = favoriteHome(id) else { return }
+        guard let home = app.favoriteHome(id) else { return }
         withOwner(of: id) { [weak self] owner in
             owner.move(id, to: .pinned(folder: nil, index: 0))
             // Another Space's change redraws a moment later, so the tile leaves now while the move still glides.
-            self?.refreshSidebar()
-            self?.main.toast?.show("Pinned in \(home.name)", .pinned, action: "Show") { [weak self] in
+            self?.app.refreshSidebar()
+            self?.toast?.show("Pinned in \(home.name)", .pinned, action: "Show") { [weak self] in
                 Task { await self?.showTab(id, in: home.id) }
             }
         }
@@ -645,8 +645,8 @@ extension AppController {
     // A favorite keeps its tile and its place when it moves, so only its profile changes and Hush stays on the Space in front.
     func moveFavorite(_ id: String, from source: SpaceTabs, toSpace spaceID: String) {
         guard spaceID != source.space.id, let space = spaces.find(spaceID), let tab = source.list.tab(id) else { return }
-        let order = favoriteTiles.map(\.id)
-        let shown = front?.id == id
+        let order = app.favoriteTiles.map(\.id)
+        let shown = app.front?.id == id
         endLends([id], in: source)
         let place = { (list: inout TabList) in
             list.place(tab, pinned: true)
@@ -662,11 +662,11 @@ extension AppController {
         _ = source.release(id)
         if shown {
             showTab(current?.list.active)
-            refreshExtensions()
+            app.refreshExtensions()
         }
-        refreshSidebar()
+        app.refreshSidebar()
         showMoved(tab.url, to: space)
-        scheduleSave()
+        app.scheduleSave()
     }
 
     func splitSelection(_ ids: [String]) {
@@ -686,15 +686,15 @@ extension AppController {
         }
         toast?.show("Moved to \(space.name)", .moved, action: "Always for \(site)") { [weak self] in
             self?.spaces.claimSite(site, for: space.id)
-            self?.main.toast?.show("Links to \(site) open in \(space.name)", .moved)
+            self?.toast?.show("Links to \(site) open in \(space.name)", .moved)
         }
     }
 
     // A title that landed during the edit was held back from the row, so the row refreshes even after Escape.
     func renameTab(_ id: String, to name: String?, byKey: Bool) {
         if let name { current?.rename(id, to: name) }
-        refreshSidebar()
-        if byKey { focusPage() }
+        app.refreshSidebar()
+        if byKey { app.focusPage() }
     }
 
     func newFolder(in parent: String?, at index: Int) {
@@ -712,18 +712,18 @@ extension AppController {
 
     func setFolderColor(_ id: String, _ hex: String?) {
         current?.setFolderColor(id, hex)
-        refreshSidebar()
+        app.refreshSidebar()
     }
 
     func setFolderIcon(_ id: String, _ text: String?) {
         current?.setFolderIcon(id, text)
-        refreshSidebar()
+        app.refreshSidebar()
     }
 
     func askFolderIcon(_ id: String) {
         guard let folder = current?.list.folder(id) else { return }
         let tint = folder.color.flatMap(SpaceColor.parse) ?? .secondaryLabelColor
-        showAsk(Ask(title: "Icon for \(folder.name)",
+        app.showAsk(Ask(title: "Icon for \(folder.name)",
                     message: "Pick an icon, or type an emoji or a letter. Control Command Space opens the emoji picker, and an empty field brings back the folder icon.",
                     field: .init(text: folder.icon ?? ""), confirm: "OK", icons: .init(tint: tint, picked: folder.icon))) { [weak self] text in
             guard let text else { return }
@@ -733,8 +733,8 @@ extension AppController {
 
     func renameFolder(_ id: String, to name: String?, byKey: Bool) {
         if let name { current?.renameFolder(id, to: name) }
-        refreshSidebar()
-        if byKey { focusPage() }
+        app.refreshSidebar()
+        if byKey { app.focusPage() }
     }
 
     // A tile's copy joins the favorite's own Space, so Hush goes there when that isn't the Space in front.
@@ -753,7 +753,7 @@ extension AppController {
     }
 
     func toggleMute(tab id: String) {
-        guard let page = tabs(holding: id)?.pages[id] else { return }
+        guard let page = app.tabs(holding: id)?.pages[id] else { return }
         page.setMuted(page.audio != .muted)
     }
 }

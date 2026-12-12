@@ -4,7 +4,7 @@ import HushCore
 extension BrowserWindow {
     @objc func addSplitView(_ sender: Any?) {
         guard let current, let active = current.list.active else { return }
-        if let refusal = app.splitRefusal(adding: nil, beside: active, in: current) {
+        if let refusal = splitRefusal(adding: nil, beside: active, in: current) {
             toast?.show(refusal, .note)
             return
         }
@@ -21,24 +21,24 @@ extension BrowserWindow {
 
     @objc func selectSplitAt(_ sender: NSMenuItem) {
         guard let run = shownSplit, run.indices.contains(sender.tag) else { return }
-        app.showTab(run[sender.tag])
+        showTab(run[sender.tag])
     }
 
     var shownSplit: [String]? { guest == nil ? current?.list.active.flatMap { current?.list.split(of: $0) } : nil }
 
     func stepSplit(_ offset: Int) {
         guard let run = shownSplit, let active = current?.list.active, let at = run.firstIndex(of: active) else { return }
-        app.showTab(run[(at + offset + run.count) % run.count])
+        showTab(run[(at + offset + run.count) % run.count])
     }
 
     @objc func closeActiveTab(_ sender: Any?) {
         if let little = app.little { return little.window.close() }
         // Cmd+W on Claude's page goes back to the user's tab, so the tab behind it stays open.
         if claudeTask != nil { return app.leaveClaudePage() }
-        if linkPeek != nil { return app.main.closePeek("Cmd+W") }
-        if let picked = shell?.sidebar.list.selection, !picked.isEmpty { return app.closeSelection(picked) }
+        if linkPeek != nil { return closePeek("Cmd+W") }
+        if let picked = shell?.sidebar.list.selection, !picked.isEmpty { return closeSelection(picked) }
         guard let id = app.front?.id else { return }
-        app.closeAfterEvent(id)
+        closeAfterEvent(id)
     }
 
     @objc func reopenTab(_ sender: Any?) { reopen(nil) }
@@ -210,7 +210,7 @@ extension BrowserWindow {
         guard let tabs = current else { return NSSound.beep() }
         Task {
             guard let id = await tabs.reopen(closed) else { return NSSound.beep() }
-            if tabs === current { app.showTab(id) }
+            if tabs === current { showTab(id) }
         }
     }
 
@@ -221,7 +221,7 @@ extension BrowserWindow {
 
     @objc func duplicateShownTab(_ sender: Any?) {
         guard let id = app.front?.id else { return }
-        app.duplicateTab(id)
+        duplicateTab(id)
     }
 
     @objc func toggleLend(_ sender: Any?) {
@@ -230,12 +230,12 @@ extension BrowserWindow {
     }
 
     func toggleLend(tab id: String) {
-        app.withOwner(of: id) { [weak self] owner in
+        withOwner(of: id) { [weak self] owner in
             guard let self else { return }
             if let lend = agents.lends.lend(forTab: id) { return agents.lends.unlend(lend.name, reason: .user) }
             guard let page = owner.page(for: id) else { return }
             // A sleeping page answers no read until it reloads, and only showing it reloads it.
-            if page.asleep { app.pick(id) }
+            if page.asleep { pick(id) }
             agents.lends.lend(page, tab: id, space: owner.space.id)
         }
     }
@@ -246,7 +246,7 @@ extension BrowserWindow {
     }
 
     func resetPermissions(tab id: String) {
-        app.withOwner(of: id) { [weak self] owner in
+        withOwner(of: id) { [weak self] owner in
             guard let self, let address = owner.pages[id]?.url?.absoluteString ?? owner.list.tab(id)?.url,
                   let url = URL(string: address), let host = url.host() else { return NSSound.beep() }
             let site = url.port.map { "\(host):\($0)" } ?? host
@@ -255,5 +255,5 @@ extension BrowserWindow {
         }
     }
 
-    @objc func nextTab(_ sender: Any?) { app.main.stepTab(1) }
+    @objc func nextTab(_ sender: Any?) { stepTab(1) }
 }

@@ -560,16 +560,18 @@ final class BrowserWindow: NSObject, SidebarSource {
     func showAtLaunch(_ win: HushWindow, focus sidebar: SidebarView) {
         // AppKit hands a new window's focus to its first text field and builds the field editor for it, so the sidebar holds focus until a page or a field takes it.
         win.makeFirstResponder(sidebar)
+        // Only the window an update relaunched may stay hidden, so a private window opened later always comes to the front.
+        let afterUpdate = isPrivate ? nil : options.afterUpdate
         if app.testing {
             win.placeOffscreen = true
             win.setFrameOrigin(NSPoint(x: -20000, y: 0))
             win.orderFrontRegardless()
             if (NSApp as? HushApplication)?.testKeyWindow == nil { app.actAsKey(win) } else { app.standInKey(win) }
-        } else if options.afterUpdate == .hidden {
+        } else if afterUpdate == .hidden {
             Log.line("opened hidden after an update")
             if !NSApp.isHidden { NSApp.hide(nil) }
             win.orderFront(nil)
-        } else if options.afterUpdate == .background {
+        } else if afterUpdate == .background {
             Log.line("opened behind the front app after an update")
             win.orderFront(nil)
         } else {

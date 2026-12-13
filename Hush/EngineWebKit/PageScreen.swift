@@ -37,8 +37,7 @@ final class ScreenArea: NSView {
     }
 }
 
-// The attachment view for Web Inspector. It fills the host and holds the area and the bar, so the frames WebKit sets when it docks,
-// undocks and resizes are the ones the mode wants.
+// WebKit docks the inspector by setting the attachment view's frame from its superview, so this one fills the host and holds the bar and the area.
 final class ScreenDock: NSView {
     let area = ScreenArea(frame: .zero)
 
@@ -173,13 +172,12 @@ extension HushPage {
         return layout.frame.width > area.bounds.width + 0.001
     }
 
-    // The bounce at a pinned edge would use up the gesture the frame needs, so it is off while the frame scrolls and back as it was after.
-    // WebKit resizes the attachment view to its superview's full width, so the mode hands it a view that fills the host.
     func attachInspector() {
         guard let web else { return }
         WebKitSPI.setInspectorAttachmentView.send(web, screen == nil ? nil : screenDock)
     }
 
+    // The bounce at a pinned edge would use up the gesture the frame needs, so it is off while the frame scrolls and back as it was after.
     private func syncRubberBanding() {
         guard let web else { return }
         if screenLayout?.scrolls == true {

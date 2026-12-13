@@ -89,7 +89,6 @@ final class ProfileExtensions: NSObject {
     private lazy var face = ChromeFaceHost(owner: self, profile: profile?.folder ?? "", dir: file?.deletingLastPathComponent(), testing: testing)
     private lazy var grants = ExtensionGrantFile(dir: file?.deletingLastPathComponent()) { [weak self] in self?.id(of: $0) }
 
-    // A private profile shares its Space's host, so this runs once for each profile that has a folder.
     init(profile: HushProfile, dir: URL?, testing: Bool) {
         _ = Self.schemeReady
         self.profile = profile
@@ -768,7 +767,6 @@ final class ProfileExtensions: NSObject {
         return true
     }
 
-    // What a private window can't use, so its puzzle list can name it.
     func offHere(in browser: HushBrowser) -> [ExtensionAction] {
         guard browser.profile.isPrivate else { return [] }
         return records.compactMap { record -> ExtensionAction? in

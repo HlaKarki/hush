@@ -52,7 +52,8 @@ final class StorePage: NSObject, WKScriptMessageHandlerWithReply {
                 box = CGRect(x: x * zoom, y: y * zoom, width: width * zoom, height: height * zoom)
             }
             if !page.profile.isPrivate { Log.line("store page add: \(id)") }
-            HushPage.storeAddClicked(page, id, box)
+            // The rect is in the web view's own points and a screen size frame sits away from the host's corner, so the ask falls back to the card's corner.
+            HushPage.storeAddClicked(page, id, page.screen == nil ? box : nil)
             replyHandler(nil, nil)
         default:
             replyHandler(nil, "unknown verb")

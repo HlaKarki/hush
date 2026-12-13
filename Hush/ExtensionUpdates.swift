@@ -113,7 +113,7 @@ final class ExtensionUpdates {
             switch answers[ask.id] {
             case .newer(let version):
                 // A version that waits for the user was downloaded once already, so later checks leave it at the store.
-                if state.waiting[ask.id] == version { continue }
+                if state.waiting[ask.id] == version || state.declined[ask.id] == version { continue }
                 Log.line("extension update found: \(ask.id) \(ask.version) to \(version)")
                 // A Space that hasn't opened keeps the old version asked, so the file Hush already kept serves it with no second download.
                 let kept = state.kept[ask.id] == version ? shared.kept(ask.id) : nil
@@ -127,6 +127,15 @@ final class ExtensionUpdates {
         }
         report.waiting = behind()
         return .success(report)
+    }
+
+    // The user chose to stay below the waiting version, so a check leaves it alone until a newer one arrives.
+    func keepVersion(_ id: String) {
+        change {
+            if let version = $0.waiting[id] { $0.declined[id] = version }
+            $0.waiting[id] = nil
+            $0.added[id] = nil
+        }
     }
 
     private func behind() -> Int {
@@ -168,7 +177,7 @@ final class ExtensionUpdates {
                 offered.failure = .wrongExtension
                 break
             }
-            switch UpdatePlan.step(installed: copy.version, found: found.version, more: found.added, approved: state.approved[id]) {
+            switch UpdatePlan.step(installed: copy.version, found: found.version, more: found.added, approved: state.approved[id], declined: state.declined[id]) {
             case .current:
                 continue
             case .ask:
@@ -231,7 +240,7 @@ final class ExtensionUpdates {
                 Log.line("extension update for \(id) brought \(found.id), so nothing installs")
                 return .wrongExtension
             }
-            switch UpdatePlan.step(installed: copy.version, found: found.version, more: found.added, approved: state.approved[id]) {
+            switch UpdatePlan.step(installed: copy.version, found: found.version, more: found.added, approved: state.approved[id], declined: state.declined[id]) {
             case .current:
                 change { $0.waiting[id] = nil }
                 return nil

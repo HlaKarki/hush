@@ -123,18 +123,24 @@ final class ExtensionButton: HoverView {
         }
         guard let image else { return }
         let side: CGFloat = 18
-        let rect = NSRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
+        let fraction: CGFloat = dimmed ? 0.4 : 1
         if image.isTemplate {
+            // A symbol keeps its own size and shape, as the toolbar's other icons do, so only one wider than the slot shrinks.
+            let scale = min(1, side / max(image.size.width, image.size.height, 1))
+            let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+            let rect = centerScanRect(NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
             let copy = tinted ?? NSImage(size: image.size, flipped: false) { frame in
                 image.draw(in: frame)
                 NSColor.secondaryLabelColor.set()
-                frame.fill(using: .sourceAtop)
+                // The label colors are translucent, so the tint replaces the symbol's black instead of painting over it.
+                frame.fill(using: .sourceIn)
                 return true
             }
             tinted = copy
-            copy.draw(in: rect)
+            copy.draw(in: rect, from: .zero, operation: .sourceOver, fraction: fraction, respectFlipped: true, hints: nil)
         } else {
-            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: dimmed ? 0.4 : 1, respectFlipped: true, hints: nil)
+            let rect = NSRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: fraction, respectFlipped: true, hints: nil)
         }
     }
 

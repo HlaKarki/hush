@@ -157,3 +157,51 @@ import HushCore
         #expect(try JSONDecoder().decode(ScreenSizesFile.self, from: JSONEncoder().encode(file)) == file)
     }
 }
+
+@Suite struct ScreenBarFitTests {
+    private static let agent: CGFloat = 150
+    private static let widths: [CGFloat] = [96, 140, 196, 250, 334, 600]
+
+    @Test func everyShownPieceEndsInsideTheBar() {
+        for width in Self.widths + Array(stride(from: 60, through: 900, by: 7)) {
+            let layout = ScreenBarFit.place(width: width, agent: Self.agent)
+            #expect(layout.listX >= 8)
+            #expect(layout.listX + layout.listWidth <= width - 8)
+            for (piece, span) in layout.spans {
+                #expect(span.lowerBound >= layout.listX + layout.listWidth, "\(piece) at \(width)")
+                #expect(span.upperBound <= width - 8, "\(piece) at \(width)")
+            }
+        }
+    }
+
+    @Test func piecesDropInOrderAsTheBarNarrows() {
+        let order: [ScreenBarFit.Piece] = [.agent, .fit, .rotate, .fields, .done]
+        var last = Set(order)
+        for width in stride(from: 900, through: 60, by: -3) {
+            let shown = ScreenBarFit.place(width: CGFloat(width), agent: Self.agent).shown
+            #expect(shown.isSubset(of: last))
+            for (index, piece) in order.enumerated() where shown.contains(piece) {
+                #expect(order[(index + 1)...].allSatisfy(shown.contains), "\(piece) shown without a later piece at \(width)")
+            }
+            last = shown
+        }
+    }
+
+    @Test func listShrinksToTheRoomLeft() {
+        #expect(ScreenBarFit.place(width: 700, agent: Self.agent).listWidth == 124)
+        #expect(ScreenBarFit.place(width: 196, agent: Self.agent).listWidth == 124)
+        #expect(ScreenBarFit.place(width: 140, agent: Self.agent).listWidth == 124)
+        #expect(ScreenBarFit.place(width: 96, agent: Self.agent).listWidth == 80)
+        #expect(ScreenBarFit.place(width: 30, agent: Self.agent).listWidth == 40)
+        for width in stride(from: 20, through: 900, by: 5) {
+            #expect(ScreenBarFit.place(width: CGFloat(width), agent: Self.agent).listWidth >= 40)
+        }
+    }
+
+    @Test func wholeBarAtWideAndListAndDoneJustFit() {
+        #expect(ScreenBarFit.place(width: 700, agent: Self.agent).shown == Set(ScreenBarFit.Piece.allCases))
+        #expect(ScreenBarFit.place(width: 204, agent: Self.agent).shown == [.done])
+        #expect(ScreenBarFit.place(width: 203, agent: Self.agent).shown.isEmpty)
+        #expect(ScreenBarFit.place(width: 96, agent: Self.agent).shown.isEmpty)
+    }
+}

@@ -225,4 +225,26 @@ import HushCore
         #expect(StoreOffer.State.privateWindow.title == "Add From a Main Window")
         #expect(StoreOffer.State.privateWindow.tip == "A private window can't add an extension")
     }
+
+    @Test func theStoreHomeStaysOffGoogleUnderATestBase() {
+        #expect(StoreEndpoint().home.absoluteString == "https://chromewebstore.google.com/category/extensions")
+        #expect(StoreEndpoint(base: URL(string: "http://127.0.0.1:4010/store/")).home.absoluteString == "http://127.0.0.1:4010/store/category/extensions")
+    }
+
+    @Test func everyPageOnTheStoresHostIsTheStore() {
+        let google = StoreEndpoint()
+        for page in ["https://chromewebstore.google.com/", "https://chromewebstore.google.com/detail/x/\(id)", "https://CHROMEWEBSTORE.google.com/category/extensions",
+                     "https://chrome.google.com/webstore/detail/x/\(id)"] {
+            #expect(google.isStore(URL(string: page)!), "\(page)")
+        }
+        for page in ["http://chromewebstore.google.com/", "https://example.com/detail/x/\(id)", "https://chrome.google.com/other", "https://google.com/webstore"] {
+            #expect(!google.isStore(URL(string: page)!), "\(page)")
+        }
+        let local = StoreEndpoint(base: URL(string: "http://127.0.0.1:4010/store/"))
+        #expect(local.isStore(URL(string: "http://127.0.0.1:4010/store/detail/x/\(id)")!))
+        #expect(local.isStore(URL(string: "http://127.0.0.1:4010/anything")!))
+        #expect(!local.isStore(URL(string: "http://127.0.0.1:4011/store/")!))
+        #expect(!local.isStore(URL(string: "https://127.0.0.1:4010/store/")!))
+        #expect(!local.isStore(URL(string: "https://chromewebstore.google.com/")!))
+    }
 }

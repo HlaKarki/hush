@@ -106,6 +106,21 @@ public struct StoreEndpoint: Sendable {
         return URL(string: prefix + query) ?? Self.google
     }
 
+    // The store's own list of extensions, which a test serves from its stand-in so no run links to Google.
+    public var home: URL {
+        base == nil ? URL(string: "https://chromewebstore.google.com/category/extensions")! : address("category/extensions")
+    }
+
+    // Any page of the store's host, since the store opens another item in the page it already has.
+    public func isStore(_ page: URL) -> Bool {
+        let scheme = page.scheme?.lowercased(), host = page.host()?.lowercased()
+        guard let base else {
+            guard scheme == "https" else { return false }
+            return host == "chromewebstore.google.com" || (host == "chrome.google.com" && (page.path == "/webstore" || page.path.hasPrefix("/webstore/")))
+        }
+        return scheme == base.scheme?.lowercased() && host == base.host()?.lowercased() && page.port == base.port
+    }
+
     // The id of the extension a page shows, or nil for any page but one of the store's item pages.
     public func item(on page: URL) -> String? {
         guard let base else {

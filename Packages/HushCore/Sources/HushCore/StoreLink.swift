@@ -255,15 +255,22 @@ public enum PermissionWarnings {
 // What the toolbar offers on a store item page.
 public struct StoreOffer: Equatable, Sendable {
     public enum State: String, CaseIterable, Sendable {
-        case add, busy, added
+        case add, busy, added, privateWindow
 
-        public var title: String { self == .added ? "Added to Hush" : "Add to Hush" }
+        public var title: String {
+            switch self {
+            case .added: "Added to Hush"
+            case .privateWindow: "Add From a Main Window"
+            case .add, .busy: "Add to Hush"
+            }
+        }
         public var acts: Bool { self == .add }
         public var tip: String {
             switch self {
             case .add: "Add this extension to Hush"
             case .busy: "Hush is adding an extension"
             case .added: "This extension is already in this Space"
+            case .privateWindow: "A private window can't add an extension"
             }
         }
     }
@@ -271,8 +278,8 @@ public struct StoreOffer: Equatable, Sendable {
     public let id: String
     public let state: State
 
-    public init(id: String, installed: Bool, busy: Bool) {
+    public init(id: String, installed: Bool, busy: Bool, inPrivate: Bool = false) {
         self.id = id
-        state = installed ? .added : busy ? .busy : .add
+        state = inPrivate ? .privateWindow : installed ? .added : busy ? .busy : .add
     }
 }

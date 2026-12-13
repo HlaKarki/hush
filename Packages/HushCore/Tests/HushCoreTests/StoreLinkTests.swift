@@ -220,5 +220,9 @@ import HushCore
         #expect(StoreOffer.State.busy.title == "Add to Hush")
         #expect(StoreOffer.State.added.title == "Added to Hush")
         #expect(StoreOffer.State.allCases.filter(\.acts) == [.add])
+        #expect(StoreOffer(id: id, installed: true, busy: true, inPrivate: true).state == .privateWindow)
+        #expect(StoreOffer(id: id, installed: false, busy: false, inPrivate: true).state == .privateWindow)
+        #expect(StoreOffer.State.privateWindow.title == "Add From a Main Window")
+        #expect(StoreOffer.State.privateWindow.tip == "A private window can't add an extension")
     }
 }

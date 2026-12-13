@@ -180,7 +180,7 @@ extension AppController {
     }
 
     @objc func addStoreExtension(_ sender: Any?) {
-        guard let offer = storeOffer, offer.state.acts, let page = main.page else { return }
+        guard !acting.isPrivate, let offer = storeOffer, offer.state.acts, let page = main.page else { return }
         addFromStorePage(offer.id, on: page, under: nil)
     }
 

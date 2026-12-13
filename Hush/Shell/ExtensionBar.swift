@@ -1,6 +1,6 @@
 import AppKit
 
-// The toolbar's row of pinned extension icons, with a puzzle button for the ones that don't show.
+// The toolbar's row of pinned extension icons, ending in the puzzle button that opens the list of every extension.
 @MainActor
 final class ExtensionBar: NSView {
     private static let size: CGFloat = 28
@@ -10,6 +10,7 @@ final class ExtensionBar: NSView {
     var onRun: ((String, NSView) -> Void)?
     var onUnpin: ((String) -> Void)?
     var onManage: ((String?) -> Void)?
+    var onMore: (() -> Void)?
 
     private(set) var actions: [ExtensionAction] = []
     private(set) var buttons: [String: ExtensionButton] = [:]
@@ -21,8 +22,7 @@ final class ExtensionBar: NSView {
         super.init(frame: frame)
         more.image = NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: "Extensions")
         more.toolTip = "Extensions"
-        more.onClick = { [weak self] in self?.showMore() }
-        more.menuProvider = { [weak self] in self?.moreMenu() }
+        more.onClick = { [weak self] in self?.onMore?() }
         addSubview(more)
     }
 
@@ -33,12 +33,8 @@ final class ExtensionBar: NSView {
     private var pinned: [ExtensionAction] { actions.filter { $0.pinned != nil }.sorted { $0.pinned! < $1.pinned! } }
     private static func fits(_ count: Int) -> CGFloat { CGFloat(count) * size + CGFloat(max(0, count - 1)) * gap }
 
-    // The width that shows every pinned icon, and the puzzle button when an extension isn't pinned.
-    var wanted: CGFloat {
-        guard !actions.isEmpty else { return 0 }
-        let count = pinned.count
-        return count < actions.count ? Self.fits(count + 1) : Self.fits(count)
-    }
+    // The width that shows every pinned icon and the puzzle button, which stays with no extension too.
+    var wanted: CGFloat { Self.fits(pinned.count + 1) }
 
     func update(_ next: [ExtensionAction]) {
         guard next != actions else { return }
@@ -65,18 +61,16 @@ final class ExtensionBar: NSView {
         needsLayout = true
     }
 
-    // Pinned icons go in pinned order until the row is full, and the puzzle button shows whenever one is left out.
+    // Pinned icons go in pinned order until the row is full, and the puzzle button always ends it.
     override func layout() {
         super.layout()
         let pinned = pinned
         var count = pinned.count
-        let hidesSome = { count < self.actions.count }
-        let used = { Self.fits(count + (hidesSome() ? 1 : 0)) }
-        while count > 0, used() > bounds.width { count -= 1 }
+        while count > 0, Self.fits(count + 1) > bounds.width { count -= 1 }
         shown = pinned.prefix(count).map(\.id)
         let y = (bounds.height - Self.size) / 2
         // Ask Claude is at the row's right, so the icons keep to that end when some are left out.
-        var x = bounds.width - used()
+        var x = bounds.width - Self.fits(count + 1)
         for button in buttons.values { button.isHidden = true }
         for id in shown {
             guard let button = buttons[id] else { continue }
@@ -84,36 +78,7 @@ final class ExtensionBar: NSView {
             button.frame = NSRect(x: x, y: y, width: Self.size, height: Self.size)
             x += Self.size + Self.gap
         }
-        more.isHidden = !hidesSome()
         more.frame = NSRect(x: x, y: y, width: Self.size, height: Self.size)
-    }
-
-    var leftOut: [ExtensionAction] { actions.filter { !shown.contains($0.id) } }
-
-    private func showMore() {
-        guard let menu = moreMenu() else { return }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY + 4), in: more)
-    }
-
-    private func moreMenu() -> NSMenu? {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for action in leftOut {
-            let item = ClosureItem(action.name) { [weak self] in
-                guard let self else { return }
-                self.onRun?(action.id, self.more)
-            }
-            item.image = action.icon.map { icon in
-                let small = icon.copy() as! NSImage
-                small.size = NSSize(width: 16, height: 16)
-                return small
-            }
-            item.isEnabled = action.enabled
-            menu.addItem(item)
-        }
-        if !menu.items.isEmpty { menu.addItem(.separator()) }
-        menu.addItem(ClosureItem("Manage Extensions") { [weak self] in self?.onManage?(nil) })
-        return menu
     }
 
     private func menu(for id: String) -> NSMenu {

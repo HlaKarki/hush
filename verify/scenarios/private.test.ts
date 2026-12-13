@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hush, expectQuit, macprobe, runDir } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
@@ -17,11 +17,24 @@ import { center } from "../lib/sidebar";
 const fixtures = serveFixtures();
 const port = new URL(fixtures.url("/")).port;
 const host = `127.0.0.1:${port}`;
+const itemHtml = readFileSync(join(import.meta.dir, "../lib/store-item.html"), "utf8");
+const storeItem = "p".repeat(32);
+let downloads = 0;
+// A test instance never reaches the Chrome Web Store, so a stand-in serves one item page and counts every download asked of it.
+const store = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
+  const url = new URL(request.url);
+  if (url.pathname === "/store/crx") downloads++;
+  if (!url.pathname.startsWith("/store/detail/")) return new Response("no such page", { status: 404 });
+  const [, , , name, id] = url.pathname.split("/");
+  const page = itemHtml.replace("<title>Stand-in store item</title>", `<title>${name} ${id}</title>`).replace("Stand-in Extension", name);
+  return new Response(page, { headers: { "content-type": "text/html" } });
+} });
+const launchArgs = ["--host-resolver-rules=MAP privmark.test 127.0.0.1,MAP tabmark.test 127.0.0.1,MAP extmark.test 127.0.0.1", "--hush-store", `http://127.0.0.1:${store.port}/store/`];
 let hush: Hush;
 let mcp: Mcp;
 
 beforeAll(async () => {
-  hush = await Hush.launch("private", { args: ["--hush-url", fixtures.url("/jar"), "--host-resolver-rules=MAP privmark.test 127.0.0.1,MAP tabmark.test 127.0.0.1"] });
+  hush = await Hush.launch("private", { args: ["--hush-url", fixtures.url("/jar"), ...launchArgs] });
   await hush.waitFor("the jar tab", s => s.page?.title === "Jar empty");
   mcp = await Mcp.start(join(hush.dir, "control.sock"));
 });
@@ -29,6 +42,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await mcp.close();
   fixtures.stop();
+  store.stop(true);
   const quit = await hush.quit();
   expectQuit(quit);
   hush.dropProfile();
@@ -381,7 +395,7 @@ test("a link draws visited after the user's visit and through a relaunch, while 
   const dir = hush.dir;
   const quit = await hush.quit();
   expectQuit(quit);
-  hush = await Hush.launch("private", { dir });
+  hush = await Hush.launch("private", { dir, args: launchArgs });
   await hush.waitFor("the visits page after the relaunch", s => s.page?.title === "Visits" && !s.page.loading);
   expect(await links("visits-relaunch")).toEqual(["visited", "unvisited"]);
 
@@ -491,6 +505,26 @@ test("a private window's Extensions page says it can't add an extension, and eve
   await closeWindow(win);
 });
 
+const probes: { yes: string; no: string } = { yes: "", no: "" };
+const privateURL = () => `http://extmark.test:${port}/second?probe=private`;
+const openedURL = () => `http://extmark.test:${port}/second?probe=opened`;
+const extensionList = async () => ((await hush.call("debug.extensions", { space: "general" })).list as any[]);
+const shownIn = (s: any, win: number) => s.windows[win].extensions.actions.filter((a: any) => a.shown).map((a: any) => a.id).sort();
+
+async function managerPage() {
+  await hush.newTab("hush://extensions");
+  const page = await hush.waitForPage("Hush's extension list", p => p.url().includes("://extensions"), 8000);
+  await page.waitForLoadState();
+  return page;
+}
+const post = (page: any, body: Record<string, unknown>) => page.evaluate((body: any) => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage(body), body);
+
+async function openPopup(win: number, id: string) {
+  const s = await hush.state();
+  await hush.window(win).click(...center(s.windows[win].extensions.actions.find((a: any) => a.id === id).frame));
+  return hush.waitFor(`the popup of ${id} in window ${win} ready`, s => s.windows[win].extensions.popup?.id === id && s.windows[win].extensions.popup.title.endsWith(" ready"));
+}
+
 test("an extension with private access runs on a main page and a private page at once with their own cookies and storage, its popup opens from the private toolbar and sees the private tab, and one without access has no button there", async () => {
   const make = (name: string, files: Record<string, string>, manifest: Record<string, unknown>) => {
     const dir = join(runDir, name.replace(/\W/g, "-"));
@@ -501,9 +535,22 @@ test("an extension with private access runs on a main page and a private page at
   };
   const yes = make("Probe Yes", {
     "cs.js": `document.documentElement.dataset.probeYes = "ran";`,
-    "popup.html": `<!doctype html><title>Popup</title><body style="width:220px;height:80px;margin:0"><script src="popup.js"></script>`,
-    "popup.js": `chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => { document.title = "tabs " + tabs.map(tab => tab.url).join(" "); });`,
-  }, { permissions: ["tabs"], action: { default_popup: "popup.html", default_title: "Probe Yes" }, content_scripts: [{ matches: ["http://*/*"], js: ["cs.js"], run_at: "document_end" }] });
+    "popup.html": `<!doctype html><title>Popup</title><body style="width:240px;height:130px;margin:0;background:#fff;color:#111;font:13px system-ui"><p id="line" style="margin:10px">Looking</p><input id="q" autofocus style="margin:0 10px"><script src="popup.js"></script>`,
+    "popup.js": `const q = document.getElementById("q"), line = document.getElementById("line");
+let urls = "", said = "";
+const show = () => { document.title = "tabs " + urls + (said ? " " + said : "") + (document.activeElement === q ? " ready" : ""); };
+chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => { urls = tabs.map(tab => tab.url).join(" "); line.textContent = "Active tab: " + urls; show(); });
+q.addEventListener("focus", show);
+q.addEventListener("input", () => {
+  const key = q.value.slice(-1);
+  q.value = "";
+  if (key === "p") chrome.permissions.request({ permissions: ["clipboardWrite"] }).then(yes => { said = "asked " + yes; show(); }, error => { said = "error " + error.message; show(); });
+  if (key === "o") chrome.runtime.openOptionsPage(() => window.close());
+  if (key === "w") chrome.tabs.create({ url: ${JSON.stringify(openedURL())} }, () => window.close());
+});`,
+    "options.html": `<!doctype html><title>Probe Options</title><h1>Probe options</h1>`,
+  }, { permissions: ["tabs"], optional_permissions: ["clipboardWrite"], options_page: "options.html", action: { default_popup: "popup.html", default_title: "Probe Yes" },
+    content_scripts: [{ matches: ["http://*/*"], js: ["cs.js"], run_at: "document_end" }] });
   const no = make("Probe No", { "cs.js": `document.documentElement.dataset.probeNo = "ran";` },
     { action: { default_title: "Probe No" }, content_scripts: [{ matches: ["http://*/*"], js: ["cs.js"], run_at: "document_end" }] });
   for (const [path, name] of [[yes, "Probe Yes"], [no, "Probe No"]]) {
@@ -516,15 +563,14 @@ test("an extension with private access runs on a main page and a private page at
     await hush.click(...center(ask.permission.allow));
     await hush.waitFor(`${name} added`, s => s.permission === null && s.extensions.actions.some((a: any) => a.name === name));
   }
-  const held = (await hush.call("debug.extensions", { space: "general" })).list as any[];
-  const [yesID, noID] = ["Probe Yes", "Probe No"].map(name => held.find(e => e.name === name).id as string);
+  const held = await extensionList();
+  probes.yes = held.find(e => e.name === "Probe Yes").id;
+  probes.no = held.find(e => e.name === "Probe No").id;
+  const [yesID, noID] = [probes.yes, probes.no];
 
-  await hush.newTab("hush://extensions");
-  const manager = await hush.waitForPage("Hush's extension list", p => p.url().includes("://extensions"), 8000);
-  await manager.waitForLoadState();
-  const send = (body: Record<string, unknown>) => manager.evaluate(body => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage(body), body);
-  expect(await send({ verb: "private", id: yesID, on: true })).toEqual({ ok: true });
-  expect((await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === yesID).inPrivate).toBe(true);
+  const manager = await managerPage();
+  expect(await post(manager, { verb: "private", id: yesID, on: true })).toEqual({ ok: true });
+  expect((await extensionList()).find((e: any) => e.id === yesID).inPrivate).toBe(true);
   await hush.key("w", "cmd");
 
   const timed = () => hush.log().split("\n").filter(l => /^\d{4}-\d\d-\d\d \S+ page loaded (?!a private page)/.test(l)).length;
@@ -535,7 +581,7 @@ test("an extension with private access runs on a main page and a private page at
   const before = timed();
 
   const win = await newPrivate();
-  await load(win, fixtures.url("/second?probe=private"), "Second");
+  await load(win, privateURL(), "Second");
   const privatePage = hush.pages().find(p => p.url().includes("probe=private"))!;
   await privatePage.waitForFunction(() => document.documentElement.dataset.probeYes === "ran", undefined, { timeout: 8000 });
   expect(await marks(privatePage)).toEqual({ yes: "ran", no: null });
@@ -549,18 +595,151 @@ test("an extension with private access runs on a main page and a private page at
   expect(await jar(privatePage)).toEqual({ cookie: "cp=1", keys: ["cp"] });
 
   let s = await hush.state();
-  expect(s.windows[win].extensions.actions.filter((a: any) => a.shown).map((a: any) => a.id)).toEqual([yesID]);
-  expect(s.windows[0].extensions.actions.filter((a: any) => a.shown).map((a: any) => a.id).sort()).toEqual([yesID, noID].sort());
+  expect(shownIn(s, win)).toEqual([yesID]);
+  expect(shownIn(s, 0)).toEqual([yesID, noID].sort());
+  expect(s.windows[win].extensions.offHere).toEqual([noID]);
+  expect(s.windows[0].extensions.offHere).toEqual([]);
   await hush.window(win).capture("private-extension-button");
 
-  const button = s.windows[win].extensions.actions.find((a: any) => a.id === yesID).frame;
-  await hush.window(win).click(...center(button));
-  s = await hush.waitFor("the popup in the private window", s => s.windows[win].extensions.popup?.id === yesID && s.windows[win].extensions.popup.title.startsWith("tabs"));
-  expect(s.windows[win].extensions.popup.title).toBe(`tabs ${fixtures.url("/second?probe=private")}`);
+  s = await openPopup(win, yesID);
+  expect(s.windows[win].extensions.popup.title).toBe(`tabs ${privateURL()} ready`);
   expect(s.windows[0].extensions.popup).toBeNull();
   await hush.window(win).capture("private-extension-popup");
   await hush.window(win).key("escape");
   await hush.waitFor("the popup closed", s => s.windows[win].extensions.popup === null);
-  expect(hush.log()).not.toContain("probe=private");
   await closeWindow(win);
+});
+
+test("an extension's own page opens in the Space's main window and a web page it opens from a private window stays in that private window", async () => {
+  const win = await newPrivate();
+  await load(win, privateURL(), "Second");
+  const mainTabs = (s: any) => open(s).map((t: any) => t.url) as string[];
+  const privateTabs = (s: any) => s.windows[win].tabs.general.open.map((t: any) => t.url) as string[];
+  const optionsURL = `chrome-extension://${probes.yes}/options.html`;
+
+  await openPopup(win, probes.yes);
+  await hush.window(win).type("o");
+  let s = await hush.waitFor("the options page in the main window", s => mainTabs(s).some(url => url.startsWith(optionsURL)));
+  expect(privateTabs(s).some(url => url.startsWith("chrome-extension://"))).toBe(false);
+  expect(s.windows[win].page.url).toBe(privateURL());
+
+  await openPopup(win, probes.yes);
+  await hush.window(win).type("w");
+  s = await hush.waitFor("the web page in the private window", s => privateTabs(s).includes(openedURL()));
+  expect(mainTabs(s)).not.toContain(openedURL());
+  await closeWindow(win);
+});
+
+test("a permission asked on a private tab is held in memory only and goes when the last private window closes, while one asked on a main page is saved", async () => {
+  const profileDir = join(hush.dir, "User Data");
+  const grantsText = () => readdirSync(profileDir).map(profile => join(profileDir, profile, "web-extension-grants.json"))
+    .filter(file => existsSync(file)).map(file => readFileSync(file, "utf8")).join("\n");
+  const manager = await managerPage();
+  const held = async () => (await post(manager, { verb: "permissions", id: probes.yes })) as string[];
+  expect(await held()).not.toContain("clipboardWrite");
+
+  const win = await newPrivate();
+  await load(win, privateURL(), "Second");
+  await openPopup(win, probes.yes);
+  await hush.window(win).type("p");
+  const asked = await hush.waitFor("the permission prompt in the private window", s => s.permission !== null);
+  await hush.click(...center(asked.permission.allow));
+  await hush.waitFor("the prompt gone", s => s.permission === null);
+  const end = performance.now() + 5000;
+  while (!(await held()).includes("clipboardWrite") && performance.now() < end) await Bun.sleep(50);
+  expect(await held()).toContain("clipboardWrite");
+  await Bun.sleep(300);
+  expect(grantsText()).not.toContain("clipboardWrite");
+  await hush.window(win).key("escape");
+  await closeWindow(win);
+  const gone = performance.now() + 5000;
+  while ((await held()).includes("clipboardWrite") && performance.now() < gone) await Bun.sleep(50);
+  expect(await held()).not.toContain("clipboardWrite");
+  expect(grantsText()).not.toContain("clipboardWrite");
+
+  await hush.newTab(fixtures.url("/second?probe=main2"));
+  await hush.waitForPage("the second main probe page", p => p.url().includes("probe=main2"));
+  await hush.waitFor("the main page", s => s.page?.url?.includes("probe=main2") && !s.page.loading);
+  await openPopup(0, probes.yes);
+  await hush.window(0).type("p");
+  const mainAsk = await hush.waitFor("the permission prompt in the main window", s => s.permission !== null);
+  await hush.click(...center(mainAsk.permission.allow));
+  await hush.waitFor("the prompt gone", s => s.permission === null);
+  const saved = performance.now() + 5000;
+  while (!grantsText().includes("clipboardWrite") && performance.now() < saved) await Bun.sleep(50);
+  expect(grantsText()).toContain("clipboardWrite");
+  await manager.close();
+  await hush.key("w", "cmd");
+});
+
+test("a private window's Extensions page lists the same rows, says which are off there, leaves out what adds one, and keeps the switch, Run in Private Windows and Remove", async () => {
+  const win = await newPrivate();
+  await load(win, "hush://extensions", "Extensions");
+  const page = hush.pages().find(p => p.url().includes("://extensions"))!;
+  await page.waitForFunction((id: string) => Boolean(document.querySelector(`[data-extension="${id}"]`)), probes.no, { timeout: 8000 });
+  const rows = await page.evaluate(() => [...document.querySelectorAll("[data-extension]")].map(row => ({
+    id: (row as HTMLElement).dataset.extension, where: row.querySelector(".tag.off")?.textContent ?? null, toggle: Boolean(row.querySelector("button[role=switch]")) })));
+  expect(rows.map(row => [row.id, row.toggle, row.where === "Off in private windows"]).sort()).toEqual([[probes.yes, true, false], [probes.no, true, true]].sort());
+  expect(await page.evaluate(() => ({ find: Boolean(document.querySelector("[data-key=find]")), dev: Boolean(document.querySelector(".dev")),
+    sug: Boolean(document.querySelector(".sug")), load: Boolean(document.querySelector("[data-key=load],[data-key=file],[data-key=link]")) }))).toEqual({ find: false, dev: false, sug: false, load: false });
+  for (const verb of ["load", "file", "store", "developer", "reload", "check", "update"]) {
+    expect(await post(page, { verb, id: probes.yes, text: probes.yes, on: true })).toMatchObject({ ok: false });
+  }
+  expect(await post(page, { verb: "load" })).toEqual({ ok: false, note: "A private window can't add an extension." });
+  await hush.window(win).capture("private-extensions-page");
+
+  await page.evaluate((id: string) => (document.querySelector(`[data-key="open:${id}"]`) as HTMLElement).click(), probes.yes);
+  await page.waitForFunction(() => Boolean(document.querySelector("[data-key=remove]")), undefined, { timeout: 8000 });
+  const detail = await page.evaluate(() => ({
+    on: document.querySelector("[data-key=private]")?.getAttribute("aria-checked"), cap: document.querySelector(".cap")?.textContent ?? "",
+    remove: Boolean(document.querySelector("[data-key=remove]")), again: /Reload/.test(document.body.innerText),
+    spaces: [...document.querySelectorAll("h2")].some(h => h.textContent === "Spaces") }));
+  expect(detail).toMatchObject({ on: "true", remove: true, again: false, spaces: false });
+  expect(detail.cap).toBe("It can read the pages you open in a private window. What it saves about them stays after the window closes.");
+  await page.evaluate(() => document.querySelector("[data-key=private]")!.scrollIntoView({ block: "center" }));
+  await hush.window(win).capture("private-detail-on");
+  await closeWindow(win);
+});
+
+test("a store item page in a private window offers Add From a Main Window and never asks the store for the file", async () => {
+  const win = await newPrivate();
+  const url = `http://127.0.0.1:${store.port}/store/detail/item/${storeItem}`;
+  await load(win, url, `item ${storeItem}`);
+  const s = await hush.waitFor("the private store offer", s => s.windows[win].toolbar.store?.shown && s.windows[win].toolbar.store.title === "Add From a Main Window");
+  expect(s.windows[win].toolbar.store.enabled).toBe(false);
+  const page = hush.pages().find(p => p.url().includes("/store/detail/item/"))!;
+  const label = () => page.evaluate(() => ({ text: document.querySelector(".head button span[jsname]")?.textContent ?? null,
+    disabled: (document.querySelector(".head button") as HTMLButtonElement | null)?.disabled ?? null }));
+  const end = performance.now() + 5000;
+  while ((await label()).text !== "Add From a Main Window" && performance.now() < end) await Bun.sleep(50);
+  expect(await label()).toEqual({ text: "Add From a Main Window", disabled: true });
+  await page.evaluate(() => (document.querySelector(".head button") as HTMLButtonElement).click());
+  await Bun.sleep(500);
+  expect(downloads).toBe(0);
+  expect((await hush.state()).permission).toBeNull();
+  await hush.window(win).capture("private-store-page");
+  await closeWindow(win);
+});
+
+test("Run in Private Windows going off takes the button from an open private window at once and a private page loaded after gets no content script", async () => {
+  const win = await newPrivate();
+  await load(win, privateURL(), "Second");
+  expect(shownIn(await hush.state(), win)).toEqual([probes.yes]);
+  const manager = await managerPage();
+  expect(await post(manager, { verb: "private", id: probes.yes, on: false })).toEqual({ ok: true });
+  const s = await hush.waitFor("the button gone", s => shownIn(s, win).length === 0);
+  expect(s.windows[win].extensions.offHere).toEqual([probes.yes, probes.no].sort());
+  await load(win, `http://extmark.test:${port}/second?probe=after`, "Second");
+  const after = hush.pages().find(p => p.url().includes("probe=after"))!;
+  await Bun.sleep(1000);
+  expect(await after.evaluate(() => document.documentElement.dataset.probeYes ?? null)).toBeNull();
+  await manager.close();
+  await closeWindow(win);
+});
+
+test("Hush writes nothing about a private page: no private host, no query, no store item", async () => {
+  const log = hush.log().split("\n").filter(l => !/ hostmap: /.test(l)).join("\n");
+  for (const leak of ["extmark.test", "probe=private", "probe=opened", "probe=after", storeItem, `127.0.0.1:${store.port}`]) {
+    expect(log.split("\n").filter(l => l.includes(leak))).toEqual([]);
+  }
 });

@@ -739,6 +739,55 @@ test("Run in Private Windows going off takes the button from an open private win
   await closeWindow(win);
 });
 
+test("a private window's puzzle list has no Find row, lists what is off there under a header, and Turn On shows the button and a reload line without moving a row", async () => {
+  const win = await newPrivate();
+  const w = hush.window(win);
+  await load(win, privateURL(), "Second");
+  const list = (s: any) => s.windows[win].extensions.list;
+  const opened = async () => {
+    await w.click(...center((await hush.state()).windows[win].extensions.more));
+    return hush.waitFor("the private window's list", s => list(s));
+  };
+  let s = await opened();
+  expect(s.windows[win].extensions.offHere).toEqual(list(s).off.map((row: any) => row.id));
+  expect(list(s).rows).toEqual([]);
+  expect(list(s).off.map((row: any) => row.name).sort()).toEqual(["Probe No", "Probe Yes"]);
+  expect(list(s).off.every((row: any) => row.turnOn && row.line === "")).toBe(true);
+  expect(list(s).header).not.toBeNull();
+  expect(list(s).manage).not.toBeNull();
+  expect(list(s).store).toBeNull();
+  await w.capture("private-puzzle-list");
+
+  const yes = list(s).off.find((row: any) => row.id === probes.yes);
+  const frames = list(s).off.map((row: any) => row.frame);
+  const whole = list(s).frame;
+  await w.click(...center(yes.turnOn));
+  s = await hush.waitFor("Probe Yes on in the private toolbar", s => shownIn(s, win).includes(probes.yes) && list(s)?.off.find((row: any) => row.id === probes.yes)?.turnOn === null);
+  expect(list(s).off.find((row: any) => row.id === probes.yes).line).toBe("Reload this page to use it here.");
+  expect(list(s).off.map((row: any) => row.frame)).toEqual(frames);
+  expect(list(s).frame).toEqual(whole);
+  expect(list(s).rows).toEqual([]);
+  expect((await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === probes.yes).inPrivate).toBe(true);
+  const page = hush.pages().filter(p => p.url().includes("probe=private")).at(-1)!;
+  await w.capture("private-puzzle-list-turned-on");
+
+  await w.key("escape");
+  await hush.waitFor("the list closed", s => list(s) === null);
+  s = await opened();
+  expect(list(s).rows.map((row: any) => [row.id, row.pinned])).toEqual([[probes.yes, true]]);
+  expect(list(s).off.map((row: any) => row.id)).toEqual([probes.no]);
+  await w.key("escape");
+  await hush.waitFor("the list closed", s => list(s) === null);
+  await w.key("r", "cmd");
+  const marked = () => page.evaluate(() => document.documentElement.dataset.probeYes ?? null).catch(() => null);
+  for (let i = 0; i < 100 && (await marked()) !== "ran"; i++) await Bun.sleep(100);
+  expect(await marked()).toBe("ran");
+  await closeWindow(win);
+  const manager = await managerPage();
+  expect(await post(manager, { verb: "private", id: probes.yes, on: false })).toEqual({ ok: true });
+  await manager.close();
+});
+
 test("Hush writes nothing about a private page: no private host, no query, no store item", async () => {
   const log = hush.log().split("\n").filter(l => !/ hostmap: /.test(l)).join("\n");
   for (const leak of ["extmark.test", "probe=private", "probe=opened", "probe=after", storeItem, `127.0.0.1:${store.port}`]) {

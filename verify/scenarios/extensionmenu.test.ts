@@ -162,12 +162,41 @@ test("a row's switch pins and unpins its button while the list stays open, and t
   expect(opened.manage.h).toBe(32);
   await keep("puzzle-list", "puzzle-list");
 
-  await hush.click(...center(listRow(opened === null ? null : await hush.state(), b).switch));
+  await hush.click(...center(listRow(await hush.state(), b).switch));
   const pinned = await hush.waitFor("Beta's button and note", s => action(s, b)?.shown && listRow(s, b)?.note === "In toolbar" && listRow(s, b).pinned);
   expect(pinned.extensions.list).not.toBeNull();
   await hush.click(...center(listRow(pinned, b).switch));
   const gone = await hush.waitFor("Beta's button gone", s => !action(s, b)?.shown && listRow(s, b)?.note === "" && !listRow(s, b).pinned);
   expect(gone.extensions.list).not.toBeNull();
+});
+
+test("rows keep the order the list opened with while a switch flips, and reopening sorts again", async () => {
+  await hush.key("escape");
+  await hush.waitFor("the list closed", s => s.extensions.list === null);
+  let s = await openList();
+  await hush.click(...center(listRow(s, a).switch));
+  await hush.waitFor("Alpha off the toolbar", s => !action(s, a)?.shown && listRow(s, a)?.pinned === false);
+  await hush.click(...center(listRow(await hush.state(), b).switch));
+  await hush.waitFor("Beta on the toolbar", s => action(s, b)?.shown);
+  await hush.key("escape");
+  await hush.waitFor("the list closed", s => s.extensions.list === null);
+
+  s = await openList();
+  const names = (state: any) => state.extensions.list.rows.map((r: any) => r.name);
+  expect(names(s)).toEqual([beta, alpha]);
+  expect(s.extensions.list).toMatchObject({ off: [], header: null });
+  expect(s.extensions.list.store).not.toBeNull();
+  const before = s.extensions.list.rows.map((r: any) => r.frame);
+  await hush.click(...center(listRow(s, b).switch));
+  s = await hush.waitFor("Beta off the toolbar", s => !action(s, b)?.shown && listRow(s, b)?.pinned === false);
+  expect(names(s)).toEqual([beta, alpha]);
+  expect(s.extensions.list.rows.map((r: any) => r.frame)).toEqual(before);
+
+  await hush.key("escape");
+  await hush.waitFor("the list closed", s => s.extensions.list === null);
+  expect(names(await openList())).toEqual([alpha, beta]);
+  await hush.click(...center(listRow(await hush.state(), a).switch));
+  await hush.waitFor("Alpha back on the toolbar", s => action(s, a)?.shown);
 });
 
 test("a click on a row opens that extension's popup at its button, or at the puzzle button, and closes the list", async () => {

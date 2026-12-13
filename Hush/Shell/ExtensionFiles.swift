@@ -165,7 +165,6 @@ extension AppController {
 
     var storeOffer: StoreLine? { storeLine(on: main.page) }
 
-    // The toolbar names the item in the address at once, and the page's own button follows the item in its view.
     func showStoreOffer() {
         var shown = [main!]
         for window in windows where window !== main { shown.append(window) }

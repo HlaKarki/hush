@@ -27,7 +27,6 @@ extension HushPage {
     static var waitingAdds: () -> [String: [String]] = { [:] }
     static var updateLine: () -> UpdateLine = { .never }
     static var extensionsDeveloper: () -> Bool = { false }
-    // One entry per group of Spaces that share a profile: {names, on, can}, and whether a Space made later gets the extension.
     static var extensionSpaces: (HushPage, _ id: String) -> (spaces: [[String: Any]], later: Bool) = { _, _ in ([], false) }
     static var extensionSwitched: (HushPage, _ id: String, _ space: String, _ on: Bool, _ done: @escaping (String?) -> Void) -> Void = { _, _, _, _, done in
         done("Hush can't change that Space.")

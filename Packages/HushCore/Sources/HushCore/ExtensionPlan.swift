@@ -109,7 +109,6 @@ public struct ExtensionShares: Codable, Equatable, Sendable {
         }
     }
 
-    // Some Space of the group still has a shared install owed.
     public func wants(_ id: String, in group: [String]) -> Bool {
         guard let record = shared.first(where: { $0.id == id }) else { return false }
         return !group.allSatisfy(record.except.contains)

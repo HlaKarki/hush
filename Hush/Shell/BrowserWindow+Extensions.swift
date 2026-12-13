@@ -1,6 +1,5 @@
 import AppKit
 
-// The Extensions menu's commands and the puzzle list's, which share one path each.
 extension BrowserWindow {
     private func extensionID(_ sender: Any?) -> String? { (sender as? NSMenuItem)?.representedObject as? String }
 
@@ -9,7 +8,6 @@ extension BrowserWindow {
         runExtension(id: id)
     }
 
-    // The popup hangs from the extension's toolbar button, or from the puzzle button when the button isn't there.
     func runExtension(id: String) {
         guard let browser = shownBrowser, let bar = shell?.toolbar.extensionBar, browser.actions.contains(where: { $0.id == id }) else { return }
         let anchor: NSView = bar.buttons[id].flatMap { $0.isHidden ? nil : $0 } ?? bar.more

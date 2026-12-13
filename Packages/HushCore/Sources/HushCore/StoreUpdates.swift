@@ -212,7 +212,6 @@ public enum UpdatePlan {
     }
 }
 
-// The line the Extensions page shows under its title.
 public enum UpdateLine: Equatable, Sendable {
     case never, current(Date), waiting(Int), failed
 

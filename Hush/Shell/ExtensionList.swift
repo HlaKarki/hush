@@ -1,7 +1,5 @@
 import AppKit
 
-// The puzzle button's list: every extension of the shown Space with a switch for its toolbar button, then Manage and Find.
-// A private window adds the extensions that are off there, each with a Turn On button.
 @MainActor
 final class ExtensionList: RaisedCard {
     static let width: CGFloat = 300
@@ -169,7 +167,7 @@ final class ExtensionList: RaisedCard {
         needsLayout = true
     }
 
-    // The card is not flipped, so each y counts from its top.
+    // The card is not flipped, so `at` turns a distance from the top into a y.
     override func layout() {
         super.layout()
         let inner = bounds.width - Self.pad * 2
@@ -205,7 +203,6 @@ final class ExtensionList: RaisedCard {
     }
 }
 
-// A row that lights a fill under the pointer and runs on a click.
 @MainActor
 class ListRow: HoverView {
     override class var trackingActive: NSTrackingArea.Options { .activeInActiveApp }
@@ -252,7 +249,6 @@ class ListRow: HoverView {
         needsLayout = true
     }
 
-    // The words start 10 pt after the icon and stop at `right`.
     func place(textRight right: CGFloat) {
         icon.frame = NSRect(x: ExtensionList.side, y: (bounds.height - side) / 2, width: side, height: side)
         let height = ceil(label.intrinsicContentSize.height)
@@ -266,7 +262,6 @@ class ListRow: HoverView {
         return hit is NSSwitch || hit is TurnOnButton ? hit : self
     }
 
-    // Puts the controls at the right and returns where the words must stop.
     func arrange() -> CGFloat { bounds.width - ExtensionList.side }
 
     override func layout() {
@@ -275,7 +270,6 @@ class ListRow: HoverView {
     }
 }
 
-// One extension: its icon, name, whether it is in the toolbar, and the switch that puts it there.
 @MainActor
 final class ExtensionRow: ListRow {
     var onRun: ((String) -> Void)?
@@ -333,7 +327,6 @@ final class ExtensionRow: ListRow {
     }
 }
 
-// An extension that is off in this private window: its Turn On button, then a line telling the page to reload.
 @MainActor
 final class OffRow: ListRow {
     var onTurnOn: ((String) -> Void)?
@@ -394,7 +387,6 @@ final class OffRow: ListRow {
     }
 }
 
-// A small plain button that fills on hover and takes the first click.
 @MainActor
 final class TurnOnButton: HoverView {
     var onClick: (() -> Void)?

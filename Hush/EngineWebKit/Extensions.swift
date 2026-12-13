@@ -19,7 +19,6 @@ final class ProfileExtensions: NSObject {
         // The user turned it off, so Hush keeps its folder, data and grants and loads nothing.
         var off: Bool?
         var inPrivate: Bool?
-        // The extension's description, saved at load like its name.
         var summary: String?
     }
 
@@ -216,7 +215,6 @@ final class ProfileExtensions: NSObject {
         return (true, record.off == true)
     }
 
-    // A profile that isn't loaded still has its list on disk.
     static func presence(of id: String, inProfile dir: URL) -> (held: Bool, off: Bool) {
         guard let data = try? Data(contentsOf: dir.appending(path: "web-extensions.json")),
               let saved = try? JSONDecoder().decode(Saved.self, from: data),
@@ -232,14 +230,13 @@ final class ProfileExtensions: NSObject {
 
     func isPinned(_ id: String) -> Bool { records.first { $0.id == id }?.pinned == true }
 
-    // What the add ask listed, read from the extension's manifest again, less what the face asked for itself.
+    // The face adds native messaging to every manifest it writes, so the lines leave out what it added.
     func capabilities(of id: String) -> [String] {
         guard let made = parsedExtension(id), let record = records.first(where: { $0.id == id }) else { return [] }
         let added = face.added(in: id, at: record.path, mark: record.face)
         return Self.lines(sites: made.allRequestedMatchPatterns, permissions: made.requestedPermissions.filter { !added.contains($0.rawValue) })
     }
 
-    // The key the extension gave its action, drawn the way the menu bar draws one.
     func shortcut(of id: String) -> String {
         guard let command = contexts[id]?.commands.first(where: { $0.id == "_execute_action" }), let key = command.activationKey, !key.isEmpty else { return "" }
         let flags = command.modifierFlags

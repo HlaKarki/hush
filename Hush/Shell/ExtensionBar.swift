@@ -1,6 +1,5 @@
 import AppKit
 
-// The toolbar's row of pinned extension icons, ending in the puzzle button that opens the list of every extension.
 @MainActor
 final class ExtensionBar: NSView {
     private static let size: CGFloat = 28

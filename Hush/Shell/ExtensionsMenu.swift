@@ -1,6 +1,5 @@
 import AppKit
 
-// The Extensions menu's items after the three fixed ones: one submenu per extension in the shown Space, built when the menu opens.
 @MainActor
 final class ExtensionsMenu: NSObject, NSMenuDelegate {
     static let fixed = 3

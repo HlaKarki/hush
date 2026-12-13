@@ -165,7 +165,6 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
 }
 
 extension ProfileExtensions {
-    // The page's one extension view: what it can do, what Hush lacks for it, and where it stands in each group of Spaces.
     func detail(_ id: String, on page: HushPage) -> [String: Any] {
         let version = version(of: id) ?? ""
         let waiting = HushPage.waitingUpdates()[id].flatMap { ChromeVersion.newer($0, than: version) ? $0 : nil }

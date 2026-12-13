@@ -53,7 +53,6 @@ extension AppController {
         }
     }
 
-    // One line for each group of Spaces that share a profile, in Space bar order.
     func extensionSpaces(_ id: String, for page: HushPage) -> (spaces: [[String: Any]], later: Bool) {
         var seen: Set<String> = []
         var lines: [[String: Any]] = []

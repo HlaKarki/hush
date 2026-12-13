@@ -106,7 +106,6 @@ public struct StoreEndpoint: Sendable {
         return URL(string: prefix + query) ?? Self.google
     }
 
-    // The store's own list of extensions, which a test serves from its stand-in so no run links to Google.
     public var home: URL {
         base == nil ? URL(string: "https://chromewebstore.google.com/category/extensions")! : address("category/extensions")
     }

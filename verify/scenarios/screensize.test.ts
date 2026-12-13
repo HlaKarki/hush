@@ -12,7 +12,6 @@ import { agentClick, lendShownToAct } from "../lib/lent";
 // a sleep, a navigation, a zoom of its site and a change of its room until Done ends it. The tests run at Fit, so a wrong zoom or a
 // missed refit shows in the page's width, and the ones at 100% run last.
 const fixtures = serveFixtures();
-const sleepFixtures = fixtures;
 let hush: Hush;
 
 beforeAll(async () => {
@@ -21,7 +20,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  sleepFixtures.stop();
+  fixtures.stop();
   if (hush?.alive()) expectQuit(await hush.quit());
   hush?.dropProfile();
 });
@@ -539,6 +538,8 @@ test("on a tall page the wheel scrolls the page and the frame stays, and at the 
 
 test("a wheel over an inner pane scrolls the pane and the frame stays", async () => {
   await hush.page().evaluate(() => { scrollTo(0, 0); document.getElementById("pane")!.scrollTop = 0; });
+  // A wheel sent right after the last test's wheels and the script scroll can miss the pane, so this one waits for the engine to settle.
+  await Bun.sleep(settle);
   const view = await shown();
   await hush.wheel(view.x + 100, view.y + 450, 0, { dy: -3 });
   await until("the pane to scroll", () => hush.page().evaluate(() => document.getElementById("pane")!.scrollTop), top => top !== 0);

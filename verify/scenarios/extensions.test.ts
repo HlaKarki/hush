@@ -8,7 +8,7 @@ import { serveFixtures } from "../lib/fixtures";
 import { center, row } from "../lib/sidebar";
 
 // S33 extensions: an extension's icon shows under the address field, its popup opens under the icon and closes the
-// way Chrome's does, Unpin moves it into the puzzle menu, an optional permission asks on the shown tab, and removing
+// way Chrome's does, Unpin moves it into the puzzle list, an optional permission asks on the shown tab, and removing
 // it asks the user first. Its key opens its popup once Hush's menu and the page pass the key on. An Add ask has an All Spaces switch, a Remove always leaves every Space, and a shared extension reaches each Space when
 // the user shares it or when the Space's profile loads. The Web Store's Add button
 // needs the network, so the fixture goes in unpacked. The extension
@@ -108,6 +108,12 @@ afterAll(async () => {
 });
 
 const action = (s: any) => s.extensions.actions.find((a: any) => a.id === id);
+// The puzzle button opens a list, and a click on an extension's row runs it the way a click on its toolbar button does.
+const fromList = async (name = "Hush Verify Action") => {
+  await hush.click(...center((await hush.state()).extensions.more));
+  const opened = await hush.waitFor("the puzzle list", s => s.extensions.list?.rows.some((r: any) => r.name === name));
+  await hush.click(...center(opened.extensions.list.rows.find((r: any) => r.name === name).frame));
+};
 const closes = () => hush.log().match(/extension popup closed: [a-z ]+/g) ?? [];
 
 // WebKit has no chrome.management or Developer mode, so Hush's own extension list answers what Chromium's page does.
@@ -176,10 +182,10 @@ test("an unpacked extension shows its icon in the row, and its content script ru
   expect(action(shown)).toMatchObject({ name: "Hush Verify Action", tooltip: "Hush Verify Action", pinned: 0, enabled: true, icon: true });
   // The icons sit in the toolbar between the address and Ask Claude.
   const bar = shown.extensions.bar, tools = shown.toolbar;
-  expect(bar).toEqual({ x: tools.ask.frame.x - 6 - 28, y: 7, w: 28, h: 32 });
+  expect(bar).toEqual({ x: tools.ask.frame.x - 6 - 60, y: 7, w: 60, h: 32 });
   expect(tools.pill.x + tools.pill.w).toBe(bar.x - 6);
   expect(action(shown).frame).toEqual({ x: bar.x, y: 9, w: 28, h: 28 });
-  expect(shown.extensions.more).toBeNull();
+  expect(shown.extensions.more).toEqual({ x: bar.x + 32, y: 9, w: 28, h: 28 });
 
   await hush.newTab(fixtures.url("/second"));
   const second = await hush.waitForPage("the second page", p => p.url().endsWith("/second"));
@@ -242,17 +248,20 @@ test("the popup opens under its icon with focus, and its icon, a page click and 
   expect(read.value).toEqual([`chrome-extension://${id}/popup.html`, "hi"]);
 });
 
-test("Manage opens its page, Unpin moves it into the puzzle menu, and the puzzle menu runs it", async () => {
+test("Manage opens its page, Unpin moves it into the puzzle list, and the puzzle list runs it", async () => {
   const pinned = await hush.state();
   await hush.menu(...center(action(pinned).frame), "Manage Extension");
   await hush.waitFor("its page", s => s.page?.url?.includes(`extensions/?id=${id}`));
   await hush.key("w", "cmd");
 
   await hush.menu(...center(action(pinned).frame), "Unpin");
-  const unpinned = await hush.waitFor("the icon in the puzzle menu", s => action(s)?.pinned === null && s.extensions.more);
+  const unpinned = await hush.waitFor("the icon in the puzzle list", s => action(s)?.pinned === null && s.extensions.more);
   expect(action(unpinned).shown).toBe(false);
-  const items = await hush.call("debug.menu", { x: center(unpinned.extensions.more)[0], y: center(unpinned.extensions.more)[1], title: "Hush Verify Action" });
-  expect(items.items).toEqual(["Hush Verify Action", "", "Manage Extensions"]);
+  await hush.click(...center(unpinned.extensions.more));
+  const listed = await hush.waitFor("the puzzle list", s => s.extensions.list);
+  expect(listed.extensions.list.rows.map((r: any) => [r.name, r.note, r.pinned])).toEqual([["Hush Verify Action", "", false]]);
+  await hush.click(...center(listed.extensions.list.rows[0].frame));
+  await hush.waitFor("the list closed", s => s.extensions.list === null);
   // The popup's size comes after its first frame, so the wait takes the placed one.
   const opened = await hush.waitFor("the popup", s => s.extensions.popup?.id === id && s.extensions.popup.focused && s.extensions.popup.frame.w === 220);
   expect(opened.extensions.popup.frame.x).toBe(unpinned.extensions.more.x + unpinned.extensions.more.w - 220);
@@ -262,12 +271,11 @@ test("Manage opens its page, Unpin moves it into the puzzle menu, and the puzzle
 });
 
 test("another Space shows its own empty row and closes the popup", async () => {
-  const more = center((await hush.state()).extensions.more);
-  await hush.menu(...more, "Hush Verify Action");
+  await fromList();
   await hush.waitFor("the popup", s => s.extensions.popup?.id === id);
   await hush.key("2", "ctrl");
   const campus = await hush.waitFor("Campus", s => s.space === "campus" && s.extensions.popup === null);
-  expect(campus.extensions.bar).toBeNull();
+  expect(campus.extensions.bar.w).toBe(28);
   expect(campus.extensions.actions).toEqual([]);
   await hush.key("1", "ctrl");
   await hush.waitFor("General's row back", s => s.space === "general" && action(s) && s.extensions.more);
@@ -358,7 +366,7 @@ test("an optional permission asks on the shown tab, and Allow grants it after th
   await hush.call("task.end", { name: "asker" });
 
   const ask = async () => {
-    await openPopup(async () => hush.menu(...center((await hush.state()).extensions.more), "Hush Verify Action"));
+    await openPopup(fromList);
     await hush.type(optional.key);
     return hush.waitFor("the permission prompt", s => s.permission !== null);
   };
@@ -385,7 +393,7 @@ test("an optional permission asks on the shown tab, and Allow grants it after th
 });
 
 test("an ask from the extension's own pop-up window shows in that window, and Allow grants it", async () => {
-  await openPopup(async () => hush.menu(...center((await hush.state()).extensions.more), "Hush Verify Action"));
+  await openPopup(fromList);
   await hush.type("w");
   const out = await hush.waitFor("the extension's pop-up window", s => s.popups.length === 1 && s.extensions.popup === null);
   const popout = await hush.waitForPage("the pop-up window's page", p => p.url().endsWith("popup.html?out"));
@@ -469,7 +477,7 @@ test("a relaunch keeps a granted permission with no ask, and one the user took b
   await page.goto(`chrome-extension://${id}/popup.html`);
   expect(await page.evaluate(name => (globalThis as any).chrome.permissions.remove({ permissions: [name] }), optional.window)).toBe(true);
   await hush.call("task.end", { name: "keeper" });
-  await openPopup(async () => hush.menu(...center((await hush.state()).extensions.more), "Hush Verify Action"));
+  await openPopup(fromList);
   await hush.type("w");
   const popout = await hush.waitForPage("the pop-up window's page", p => p.url().endsWith("popup.html?out"));
   await hush.popup().click(200, 100);
@@ -679,7 +687,7 @@ test("removing it asks first, Cancel keeps it and Remove takes the row away", as
   expect(beside.x + beside.w).toBeLessThanOrEqual(card.x + card.w - 10);
   await hush.capture("extension-remove");
   await hush.click(...center(again.permission.allow));
-  const gone = await hush.waitFor("the row gone", s => s.extensions.actions.length === 0 && s.extensions.bar === null);
+  const gone = await hush.waitFor("the row gone", s => s.extensions.actions.length === 0 && s.extensions.bar?.w === 28);
   await until("the list back", () => manager.evaluate(() => !new URLSearchParams(location.search).has("id")));
   expect(gone.permission).toBeNull();
   expect(hush.log()).toContain("extension not removed: Hush Verify");
@@ -715,7 +723,7 @@ test("the icon's menu has no All Spaces item, pin puts the icon back, and detail
   const icon = center(action(await hush.state()).frame);
   const menu = await hush.menu(...icon, "Unpin");
   expect(menu.items).toEqual(["Unpin", "Manage Extension"]);
-  await hush.waitFor("the icon in the puzzle menu", s => action(s)?.pinned === null && s.extensions.more);
+  await hush.waitFor("the icon in the puzzle list", s => action(s)?.pinned === null && s.extensions.more);
   expect(await post({ verb: "pin", id, on: true })).toEqual({ ok: true });
   await hush.waitFor("the icon back in the row", s => action(s)?.shown === true);
 
@@ -731,7 +739,7 @@ test("Off closes the popup and takes the button away, and On brings both back", 
   await openPopup(() => hush.click(...icon));
   expect(await post({ verb: "toggle", id, on: false })).toEqual({ ok: true });
   const off = await hush.waitFor("the popup closed and the button gone", s => s.extensions.popup === null && !action(s));
-  expect(off.extensions.bar).toBeNull();
+  expect(off.extensions.bar.w).toBe(28);
   expect((await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === id)).toMatchObject({ enabled: false, running: null });
   expect((await post({ verb: "list" })).rows.find((row: any) => row.id === id)).toMatchObject({ on: false, update: null });
   expect(hush.log()).toContain(`extension off: ${id}`);
@@ -935,7 +943,7 @@ test("a .crx installs under the id of its key with its icon in the row, and the 
 
 test("a newer version takes the old one's place, and the icon stays where the user put it", async () => {
   await hush.menu(...center(action(await hush.state()).frame), "Unpin");
-  await hush.waitFor("the icon in the puzzle menu", s => action(s)?.pinned === null);
+  await hush.waitFor("the icon in the puzzle list", s => action(s)?.pinned === null);
   const newer = zipFolder(folder, work, "v1.1", { manifest: m => { m.version = "1.1"; m.action.default_title = "Hush Verify Newer"; } });
   expect(await install(file("v1.1.crx", crx3(readFileSync(newer), key)))).toEqual({ ok: true, id, name: "Hush Verify", version: "1.1", outcome: "updated" });
   const updated = await hush.waitFor("the new version's action", s => action(s)?.name === "Hush Verify Newer");
@@ -1228,7 +1236,7 @@ test("Add From Web Store takes a link or an id, asks before anything installs, a
 });
 
 // Add to Hush: the store's own Add button does nothing in WebKit, so on a store item page the address pill
-// offers the same add the list's field runs, and Window > Add Extension to Hush does what a click on it does.
+// offers the same add the list's field runs, and Extensions > Add Extension to Hush does what a click on it does.
 test("a store item page offers Add to Hush in the address pill, which asks and installs like the list, dims once the extension is here and toasts a failure", async () => {
   const stored = storeKey.id;
   const item = (name: string, id: string) => `http://127.0.0.1:${store.port}/store/detail/${name}/${id}`;
@@ -1310,7 +1318,7 @@ test("a store item page offers Add to Hush in the address pill, which asks and i
   storeAnswers.set(gone, { status: 204 });
   await typed();
   let bar = await hush.waitFor("the command", s => s.commandBar.rows.some(command));
-  expect(bar.commandBar.rows.find(command).detail).toBe("Window");
+  expect(bar.commandBar.rows.find(command).detail).toBe("Extensions");
   for (let i = 0; i < 8 && !command(bar.commandBar.rows[bar.commandBar.selected]); i++) {
     await hush.key("down");
     bar = await hush.state();
@@ -1934,12 +1942,12 @@ test("a row's switch, a click on its row, each Space's line, Later and the toolb
   expect(await mine("office")).toBeUndefined();
   expect(await switched("group:office")).toBe(false);
 
-  // The toolbar switch moves the icon into the puzzle menu and back.
+  // The toolbar switch moves the icon into the puzzle list and back.
   const pinned = async () => actionOf(await hush.state(), loaded)?.pinned;
   expect(await switched("pin")).toBe(true);
   expect(await pinned()).not.toBeNull();
   await press(manager, keyed("pin"));
-  await until("the icon in the puzzle menu", async () => (await pinned()) === null);
+  await until("the icon in the puzzle list", async () => (await pinned()) === null);
   await until("the switch off", async () => !(await switched("pin")));
   await press(manager, keyed("pin"));
   await until("the icon back", async () => (await pinned()) !== null && (await switched("pin")));
@@ -2051,19 +2059,19 @@ test("a tab with history keeps it when an address needs another kind of page, wh
   expect(tabOf(await hush.state(), managed).url).toBe(`${listPage}/?id=${loaded}`);
   await show(web);
   await hush.menu(...icon, "Unpin");
-  const more = center((await hush.waitFor("the puzzle button", s => s.extensions.more)).extensions.more);
-  await hush.menu(...more, "Manage Extensions");
+  await hush.click(...center((await hush.waitFor("the puzzle button", s => s.extensions.more)).extensions.more));
+  await hush.click(...center((await hush.waitFor("the puzzle list", s => s.extensions.list)).extensions.list.manage));
   const all = await beside("Manage Extensions' tab", web, fixtures.url("/second"), "Extensions");
   expect(tabOf(await hush.state(), all).url).toBe(listPage);
   await show(web);
   await hush.key("t", "cmd");
   await hush.waitFor("the command bar", s => s.commandBar?.shown && s.commandBar.inField && s.commandBar.text === "");
   await hush.type("extensions");
-  const bar = await hush.waitFor("the Extensions command", s => s.commandBar.rows.some((r: any) => r.kind === "command" && r.title === "Extensions"));
-  const at = bar.commandBar.rows.findIndex((r: any) => r.kind === "command" && r.title === "Extensions");
+  const bar = await hush.waitFor("the Manage Extensions command", s => s.commandBar.rows.some((r: any) => r.kind === "command" && r.title === "Manage Extensions"));
+  const at = bar.commandBar.rows.findIndex((r: any) => r.kind === "command" && r.title === "Manage Extensions");
   for (let i = 0; i < at; i++) await hush.key("down");
   await hush.key("return");
-  await beside("Window > Extensions' tab", web, fixtures.url("/second"), "Extensions");
+  await beside("Extensions > Manage Extensions' tab", web, fixtures.url("/second"), "Extensions");
 });
 
 test("deleting a Space clears its extension data at once, its folder goes at the next launch, and every other Space's stays", async () => {

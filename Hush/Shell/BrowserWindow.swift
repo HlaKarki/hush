@@ -114,6 +114,8 @@ final class BrowserWindow: NSObject, SidebarSource {
     var shownTileHomes: Set<String> = []
     var toast: Toast?
     var emptyLater: Later<EmptyCard>?
+    var extensionNoteLater: Later<ExtensionNote>?
+    var pendingNote: (id: String, name: String, at: TimeInterval)?
     // The bar lists the closed tabs and opens a typed address itself, so the empty note waits under it until it closes.
     var noteUnderBar = false
     var switcherView: TabSwitcherView?
@@ -348,6 +350,14 @@ final class BrowserWindow: NSObject, SidebarSource {
         }, placed: { [weak root] card in root?.dock(card) })
     }
 
+    static func box(_ rect: CGRect, of view: NSView, in card: NSView) -> CGRect {
+        let top = { (y: CGFloat) in view.isFlipped ? y : view.bounds.height - y }
+        let down = { (point: NSPoint) in NSPoint(x: point.x, y: card.isFlipped ? point.y : card.bounds.height - point.y) }
+        let from = down(card.convert(NSPoint(x: rect.minX, y: top(rect.minY)), from: view))
+        let to = down(card.convert(NSPoint(x: rect.maxX, y: top(rect.maxY)), from: view))
+        return CGRect(x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y)
+    }
+
     func makeOverlays(root: ShellView, win: HushWindow) -> Toast {
         let overCard = { [weak card = root.card] (view: NSView) in
             if let card { view.pin(to: card) }
@@ -408,9 +418,17 @@ final class BrowserWindow: NSObject, SidebarSource {
         for edge in [promptRight, promptBottom] { edge.priority = NSLayoutConstraint.Priority(745) }
         for place in [promptTop, promptLeading] { place.priority = NSLayoutConstraint.Priority(740) }
         NSLayoutConstraint.activate([promptTop, promptLeading, promptRight, promptBottom, prompt.widthAnchor.constraint(equalToConstant: 300)])
-        prompt.onPlace = { [weak self, weak prompt, weak card = root.card] asking in
+        prompt.onPlace = { [weak self, weak prompt, weak card = root.card] asking, under in
             guard let self, let prompt, let card else { return }
             var click: CGPoint?
+            if let asking, let under {
+                prompt.layoutSubtreeIfNeeded()
+                let origin = PromptPlacement.origin(card: card.bounds.size, prompt: prompt.fittingSize,
+                                                    under: BrowserWindow.box(under, of: asking.hostView, in: card))
+                promptLeading.constant = origin.x
+                promptTop.constant = origin.y
+                return
+            }
             if let asking, let last = self.pageClick, last.page === asking, ProcessInfo.processInfo.systemUptime - last.at <= 5 {
                 let point = card.convert(last.point, from: nil)
                 click = CGPoint(x: point.x, y: card.isFlipped ? point.y : card.bounds.height - point.y)
@@ -469,6 +487,9 @@ final class BrowserWindow: NSObject, SidebarSource {
         })
         root.addSubview(empty.slot)
         emptyLater = empty
+        let extensionNote = Later<ExtensionNote>({ ExtensionNote() })
+        root.addSubview(extensionNote.slot)
+        extensionNoteLater = extensionNote
         let list = TabSwitcherView()
         list.attach(to: root, over: root.card)
         list.onPick = { [weak self] id in self?.endSwitch(commit: true, choice: id) }

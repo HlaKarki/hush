@@ -292,10 +292,27 @@ extension BrowserWindow {
         if let win = window, win.firstResponder === win { focusPage() }
     }
 
+    // The new button reaches the toolbar a moment after the add, so the note waits for it.
+    func noteExtension(_ id: String, _ name: String) {
+        pendingNote = (id, name, ProcessInfo.processInfo.systemUptime)
+        showPendingNote()
+    }
+
+    private func showPendingNote() {
+        guard let wanted = pendingNote, let shell else { return }
+        guard ProcessInfo.processInfo.systemUptime - wanted.at < 5 else { return pendingNote = nil }
+        let bar = shell.toolbar.extensionBar
+        guard let button = bar.buttons[wanted.id], !button.isHidden else { return }
+        shell.layoutSubtreeIfNeeded()
+        pendingNote = nil
+        extensionNoteLater?.view.show("\(wanted.name) is in your toolbar", under: button, in: shell)
+    }
+
     func refreshExtensions() {
         let actions = isPrivate ? [] : shownBrowser?.actions ?? []
         shell?.toolbar.showExtensions(actions)
         if !isPrivate { app.showStoreOffer() }
+        showPendingNote()
         if let shown = extensionPopups?.shown, !actions.contains(where: { $0.id == shown.popup.id }) {
             extensionPopups?.close("extension removed")
         }

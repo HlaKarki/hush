@@ -159,7 +159,7 @@ import Testing
 
     @Test func theStateFileKeepsItsTimesAndReadsAnOlderShape() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let state = UpdateState(checked: now, failures: 2, waiting: [a: "3.1"], kept: [b: "2.0"], approved: [a: "3.0"], declined: [c: "4.0"])
+        let state = UpdateState(checked: now, failures: 2, waiting: [a: "3.1"], kept: [b: "2.0"], approved: [a: "3.0"], declined: [c: "4.0"], added: [a: ["Read your browsing history"]])
         #expect(try UpdateState.read(state.written()) == state)
         #expect(try UpdateState.read(Data("{}".utf8)) == UpdateState())
         #expect(try UpdateState.read(Data("{\"checked\": 1800000000}".utf8)) == UpdateState(checked: now))
@@ -167,8 +167,9 @@ import Testing
     }
 
     @Test func aCheckForgetsTheExtensionsThatLeft() {
-        let state = UpdateState(waiting: [a: "3.1", b: "2"], kept: [b: "2.0", c: "1"], approved: [a: "3.0", c: "9"], declined: [a: "3.1", c: "5"])
-        #expect(state.only([a, b]) == UpdateState(waiting: [a: "3.1", b: "2"], kept: [b: "2.0"], approved: [a: "3.0"], declined: [a: "3.1"]))
+        let state = UpdateState(waiting: [a: "3.1", b: "2"], kept: [b: "2.0", c: "1"], approved: [a: "3.0", c: "9"], declined: [a: "3.1", c: "5"],
+                                added: [a: ["x"], c: ["y"]])
+        #expect(state.only([a, b]) == UpdateState(waiting: [a: "3.1", b: "2"], kept: [b: "2.0"], approved: [a: "3.0"], declined: [a: "3.1"], added: [a: ["x"]]))
         #expect(state.only([]) == UpdateState())
     }
 

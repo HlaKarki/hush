@@ -125,18 +125,21 @@ public struct UpdateState: Codable, Equatable, Sendable {
     public var approved: [String: String]
     // The version the user chose to stay below, which holds until a newer one arrives.
     public var declined: [String: String]
+    // What each waiting version asks for beyond what the extension holds, so the page can say it after a relaunch.
+    public var added: [String: [String]]
 
     public init(checked: Date? = nil, failures: Int = 0, waiting: [String: String] = [:], kept: [String: String] = [:],
-                approved: [String: String] = [:], declined: [String: String] = [:]) {
+                approved: [String: String] = [:], declined: [String: String] = [:], added: [String: [String]] = [:]) {
         self.checked = checked
         self.failures = failures
         self.waiting = waiting
         self.kept = kept
         self.approved = approved
         self.declined = declined
+        self.added = added
     }
 
-    private enum Keys: String, CodingKey { case checked, failures, waiting, kept, approved, declined }
+    private enum Keys: String, CodingKey { case checked, failures, waiting, kept, approved, declined, added }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: Keys.self)
@@ -146,6 +149,7 @@ public struct UpdateState: Codable, Equatable, Sendable {
         kept = try values.decodeIfPresent([String: String].self, forKey: .kept) ?? [:]
         approved = try values.decodeIfPresent([String: String].self, forKey: .approved) ?? [:]
         declined = try values.decodeIfPresent([String: String].self, forKey: .declined) ?? [:]
+        added = try values.decodeIfPresent([String: [String]].self, forKey: .added) ?? [:]
     }
 
     public func only(_ ids: Set<String>) -> UpdateState {
@@ -154,6 +158,7 @@ public struct UpdateState: Codable, Equatable, Sendable {
         next.kept = kept.filter { ids.contains($0.key) }
         next.approved = approved.filter { ids.contains($0.key) }
         next.declined = declined.filter { ids.contains($0.key) }
+        next.added = added.filter { ids.contains($0.key) }
         return next
     }
 

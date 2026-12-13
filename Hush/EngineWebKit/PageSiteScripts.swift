@@ -32,6 +32,10 @@ extension HushPage {
     static var extensionSwitched: (HushPage, _ id: String, _ space: String, _ on: Bool, _ done: @escaping (String?) -> Void) -> Void = { _, _, _, _, done in
         done("Hush can't change that Space.")
     }
+    static var extensionDeveloperSet: (_ on: Bool) -> Void = { _ in }
+    static var extensionUpdateKept: (_ id: String) -> Void = { _ in }
+    static var extensionSpaceName: (HushPage) -> String = { _ in "" }
+    static var storeHome: () -> URL = { StoreEndpoint().home }
     static var extensionLaterSet: (HushPage, _ id: String, _ on: Bool) -> String? = { _, _, _ in "Hush can't change that." }
     static var printFailed: (HushPage, _ reason: String) -> Void = { _, _ in }
 

@@ -348,6 +348,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         HushPage.waitingAdds = { [weak self] in self?.extensionUpdates.state.added ?? [:] }
         HushPage.updateLine = { [weak self] in self.map { UpdateLine($0.extensionUpdates.state) } ?? .never }
         HushPage.extensionsDeveloper = { [weak self] in self?.sharedExtensions.shares.developer ?? false }
+        HushPage.extensionDeveloperSet = { [weak self] on in self?.sharedExtensions.change { $0.developer = on } }
+        HushPage.extensionUpdateKept = { [weak self] id in self?.extensionUpdates.keepVersion(id) }
+        HushPage.extensionSpaceName = { [weak self] page in self?.extensionSpace(of: page)?.name ?? "" }
+        HushPage.storeHome = { [weak self] in (self?.storeFetch.endpoint ?? StoreEndpoint()).home }
         HushPage.extensionSpaces = { [weak self] page, id in self?.extensionSpaces(id, for: page) ?? ([], false) }
         HushPage.extensionSwitched = { [weak self] page, id, space, on, done in
             guard let self, let target = spaces.list.first(where: { $0.id == space }) else { return done("That Space isn't there.") }

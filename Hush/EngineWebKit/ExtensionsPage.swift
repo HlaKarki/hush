@@ -11,6 +11,10 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
     static let shared = ExtensionsPage()
     private static let handler = "hushExtensions"
 
+    private static let document: String? = Bundle.main.url(forResource: "ExtensionsPage", withExtension: "html")
+        .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+    static let privateNote = "A private window can't add an extension."
+
     static func shows(_ url: URL?) -> Bool { OwnPages.own(url)?.host() == host }
 
     static func add(to configuration: WKWebViewConfiguration) {
@@ -23,7 +27,10 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
               ProfileExtensions.host(of: webView.configuration.webExtensionController)?.fits(webView, address) == true else {
             return task.didFailWithError(URLError(.unsupportedURL))
         }
-        let html = Data(Self.document.utf8)
+        guard let html = Self.document.map({ Data($0.utf8) }) else {
+            Log.line("FAIL webkit: no ExtensionsPage.html in the bundle")
+            return task.didFailWithError(URLError(.fileDoesNotExist))
+        }
         task.didReceive(URLResponse(url: address, mimeType: "text/html", expectedContentLength: html.count, textEncodingName: "utf-8"))
         task.didReceive(html)
         task.didFinish()
@@ -41,18 +48,24 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
             return replyHandler(nil, "not the extension list")
         }
         let id = body["id"] as? String ?? ""
+        if ["load", "file", "store", "developer", "reload"].contains(verb), (view as? PageWebView)?.owner?.profile.isPrivate == true {
+            return replyHandler(Self.failed(Self.privateNote), nil)
+        }
         switch verb {
         case "list":
             let waiting = HushPage.waitingUpdates()
+            let asking = (view as? PageWebView)?.owner
             let rows = host.installed().map { item -> [String: Any] in
                 let version = host.version(of: item.id) ?? ""
                 let update = item.enabled ? waiting[item.id].flatMap { ChromeVersion.newer($0, than: version) ? $0 : nil } : nil
                 return ["id": item.id, "name": item.name, "version": version, "update": update ?? NSNull(), "permissions": host.granted(item.id),
                         "options": host.context(item.id)?.optionsPageURL != nil, "summary": item.summary, "icon": host.iconURL(of: item.id) ?? NSNull(),
-                        "on": item.enabled, "limited": item.limits, "inPrivate": item.inPrivate]
+                        "on": item.enabled, "limited": item.limits, "inPrivate": item.inPrivate,
+                        "where": asking.flatMap { Self.spacesLine(of: item.id, for: $0) } ?? NSNull()]
             }
             replyHandler(["rows": rows, "status": Self.status(HushPage.updateLine()), "developer": HushPage.extensionsDeveloper(),
-                          "private": (view as? PageWebView)?.owner?.profile.isPrivate == true], nil)
+                          "private": asking?.profile.isPrivate == true, "space": asking.map { HushPage.extensionSpaceName($0) } ?? "",
+                          "store": HushPage.storeHome().absoluteString], nil)
         case "permissions":
             replyHandler(host.granted(id), nil)
         case "remove":
@@ -73,6 +86,19 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
         case "update":
             guard let page = (view as? PageWebView)?.owner else { return replyHandler(nil, nil) }
             host.update(id, from: page) { replyHandler($0, nil) }
+        case "keep":
+            guard Self.user(view) != nil else { return replyHandler(Self.failed("Only you can keep a version."), nil) }
+            HushPage.extensionUpdateKept(id)
+            replyHandler(["ok": true], nil)
+        case "developer":
+            guard let on = body["on"] as? Bool, Self.user(view) != nil else { return replyHandler(Self.failed("Only you can change Developer options."), nil) }
+            HushPage.extensionDeveloperSet(on)
+            replyHandler(["ok": true], nil)
+        case "reload":
+            guard Self.user(view) != nil, host.holds(id) else { return replyHandler(Self.failed("This extension isn't in this Space."), nil) }
+            Task { @MainActor in
+                replyHandler(await host.reload(id) ? ["ok": true] : Self.failed("Hush couldn't load that folder again."), nil)
+            }
         case "options":
             guard let page = (view as? PageWebView)?.owner, let options = host.context(id)?.optionsPageURL else { return replyHandler(false, nil) }
             page.openSeparately(options, foreground: true, opening: .tab)
@@ -107,6 +133,14 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
         }
     }
 
+    private static func spacesLine(of id: String, for page: HushPage) -> String? {
+        let groups = HushPage.extensionSpaces(page, id).spaces.compactMap { line -> (names: [String], on: Bool)? in
+            guard let names = line["names"] as? [String], let on = line["on"] as? Bool else { return nil }
+            return (names, on)
+        }
+        return ExtensionWhere.text(groups)
+    }
+
     private static func failed(_ note: String) -> [String: Any] { ["ok": false, "note": note] }
 
     // Claude can press a button in a lent tab, so only a tab in the user's own hands changes what an extension does.
@@ -124,150 +158,6 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
         }
     }
 
-    private static let document = """
-    <!doctype html>
-    <html>
-    <head>
-    <meta charset="utf-8">
-    <meta name="color-scheme" content="light dark">
-    <title>Extensions</title>
-    <style>
-    body { font: 13px -apple-system, system-ui; margin: 56px auto 40px; max-width: 640px; padding: 0 20px; }
-    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 16px; }
-    h1 { font-size: 20px; font-weight: 600; margin: 0; }
-    #note { color: light-dark(#b3261e, #ff8a80); font-size: 12px; margin: 0 0 12px; }
-    #note:empty { display: none; }
-    .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-    .mark { color: light-dark(#0b57d0, #a8c7fa); font-size: 12px; font-weight: 600; }
-    #store { margin: 0 0 12px; }
-    #link { font: inherit; color: inherit; background: transparent; box-sizing: border-box; width: 100%; padding: 6px 8px; border-radius: 6px;
-      border: 1px solid color-mix(in srgb, currentColor 25%, transparent); }
-    #link:focus { outline: 2px solid AccentColor; outline-offset: -1px; }
-    #link:disabled { opacity: 0.5; }
-    .item { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
-    .about { flex: 1; min-width: 0; }
-    .name { font-weight: 600; }
-    .more, .empty { opacity: 0.6; font-size: 12px; overflow-wrap: anywhere; }
-    button { font: inherit; }
-    </style>
-    </head>
-    <body>
-    <header><h1>Extensions</h1><div class="actions" id="add"><button id="check">Check for Updates</button><button id="web">Add From Web Store</button><button id="file">Install From File</button><button id="load">Load Unpacked</button></div></header>
-    <form id="store" hidden><input id="link" type="text" placeholder="Web Store link or extension ID" aria-label="Web Store link or extension ID" autocomplete="off" autocapitalize="off" spellcheck="false"></form>
-    <div id="note" role="status"></div>
-    <div id="list"></div>
-    <script>
-    const ask = message => window.webkit.messageHandlers.hushExtensions.postMessage(message);
-    const only = new URLSearchParams(location.search).get("id");
-    const line = (kind, text) => {
-      const made = document.createElement("div");
-      made.className = kind;
-      made.textContent = text;
-      return made;
-    };
-    async function draw() {
-      const all = (await ask({ verb: "list" })).rows;
-      const shown = only ? all.filter(item => item.id === only) : all;
-      const list = document.getElementById("list");
-      list.textContent = "";
-      if (!shown.length) {
-        list.append(line("empty", only ? "This extension isn't in this Space." : "No extensions in this Space."));
-        return;
-      }
-      for (const item of shown) {
-        const row = document.createElement("div");
-        row.className = "item";
-        row.dataset.extension = item.id;
-        const about = document.createElement("div");
-        about.className = "about";
-        about.append(line("name", item.name));
-        if (!item.on) about.append(line("mark", "Off"));
-        if (item.update) about.append(line("mark", "Update Available"));
-        about.append(line("more", item.id));
-        if (item.version) about.append(line("more", item.update ? "Version " + item.version + ", and " + item.update + " needs your OK" : "Version " + item.version));
-        if (item.permissions.length) about.append(line("more", "Can use " + item.permissions.join(", ")));
-        const actions = document.createElement("div");
-        actions.className = "actions";
-        if (item.update) {
-          const update = document.createElement("button");
-          update.dataset.update = item.id;
-          update.textContent = "Update";
-          update.onclick = async () => {
-            note.textContent = "";
-            update.disabled = true;
-            const made = await ask({ verb: "update", id: item.id }).catch(() => null);
-            if (made && !made.ok) note.textContent = made.note;
-            draw();
-          };
-          actions.append(update);
-        }
-        if (item.options) {
-          const options = document.createElement("button");
-          options.dataset.options = item.id;
-          options.textContent = "Options";
-          options.onclick = () => ask({ verb: "options", id: item.id });
-          actions.append(options);
-        }
-        const remove = document.createElement("button");
-        remove.dataset.remove = item.id;
-        remove.textContent = "Remove";
-        remove.onclick = () => ask({ verb: "remove", id: item.id, name: item.name }).then(draw);
-        actions.append(remove);
-        row.append(about, actions);
-        list.append(row);
-      }
-    }
-    const note = document.getElementById("note");
-    document.getElementById("add").hidden = Boolean(only);
-    for (const [id, verb] of [["load", "load"], ["file", "file"], ["check", "check"]]) {
-      const button = document.getElementById(id);
-      button.onclick = async () => {
-        note.textContent = "";
-        button.disabled = true;
-        const made = await ask({ verb }).catch(() => null);
-        button.disabled = false;
-        if (made && !made.ok) note.textContent = made.note;
-        draw();
-      };
-    }
-    const web = document.getElementById("web"), store = document.getElementById("store"), link = document.getElementById("link");
-    const shut = () => {
-      store.hidden = true;
-      link.value = "";
-    };
-    web.onclick = () => {
-      if (!store.hidden) return shut();
-      note.textContent = "";
-      store.hidden = false;
-      link.focus();
-    };
-    link.onkeydown = event => {
-      if (event.key !== "Escape") return;
-      shut();
-      web.focus();
-    };
-    store.onsubmit = async event => {
-      event.preventDefault();
-      const text = link.value.trim();
-      if (!text || link.disabled) return;
-      note.textContent = "";
-      link.disabled = web.disabled = true;
-      const made = await ask({ verb: "store", text }).catch(() => null);
-      link.disabled = web.disabled = false;
-      if (made && !made.ok) {
-        note.textContent = made.note;
-        link.focus();
-      } else {
-        shut();
-      }
-      draw();
-    };
-    draw();
-    addEventListener("focus", draw);
-    </script>
-    </body>
-    </html>
-    """
 }
 
 extension ProfileExtensions {
@@ -280,12 +170,19 @@ extension ProfileExtensions {
         var found: [String: Any] = [
             "ok": true, "version": version, "lines": capabilities(of: id), "limits": installed().first { $0.id == id }?.limits ?? [],
             "spaces": spaces.spaces, "later": spaces.later, "pinned": isPinned(id), "shortcut": shortcut(of: id),
-            "inPrivate": installed().first { $0.id == id }?.inPrivate ?? false, "options": context(id)?.optionsPageURL != nil,
+            "options": context(id)?.optionsPageURL != nil, "manifest": Int(parsedExtension(id)?.manifestVersion ?? 0),
             "store": copy?.fromStore == true ? "https://chromewebstore.google.com/detail/\(id)" : NSNull(),
             "added": waiting == nil ? NSNull() : HushPage.waitingAdds()[id] ?? [], "missed": [String](),
         ]
         if copy == nil, let folder = path(of: id) { found["folder"] = folder }
         return found
+    }
+
+    // An unpacked folder is read again by turning the extension off and on, so a change in the folder shows with no relaunch.
+    func reload(_ id: String) async -> Bool {
+        guard holds(id), !packedCopies(includingOff: true).contains(where: { $0.id == id }) else { return false }
+        if context(id) != nil, !(await setOn(id, false)) { return false }
+        return await setOn(id, true)
     }
 
     func granted(_ id: String) -> [String] {
@@ -296,7 +193,7 @@ extension ProfileExtensions {
     // Only the user picks a folder, so a page with no prompt of its own, like a task's, gets no panel.
     func askToLoad(from page: HushPage, done: @escaping ([String: Any]?) -> Void) {
         guard page.permissions != nil, let window = page.hostView.window, window.attachedSheet == nil else { return done(nil) }
-        guard keeps else { return done(["ok": false, "note": "A private window keeps no extensions."]) }
+        guard keeps else { return done(["ok": false, "note": ExtensionsPage.privateNote]) }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -319,7 +216,7 @@ extension ProfileExtensions {
     // The user's pick is the only check a packed file gets, so a page with no prompt of its own, like a task's, gets no panel.
     func askForFile(from page: HushPage, done: @escaping ([String: Any]?) -> Void) {
         guard page.permissions != nil, let window = page.hostView.window, window.attachedSheet == nil else { return done(nil) }
-        guard keeps else { return done(["ok": false, "note": "A private window keeps no extensions."]) }
+        guard keeps else { return done(["ok": false, "note": ExtensionsPage.privateNote]) }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = ["crx", "zip"].compactMap { UTType(filenameExtension: $0) }
         panel.canChooseDirectories = false
@@ -337,7 +234,7 @@ extension ProfileExtensions {
     // The user's answer in the prompt is the only check the store's file gets, so a page with no prompt of its own, like a task's, starts no download.
     func addFromStore(_ text: String, from page: HushPage, done: @escaping ([String: Any]?) -> Void) {
         guard page.permissions != nil else { return done(nil) }
-        guard keeps else { return done(["ok": false, "note": "A private window keeps no extensions."]) }
+        guard keeps else { return done(["ok": false, "note": ExtensionsPage.privateNote]) }
         HushPage.extensionStoreAsked(page, text) { failure in
             done(failure.map { ["ok": false, "note": "No extension was installed. \($0.said)."] } ?? ["ok": true])
         }

@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Extensions</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --pg: light-dark(#ffffff, #1c1c1f);
+  --pg2: light-dark(#f3f3f6, #27272c);
+  --line: light-dark(rgb(0 0 0 / .1), rgb(255 255 255 / .09));
+  --tx: light-dark(#1b1b20, #f1f1f4);
+  --tx2: light-dark(#585965, #a4a5ae);
+  --tx3: light-dark(#6a6b77, #8b8c96);
+  --link: light-dark(#3643c0, #b9c2ff);
+  --pri: light-dark(#4a57d6, #8d9cff);
+  --on-pri: light-dark(#ffffff, #11131f);
+  --sw: light-dark(rgb(0 0 0 / .2), rgb(255 255 255 / .2));
+  --sw-on: light-dark(#5263e4, #6f80f2);
+  --fill: light-dark(rgb(0 0 0 / .06), rgb(255 255 255 / .1));
+  --fill-over: light-dark(rgb(0 0 0 / .1), rgb(255 255 255 / .15));
+  --up-bg: light-dark(#e4e7fc, #30355a);
+  --up-tx: light-dark(#2c38a6, #dfe3ff);
+  --amber: light-dark(#7d5200, #f2c14e);
+  --amber-bg: light-dark(rgb(214 158 20 / .14), rgb(242 193 78 / .12));
+  --amber-line: light-dark(rgb(160 110 0 / .32), rgb(242 193 78 / .28));
+  --red: light-dark(#b42f25, #ff9c9c);
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--pg); color: var(--tx); font: 13px/1.45 -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 744px; margin: 0 auto; padding: 44px 22px 48px; }
+h1 { font-size: 26px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; margin: 0; }
+button, input { font: inherit; color: inherit; }
+button { cursor: default; }
+svg { flex: none; display: block; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+.b { height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--fill); color: var(--tx); font-weight: 600; font-size: 12.5px;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; text-decoration: none; flex: none; }
+.b:hover { background: var(--fill-over); }
+.b.pri { background: var(--pri); color: var(--on-pri); }
+.b.pri:hover { background: color-mix(in srgb, var(--pri) 88%, var(--tx)); }
+.b.plain { background: none; color: var(--tx2); }
+.b.plain:hover { background: var(--fill); }
+.b.red { background: none; color: var(--red); }
+.b.red:hover { background: color-mix(in srgb, var(--red) 12%, transparent); }
+.b.sm { height: 24px; padding: 0 10px; font-size: 12px; }
+.b:disabled { opacity: .5; }
+.linkb { border: 0; background: none; padding: 0; color: var(--link); font-weight: 500; }
+.linkb:hover { text-decoration: underline; }
+.linkb:disabled { opacity: .6; text-decoration: none; }
+
+.sw { position: relative; flex: none; width: 32px; height: 19px; padding: 0; border: 0; border-radius: 10px; background: var(--sw); transition: background-color .15s; }
+.sw::before { content: ""; position: absolute; inset: -8px -6px; }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .35); transition: translate .15s cubic-bezier(.2, 0, 0, 1); }
+.sw[aria-checked="true"] { background: var(--sw-on); }
+.sw[aria-checked="true"]::after { translate: 13px 0; }
+.sw:disabled { opacity: .45; }
+@media (prefers-reduced-motion: reduce) { .sw, .sw::after { transition: none; } }
+
+.hd { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hd h1 { margin-right: auto; }
+.find { height: 28px; width: 190px; border-radius: 7px; background: var(--fill); display: flex; align-items: center; gap: 7px; padding: 0 9px; color: var(--tx3); }
+.find:focus-within { outline: 2px solid var(--link); outline-offset: 1px; }
+.find input { flex: 1; min-width: 0; border: 0; background: none; outline: none; padding: 0; font-size: 12.5px; color: var(--tx); }
+.find input::placeholder { color: var(--tx3); }
+.sub { color: var(--tx2); margin: 6px 0 20px; min-height: 20px; display: flex; flex-wrap: wrap; gap: 0 12px; align-items: baseline; }
+.sub .err { color: var(--red); }
+.link { margin: -8px 0 16px; }
+.link input { width: 100%; height: 30px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--fill); }
+.link input:focus { outline: 2px solid var(--link); outline-offset: -1px; }
+
+.list { list-style: none; margin: 0; padding: 0; }
+.row { position: relative; display: flex; align-items: center; gap: 14px; min-height: 62px; padding: 8px 0; }
+.row + .row { border-top: 1px solid var(--line); }
+.ico { flex: none; width: 34px; height: 34px; border-radius: 9px; object-fit: contain; }
+.ico.txt { display: grid; place-items: center; background: var(--fill); color: var(--tx2); font-weight: 700; font-size: 13px; }
+.nm { flex: 1; min-width: 0; }
+.nm a, .nm b { display: block; color: inherit; text-decoration: none; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nm a::after { content: ""; position: absolute; inset: 0 -12px; border-radius: 12px; }
+.nm a:focus-visible { outline: none; }
+.nm a:focus-visible::after { outline: 2px solid var(--link); outline-offset: -2px; }
+.nm small { display: block; color: var(--tx2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.nm small.err { color: var(--red); }
+.nm small.mono { font: 11px/1.6 var(--mono); color: var(--tx3); }
+.where { color: var(--tx3); font-size: 12px; white-space: nowrap; }
+.tag { height: 22px; padding: 0 9px; border-radius: 6px; font-weight: 600; font-size: 12px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex: none; }
+.tag.up { background: var(--up-bg); color: var(--up-tx); }
+.tag.lim { background: var(--amber-bg); color: var(--amber); }
+.row .sw, .row .b { z-index: 1; }
+.row .b { position: relative; }
+.go { color: var(--tx3); }
+.row:hover .go { color: var(--tx); }
+.row.off .ico, .row.off .nm a { opacity: .5; }
+.none { color: var(--tx2); padding: 18px 0; }
+
+.dev { display: flex; align-items: center; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--tx2); }
+.dev div { flex: 1; }
+.dev b { display: block; color: var(--tx); font-weight: 600; }
+
+.empty { text-align: center; padding: 34px 0 0; }
+.empty .big { width: 64px; height: 64px; border-radius: 18px; background: var(--pg2); display: grid; place-items: center; margin: 0 auto 16px; color: var(--link); }
+.empty h2 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+.empty p { color: var(--tx2); margin: 0 auto 20px; max-width: 420px; text-wrap: balance; }
+.sug { max-width: 460px; margin: 0 auto; text-align: left; border-radius: 12px; background: var(--pg2); padding: 2px 14px; list-style: none; }
+.sug .row { min-height: 58px; }
+.empty .said { min-height: 18px; margin: 6px auto 8px; color: var(--red); }
+
+.back { display: inline-flex; align-items: center; gap: 4px; color: var(--link); font-weight: 500; text-decoration: none; margin-left: -3px; border-radius: 4px; }
+.back:hover { text-decoration: underline; }
+.top { display: flex; align-items: center; gap: 16px; margin: 14px 0 12px; }
+.top .ico { width: 48px; height: 48px; border-radius: 12px; font-size: 17px; }
+.top div { flex: 1; min-width: 0; }
+.top h1 { font-size: 22px; margin: 0 0 2px; overflow-wrap: anywhere; }
+.top small { color: var(--tx2); font-size: 12px; }
+.top .sw { scale: 1.2; margin-right: 3px; }
+.desc { color: var(--tx2); margin: 0 0 16px; max-width: 600px; }
+.card { padding: 12px 14px; border-radius: 10px; background: var(--pg2); display: flex; align-items: center; gap: 12px; margin: 0 0 14px; }
+.card.amber { background: var(--amber-bg); box-shadow: inset 0 0 0 1px var(--amber-line); }
+.card.amber > svg { color: var(--amber); }
+.card div { flex: 1; min-width: 0; }
+.card b { display: block; font-weight: 600; }
+.card small { display: block; color: var(--tx2); font-size: 12.5px; }
+.card .acts { display: flex; gap: 8px; flex: none; }
+.sec { padding: 13px 0 11px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 0 16px; }
+.sec h2 { font-size: 13px; font-weight: 600; margin: 5px 0 0; color: var(--tx2); }
+.sec ul { margin: 5px 0 3px; padding: 0 0 0 17px; }
+.sec li { margin: 0 0 3px; }
+.ln { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.ln > span:first-child { flex: 1; min-width: 0; }
+.ln.soft > span:first-child { color: var(--tx2); }
+.ln .said { color: var(--tx3); font-size: 12px; text-align: right; }
+.ln .said.err { color: var(--red); }
+.ln code { font: 11.5px var(--mono); color: var(--tx2); overflow-wrap: anywhere; min-width: 0; }
+.ln:has(code) { flex-wrap: wrap; gap: 0 10px; }
+.ln:has(code) > span:first-child { flex: 1 0 auto; }
+.ln kbd { font: inherit; color: var(--tx2); }
+.cap { margin: 1px 0 2px; color: var(--tx2); font-size: 12.5px; line-height: 1.4; max-width: 430px; min-height: 35px; }
+.ft { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 0 0; border-top: 1px solid var(--line); }
+.ft .red { margin-left: auto; }
+
+@media (max-width: 560px) {
+  main { padding: 28px 16px 40px; }
+  .row { flex-wrap: wrap; gap: 6px 12px; }
+  .where, .row .b.review { display: none; }
+  .tags { order: 9; flex-basis: 100%; padding-left: 46px; }
+  .find { width: 100%; order: 9; }
+  .sec { grid-template-columns: minmax(0, 1fr); }
+  .sec h2 { margin: 0 0 4px; }
+  .card:not(.amber) { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .card:not(.amber) div { flex: none; }
+}
+</style>
+</head>
+<body>
+<main></main>
+<script>
+const ask = message => window.webkit.messageHandlers.hushExtensions.postMessage(message);
+const only = new URLSearchParams(location.search).get("id");
+const home = location.href.split("?")[0];
+const main = document.querySelector("main");
+const offers = [
+  { id: "nngceckbapebfimnlniiiahkandclblb", name: "Bitwarden Password Manager", summary: "Fills your passwords and passkeys on any site.", mark: "B", tint: "#175ddc" },
+  { id: "ddkjiahejlhfcafbddmgiahcphecmpfh", name: "uBlock Origin Lite", summary: "Blocks ads and trackers, with nothing to set up.", mark: "uB", tint: "#8a1c1c" },
+];
+const shapes = {
+  chevron: '<path d="M6 3.5 10.5 8 6 12.5"/>',
+  back: '<path d="M10 3.5 5.5 8 10 12.5"/>',
+  warn: '<path d="M8 2.3 14.2 13H1.8z"/><path d="M8 6.6v3M8 11.4v.1"/>',
+  options: '<path d="M2 5h5.6M11.6 5H14M2 11h2.4M8.4 11H14"/><circle cx="9.6" cy="5" r="1.8"/><circle cx="6.4" cy="11" r="1.8"/>',
+  out: '<path d="M9.5 2.5h4v4M13.2 2.8 8 8M6.5 3.5h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3"/>',
+  search: '<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/>',
+  puzzle: '<path d="M6.3 3.9V3.3a1.5 1.5 0 0 1 3 0v.6h2.3a.9.9 0 0 1 .9.9v2.1h.5a1.5 1.5 0 0 1 0 3h-.5v2.5a.9.9 0 0 1-.9.9H9.4v-.5a1.5 1.5 0 0 0-3 0v.5H3.9a.9.9 0 0 1-.9-.9V9.9h.6a1.5 1.5 0 0 0 0-3H3V4.8a.9.9 0 0 1 .9-.9z"/>',
+};
+const icon = (name, size = 14, width = 1.6) => {
+  const made = document.createElement("template");
+  made.innerHTML = `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[name]}</svg>`;
+  return made.content.firstChild;
+};
+const el = (tag, props, ...kids) => {
+  const made = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (key === "class") made.className = value;
+    else if (key === "text") made.textContent = value;
+    else if (key.startsWith("on")) made[key] = value;
+    else if (value === true) made.setAttribute(key, "");
+    else if (value !== false && value != null) made.setAttribute(key, value);
+  }
+  made.append(...kids.flat(Infinity).filter(kid => kid != null && kid !== false));
+  return made;
+};
+const joined = names => names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+const when = stamp => {
+  const at = new Date(stamp > 1e11 ? stamp : stamp * 1000), now = new Date();
+  const day = date => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const gap = Math.round((day(now) - day(at)) / 86400000);
+  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (gap === 0) return "today at " + time;
+  if (gap === 1) return "yesterday at " + time;
+  return "on " + at.toLocaleDateString([], { month: "short", day: "numeric" });
+};
+const tile = item => {
+  if (typeof item.icon === "string" && item.icon.startsWith("data:image/")) return el("img", { class: "ico", src: item.icon, alt: "" });
+  const mark = item.mark || item.name.split(" ").slice(0, 2).map(word => word[0]).join("").slice(0, 2);
+  const made = el("span", { class: "ico txt", "aria-hidden": "true", text: mark });
+  if (item.tint) made.style.cssText = "background:" + item.tint + ";color:#fff";
+  return made;
+};
+const failed = "That didn't work, so try again.";
+
+let facts = { rows: [], status: { state: "never" } }, one = null, query = "", linking = false;
+const notes = {};
+const search = el("input", { type: "search", placeholder: "Search", "aria-label": "Search extensions", autocomplete: "off", spellcheck: "false" });
+search.oninput = () => {
+  query = search.value.trim().toLowerCase();
+  document.querySelector(".list")?.replaceWith(list());
+};
+const link = el("input", { type: "text", placeholder: "Web Store link or extension ID", "aria-label": "Web Store link or extension ID", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+link.onkeydown = event => {
+  if (event.key !== "Escape") return;
+  linking = false;
+  link.value = "";
+  show();
+  document.querySelector('[data-key="link"]')?.focus();
+};
+
+async function load() {
+  const [all, detail] = await Promise.all([ask({ verb: "list" }), only ? ask({ verb: "detail", id: only }).catch(() => null) : null]);
+  facts = all;
+  const row = only && all.rows.find(item => item.id === only);
+  one = row && detail && detail.ok !== false ? { ...row, ...detail } : null;
+  show();
+}
+function show() {
+  const held = document.activeElement?.dataset?.key, typing = document.activeElement === search || document.activeElement === link ? document.activeElement : null;
+  main.replaceChildren(...(only ? detail() : page()).filter(Boolean));
+  document.title = one ? one.name : "Extensions";
+  if (typing?.isConnected) typing.focus();
+  else if (held) document.querySelector(`[data-key="${CSS.escape(held)}"]`)?.focus();
+}
+// A verb answers {ok, note}, so the note lands on the control that asked and the page redraws from the engine.
+async function send(key, message, button, busy) {
+  for (const old of Object.keys(notes)) delete notes[old];
+  const label = button?.textContent;
+  if (button) button.disabled = true;
+  if (button && busy) button.textContent = busy;
+  const made = await ask(message).catch(() => null);
+  if (!made || made.ok === false) notes[key] = (made && made.note) || failed;
+  if (button) button.disabled = false;
+  if (button && busy) button.textContent = label;
+  await load();
+  return Boolean(made && made.ok !== false);
+}
+const toggle = (key, on, label, message, off) => {
+  const made = el("button", { class: "sw", type: "button", role: "switch", "aria-checked": String(Boolean(on)), "aria-label": label, "data-key": key, disabled: Boolean(off) });
+  made.onclick = () => {
+    const next = made.getAttribute("aria-checked") !== "true";
+    made.setAttribute("aria-checked", String(next));
+    send(key, { ...message, on: next }, made);
+  };
+  return made;
+};
+
+function status() {
+  const rows = facts.rows, off = rows.filter(item => !item.on).length, state = facts.status || { state: "never" };
+  if (!rows.length) return "None yet.";
+  const count = rows.length + " in " + facts.space + (off ? ", " + off + " off" : "") + ". ";
+  const checked = state.checked ? ", checked " + when(state.checked) + "." : ".";
+  if (state.state === "waiting") return count + (state.waiting === 1 ? "1 update waits for you" : state.waiting + " updates wait for you") + checked;
+  if (state.state === "failed") return count + "The last check for updates failed, so try again.";
+  if (state.state === "current") return count + "All up to date" + checked;
+  return count + "Hush hasn't checked for updates yet.";
+}
+function page() {
+  const rows = facts.rows, adds = !facts.private;
+  const check = el("button", { class: "linkb", type: "button", "data-key": "check", text: "Check Now" });
+  check.onclick = () => send("head", { verb: "check" }, check, "Checking");
+  const head = el("div", { class: "hd" }, el("h1", { text: "Extensions" }),
+    rows.length > 8 && el("label", { class: "find" }, icon("search", 13, 2), search),
+    adds && facts.developer && [["load", "Load Unpacked"], ["file", "Install From File"]].map(([verb, title]) => {
+      const made = el("button", { class: "b", type: "button", "data-key": verb, text: title });
+      made.onclick = () => send("head", { verb }, made);
+      return made;
+    }),
+    adds && facts.developer && el("button", { class: "b", type: "button", "data-key": "link", "aria-expanded": String(linking), text: "Add by Link or ID", onclick: () => {
+      linking = !linking;
+      show();
+      if (linking) link.focus();
+    } }),
+    adds && rows.length > 0 && el("a", { class: "b pri", href: facts.store, target: "_blank", rel: "noopener", "data-key": "find", text: "Find Extensions" }));
+  const sub = el("div", { class: "sub", role: "status" }, notes.head ? el("span", { class: "err", text: notes.head }) : el("span", { text: status() }), rows.length > 0 && check);
+  const form = adds && facts.developer && linking && el("form", { class: "link", onsubmit: event => {
+    event.preventDefault();
+    const text = link.value.trim();
+    if (!text || link.disabled) return;
+    link.disabled = true;
+    send("head", { verb: "store", text }).then(ok => {
+      link.disabled = false;
+      if (ok) linking = false, link.value = "";
+      show();
+      if (!ok) link.focus();
+    });
+  } }, link);
+  const dev = adds && el("div", { class: "dev" }, el("div", {}, el("b", { text: "Developer options" }), "Show ids, and load an extension from a folder or a file."),
+    toggle("developer", facts.developer, "Developer options", { verb: "developer" }));
+  return [head, sub, form, rows.length ? list() : empty(), dev];
+}
+function list() {
+  const rows = facts.rows.filter(item => !query || (item.name + " " + (item.summary || "")).toLowerCase().includes(query));
+  if (!rows.length) return el("div", { class: "list none", text: "No extension matches that search." });
+  return el("ul", { class: "list" }, rows.map(item => {
+    const limited = item.limited?.length > 0, quiet = facts.private && !item.inPrivate;
+    const said = notes["toggle:" + item.id] ? el("small", { class: "err", text: notes["toggle:" + item.id] })
+      : facts.developer ? el("small", { class: "mono", text: item.id + (item.version ? "  " + item.version : "") })
+      : el("small", { text: !item.on ? "Off in " + facts.space + ". Its settings are kept."
+        : item.update ? "Version " + item.update + " asks for more, so it waits for your OK."
+        : limited ? item.limited[0] : item.summary || "" });
+    const tags = (item.update || limited) && el("span", { class: "tags" },
+      item.update ? el("span", { class: "tag up", text: "Update waiting" }) : el("span", { class: "tag lim" }, icon("warn", 12, 1.8), "Limited in Hush"));
+    return el("li", { class: item.on ? "row" : "row off", "data-extension": item.id }, tile(item),
+      el("div", { class: "nm" }, el("a", { href: home + "?id=" + encodeURIComponent(item.id), "data-key": "open:" + item.id, text: item.name }), said), tags,
+      (quiet || item.where) && !limited && el("span", { class: "where", text: quiet ? "Off in private windows" : item.where }),
+      item.update && el("a", { class: "b pri sm review", href: home + "?id=" + encodeURIComponent(item.id), text: "Review" }),
+      toggle("toggle:" + item.id, item.on, "Turn " + item.name + " on or off", { verb: "toggle", id: item.id }), el("span", { class: "go" }, icon("chevron", 14, 1.8)));
+  }));
+}
+function empty() {
+  if (facts.private) return el("div", { class: "empty" }, el("div", { class: "big" }, icon("puzzle", 30, 1.2)),
+    el("h2", { text: "No extensions in this Space" }), el("p", { text: "A private window can't add an extension. Add one from a main window, and you can then let it run here." }));
+  return el("div", { class: "empty" }, el("div", { class: "big" }, icon("puzzle", 30, 1.2)),
+    el("h2", { text: "Extensions add things Hush doesn't do itself" }),
+    el("p", { text: "A password manager, an ad blocker, a dark mode. Hush runs extensions from the Chrome Web Store. Most people start with these two." }),
+    el("ul", { class: "sug" }, offers.map(item => {
+      const add = el("button", { class: "b sm", type: "button", "data-key": "add:" + item.id, "aria-label": "Add " + item.name, text: "Add" });
+      add.onclick = () => send("offer", { verb: "store", text: item.id }, add, "Adding");
+      return el("li", { class: "row" }, tile(item), el("div", { class: "nm" }, el("b", { text: item.name }), el("small", { text: item.summary })), add);
+    })),
+    el("div", { class: "said", role: "status", text: notes.offer || "" }),
+    el("a", { class: "b pri", href: facts.store, target: "_blank", rel: "noopener", "data-key": "find", text: "Find Extensions" }));
+}
+
+function detail() {
+  const back = el("a", { class: "back", href: home, "data-key": "back" }, icon("back", 13, 2), "Extensions");
+  if (!one) return [back, el("p", { class: "none", text: "This extension isn't in this Space." })];
+  const id = one.id, from = one.folder ? "loaded from a folder" : one.store ? "from the Chrome Web Store" : "installed from a file";
+  const line = (text, kids, soft) => el("div", { class: soft ? "ln soft" : "ln" }, el("span", { text }), kids);
+  const section = (title, ...kids) => el("section", { class: "sec" }, el("h2", { text: title }), el("div", {}, kids));
+  const top = el("div", { class: "top" }, tile(one), el("div", {}, el("h1", { text: one.name }), el("small", { text: "Version " + one.version + ", " + from })),
+    toggle("toggle:" + id, one.on, "Turn " + one.name + " on or off", { verb: "toggle", id }));
+  const said = notes["toggle:" + id] && el("p", { class: "desc", role: "status", style: "color:var(--red)", text: notes["toggle:" + id] });
+
+  const added = one.added || [], more = added.length === 1 ? "asks for one more thing" : added.length > 1 ? "asks for " + added.length + " more things" : "waits for your OK";
+  const keep = el("button", { class: "b plain", type: "button", "data-key": "keep", text: "Keep This Version" });
+  keep.onclick = () => send("update", { verb: "keep", id }, keep);
+  const update = el("button", { class: "b pri", type: "button", "data-key": "update", "data-update": id, text: "Update" });
+  update.onclick = () => send("update", { verb: "update", id }, update, "Updating");
+  const waiting = one.update && el("div", { class: "card" }, el("span", { class: "tag up", text: "Update waiting" }),
+    el("div", {}, el("b", { text: "Version " + one.update + " " + more }),
+      el("small", { class: notes.update ? "err" : "", style: notes.update ? "color:var(--red)" : null, text: notes.update || (added.length ? added.join(". ") + ". " : "") + "Hush keeps " + one.version + " until you say yes." })),
+    el("span", { class: "acts" }, keep, update));
+  const limits = one.limits?.length > 0 && el("div", { class: "card amber" }, icon("warn", 20, 1.5), el("div", {}, el("b", { text: "Part of this won't work in Hush" }), el("small", { text: one.limits.join(" ") })));
+
+  const can = section("It can", one.lines?.length ? el("ul", {}, one.lines.map(text => el("li", { text }))) : line("Nothing that needs your OK."));
+  const spaces = section("Spaces", (one.spaces || []).map(group => {
+    const key = "group:" + group.space, stuck = group.can === false && !group.on;
+    const note = notes[key] ? el("span", { class: "said err", role: "status", text: notes[key] }) : stuck && el("span", { class: "said", text: "Add it in that Space from its folder." });
+    return line(joined(group.names), [note, toggle(key, group.on, "Use " + one.name + " in " + joined(group.names), { verb: "group", id, space: group.space }, stuck)]);
+  }), line("Add to Spaces you make later", toggle("later", one.later, "Add " + one.name + " to Spaces you make later", { verb: "later", id }), true));
+  const bar = section("Toolbar", line("Show its button in the toolbar", toggle("pin", one.pinned, "Show the " + one.name + " button in the toolbar", { verb: "pin", id })),
+    one.shortcut && line("Shortcut that opens it", el("kbd", { text: one.shortcut })));
+  const hidden = "inPrivate" in one && section("Private windows",
+    line("Run in private windows", toggle("private", one.inPrivate, "Run " + one.name + " in private windows", { verb: "private", id })),
+    el("p", { class: "cap", text: notes.private || (one.inPrivate ? "It can read the pages you open in a private window. What it saves about them stays after the window closes."
+      : "It can't see the pages you open in a private window.") }));
+
+  const copy = el("button", { class: "b sm", type: "button", "data-key": "copy", text: "Copy" });
+  copy.onclick = async () => {
+    await navigator.clipboard?.writeText(id).catch(() => null);
+    copy.textContent = "Copied";
+  };
+  const again = el("button", { class: "b sm", type: "button", "data-key": "reload", text: "Reload" });
+  again.onclick = () => send("reload", { verb: "reload", id }, again, "Reloading");
+  const makers = facts.developer && section("For developers", line("ID", [el("code", { text: id }), copy]),
+    one.folder && line("Loaded from", [el("code", { text: one.folder }), !facts.private && again]),
+    notes.reload && el("p", { class: "cap", style: "color:var(--red);min-height:0", role: "status", text: notes.reload }),
+    one.manifest && line("Manifest", el("code", { text: "version " + one.manifest })),
+    line("Calls Hush doesn't have", el("code", { text: one.missed?.length ? one.missed.map(name => "chrome." + name).join(", ") : "none so far" })));
+
+  const web = typeof one.store === "string" && /^https?:/.test(one.store);
+  const remove = el("button", { class: "b red", type: "button", "data-key": "remove", "data-remove": id, text: "Remove" });
+  remove.onclick = async () => {
+    await ask({ verb: "remove", id, name: one.name }).catch(() => null);
+    const all = await ask({ verb: "list" });
+    if (all.rows.some(item => item.id === id)) load();
+    else location.replace(home);
+  };
+  const foot = el("div", { class: "ft" },
+    one.options && el("button", { class: "b", type: "button", "data-key": "options", "data-options": id, onclick: () => ask({ verb: "options", id }) }, icon("options", 14), "Options"),
+    web && el("a", { class: "b", href: one.store, target: "_blank", rel: "noopener", "data-key": "web" }, icon("out", 13, 1.7), "View in Chrome Web Store"), remove);
+  return [back, top, one.summary && el("p", { class: "desc", text: one.summary }), said, waiting, limits, can, spaces, bar, hidden, makers, foot];
+}
+
+load();
+addEventListener("focus", load);
+</script>
+</body>
+</html>

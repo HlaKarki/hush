@@ -34,9 +34,12 @@ extension AppController {
 
     func extensionRemoved(_ id: String, _ name: String, from space: String) {
         defer { sharedExtensions.dropUnheldFiles() }
-        let all = spaces.list.map(\.id)
         let group = spaces.group(space)
-        sharedExtensions.change { $0.removeEverywhere(id, keep: group, spaces: all) }
+        // A Space that never held it owes no removal, so the file doesn't keep one that nothing would clear.
+        let holding = spaces.list.filter { other in
+            other.profile.map { engine.presence(of: id, inProfile: $0).held } == true || sharedExtensions.shares.wants(id, in: spaces.group(other.id))
+        }.map(\.id)
+        sharedExtensions.change { $0.removeEverywhere(id, keep: group, spaces: holding) }
         settleExtensions(except: space)
         toast?.show("Removed \(name)", .removed)
     }

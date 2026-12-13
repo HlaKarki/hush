@@ -3,14 +3,22 @@ import HushCore
 
 private final class Tint: NSView {
     var color: () -> NSColor
-    init(_ color: @escaping () -> NSColor) {
+    private let border: Bool
+    init(border: Bool = false, _ color: @escaping () -> NSColor) {
         self.color = color
+        self.border = border
         super.init(frame: .zero)
         wantsLayer = true
+        if border {
+            layer?.borderWidth = 1
+            layer?.cornerRadius = 2
+        }
     }
     required init?(coder: NSCoder) { fatalError("not used") }
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { layer?.backgroundColor = color().cgColor }
+    override func updateLayer() {
+        if border { layer?.borderColor = color().cgColor } else { layer?.backgroundColor = color().cgColor }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
@@ -83,7 +91,7 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
     let right = ScreenHandle(edge: .right)
     let bottom = ScreenHandle(edge: .bottom)
     let corner = ScreenHandle(edge: .corner)
-    private let outline = NSView()
+    private let outline = Tint(border: true) { NSColor.labelColor.withAlphaComponent(0.18) }
     private(set) var mode: ScreenMode?
     private(set) var laidOut: ScreenLayout?
     private var frameShown = CGRect.zero
@@ -109,9 +117,6 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
     init() {
         super.init(frame: .zero)
         autoresizesSubviews = false
-        outline.wantsLayer = true
-        outline.layer?.borderWidth = 1
-        outline.layer?.cornerRadius = 2
         addSubview(outline)
         strip.wantsLayer = true
         addSubview(strip)
@@ -185,11 +190,6 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
         return hit === self || hit === strip || hit === outline ? nil : hit
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        outline.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor
     }
 
     // MARK: PageScreenChrome

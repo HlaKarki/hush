@@ -122,6 +122,7 @@ const open = async (name: string, id: string) => {
 const asked = (name: string) => hush.waitFor(`the ask for ${name}`, s => s.permission?.title === `Add “${name}”?`);
 const here = async (id: string) => (await hush.call("debug.extensions", { space: "general" })).list.some((e: any) => e.id === id);
 const widths: number[][] = [];
+let alphaID = "";
 const show = async (id: string, which: "first" | "last" = "last") => {
   const tabs = (await hush.state()).tabs.general.open.filter((t: any) => t.url?.includes(id));
   const tab = which === "first" ? tabs[0] : tabs.at(-1);
@@ -131,6 +132,7 @@ const show = async (id: string, which: "first" | "last" = "last") => {
 
 test("the page's button reads Add to Hush, the banner and the switch-to-Chrome bubble are gone, and the toolbar button reads the same", async () => {
   const alpha = stock(make("Hush Alpha", () => {}, true));
+  alphaID = alpha.id;
   const page = await open("alpha", alpha.id);
   await till("the button's words", async () => (await label(page)) === "Add to Hush");
   const state = await hush.waitFor("the toolbar's offer", s => offer(s).shown && offer(s).enabled);
@@ -164,7 +166,7 @@ test("a click opens the ask under the button with All Spaces on, and a manifest 
 });
 
 test("a download with a length counts percent on both buttons, and one with no length counts megabytes", async () => {
-  const alpha = [...answers.entries()].find(([, a]) => "file" in a)![0];
+  const alpha = alphaID;
   const made = answers.get(alpha) as { file: Buffer };
   const counted = async (id: string, name: string, words: RegExp) => {
     const page = await open(name, id);
@@ -207,7 +209,7 @@ test("a download with a length counts percent on both buttons, and one with no l
 });
 
 test("after the add both buttons read Added to Hush, the toolbar button is pinned, and a note under it shows once", async () => {
-  const alpha = [...answers.entries()].find(([, a]) => "file" in a)![0];
+  const alpha = alphaID;
   const state = await hush.waitFor("alpha added", s => s.extensions.actions.some((a: any) => a.id === alpha));
   const action = state.extensions.actions.find((a: any) => a.id === alpha);
   expect(action.pinned).not.toBeNull();
@@ -228,9 +230,11 @@ test("after the add both buttons read Added to Hush, the toolbar button is pinne
   await hush.waitFor("alpha in front", s => s.page?.url?.includes("alpha") && s.toolbar.store.title === "Added to Hush");
   await hush.capture("store-page-added");
   await till("the note to go", async () => (await hush.state()).extensions.note === null, 160);
+  await hush.key("2", "ctrl");
+  await hush.waitFor("another Space shown", s => s.space !== "general");
   await hush.key("1", "ctrl");
-  await Bun.sleep(300);
-  expect((await hush.state()).extensions.note).toBeNull();
+  const back = await hush.waitFor("General shown again with alpha's button", s => s.space === "general" && s.extensions.actions.some((a: any) => a.id === alpha));
+  expect(back.extensions.note).toBeNull();
   widths.push([(await buttonBox(page)).w, offer(await hush.state()).frame.w]);
 });
 
@@ -300,6 +304,8 @@ test("a store page with no dead button stays as the fixture drew it, and the too
   expect(await page.evaluate(() => getComputedStyle(document.querySelector(".banner")!).display)).not.toBe("none");
   await page.evaluate(() => (document.querySelector(".head button") as HTMLButtonElement).click());
   await till("the page's own click", async () => (await page.evaluate(() => (window as any).pageClicks)) === 1);
+  await Bun.sleep(500);
+  expect(adds(epsilon.id)).toBe(0);
   expect((await hush.state()).permission).toBeNull();
   await hush.click(...center(offer(ready).frame));
   const ask = await asked("Hush Epsilon");

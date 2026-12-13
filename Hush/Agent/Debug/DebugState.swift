@@ -904,7 +904,12 @@ extension AppController {
                           "pinned": JSON(row.toggle.state == .on), "enabled": JSON(row.enabled),
                           "frame": Self.frame(row, in: content), "switch": Self.frame(row.toggle, in: content)]
                      }),
-                     "manage": Self.frame(list.manage, in: content), "store": Self.frame(list.store, in: content)] as JSON
+                     "off": .array(list.offRows.map { row in
+                         ["id": JSON(row.id), "name": JSON(row.label.stringValue), "frame": Self.frame(row, in: content),
+                          "turnOn": row.turnedOn ? .null : Self.frame(row.button, in: content), "line": JSON(row.turnedOn ? row.line.stringValue : "")]
+                     }),
+                     "header": list.header.isHidden ? .null : Self.frame(list.header, in: content),
+                     "manage": Self.frame(list.manage, in: content), "store": list.store.isHidden ? .null : Self.frame(list.store, in: content)] as JSON
                 } ?? .null,
                 "popup": popup,
                 "note": subject.extensionNoteLater?.made.flatMap { $0.isHidden ? nil : $0 }
@@ -1105,7 +1110,7 @@ extension AppController {
         }
         if let bar = find(ExtensionBar.self, in: content), !bar.isHiddenOrHasHiddenAncestor { pairs.append(("Extensions", bar.more.toolTip ?? "")) }
         if let list = find(ExtensionList.self, in: content), list.shown {
-            pairs += [list.manage, list.store].map { ($0.label.stringValue, $0.toolTip ?? "") }
+            pairs += [list.manage, list.store].filter { !$0.isHidden }.map { ($0.label.stringValue, $0.toolTip ?? "") }
         }
         if let sidebar {
             pairs.append(("Downloads", sidebar.spaceBar.downloads.toolTip ?? ""))

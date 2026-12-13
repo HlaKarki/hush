@@ -379,6 +379,7 @@ final class ProfileExtensions: NSObject {
             let context = WKWebExtensionContext(for: made)
             context.uniqueIdentifier = record.id
             context.baseURL = base
+            context.hasAccessToPrivateData = record.inPrivate == true
             grants.restore(context, as: record.id)
             try controller.load(context)
             contexts[record.id] = context
@@ -556,7 +557,7 @@ final class ProfileExtensions: NSObject {
 
     var browsers: [HushBrowser] {
         guard let profile, let engine else { return [] }
-        return engine.browsers.filter { $0.profile === profile }
+        return engine.browsers.filter { $0.profile === profile || $0.profile.extensions === self }
     }
 
     func browser(of page: HushPage) -> HushBrowser? { page.browser.flatMap { owner in browsers.contains { $0 === owner } ? owner : nil } }
@@ -599,9 +600,9 @@ final class ProfileExtensions: NSObject {
     // A blank or blob address stays in the page's own view, so only an address another view shows counts as leaving.
     private static func crosses(_ url: URL) -> Bool { ["http", "https", "file", scheme, OwnPages.scheme].contains(url.scheme ?? "") }
 
-    func configuration(for url: URL?) -> WKWebViewConfiguration {
+    func configuration(for url: URL?, in asking: HushProfile? = nil) -> WKWebViewConfiguration {
         // The profile is weak, so this runs only once its Space or private window is gone, and a store that keeps nothing gives StoreWatch nothing to fail.
-        guard let profile else {
+        guard let profile = asking ?? profile else {
             let bare = WKWebViewConfiguration()
             bare.websiteDataStore = .nonPersistent()
             return bare
@@ -717,7 +718,7 @@ final class ProfileExtensions: NSObject {
         let tab = active(in: browser)
         var position = 0
         let made = records.compactMap { record -> ExtensionAction? in
-            guard let context = contexts[record.id] else { return nil }
+            guard let context = contexts[record.id], !browser.profile.isPrivate || record.inPrivate == true else { return nil }
             let action = context.action(for: tab)
             let label = action?.label ?? ""
             let name = label.isEmpty ? record.name : label
@@ -748,6 +749,15 @@ final class ProfileExtensions: NSObject {
             built = [:]
             for browser in browsers { browser.onActions?() }
         }
+    }
+
+    func setPrivate(_ id: String, _ on: Bool) -> Bool {
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return false }
+        records[index].inPrivate = on
+        contexts[id]?.hasAccessToPrivateData = on
+        save()
+        changed()
+        return true
     }
 
     func unpin(_ id: String) { setPinned(id, false) }

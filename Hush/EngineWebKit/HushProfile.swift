@@ -65,7 +65,8 @@ final class HushProfile: NSObject {
     private var zooms: [String: Double] = [:]
     private let zoomPages = NSHashTable<HushPage>.weakObjects()
     let certs = CertTrust()
-    private(set) lazy var extensions = ProfileExtensions(profile: self, dir: dir, testing: testing)
+    private let sharedExtensions: ProfileExtensions?
+    private(set) lazy var extensions = sharedExtensions ?? ProfileExtensions(profile: self, dir: dir, testing: testing)
     private(set) lazy var ownPages = OwnPages(self)
     private(set) lazy var sitePermissions = SitePermissions(file: dir?.appending(path: "permissions.json"))
     private var notes: SiteNoteStore?
@@ -94,8 +95,9 @@ final class HushProfile: NSObject {
     }
 
     // A private profile has no folder of its own, so it keeps its history in memory only.
-    init(store: WKWebsiteDataStore, folder: String, name: String, dir: URL?, downloads: URL, partials: URL, testing: Bool, oldExtensions: UUID? = nil) {
+    init(store: WKWebsiteDataStore, folder: String, name: String, dir: URL?, downloads: URL, partials: URL, testing: Bool, oldExtensions: UUID? = nil, sharing: ProfileExtensions? = nil) {
         self.store = store
+        sharedExtensions = sharing
         StoreWatch.own(store)
         self.oldExtensions = oldExtensions
         self.folder = folder

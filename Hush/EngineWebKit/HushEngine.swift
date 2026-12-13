@@ -300,7 +300,7 @@ final class HushEngine: NSObject {
         if let made = privateProfiles[profile.folder] { return made }
         let store = WKWebsiteDataStore.nonPersistent()
         map?.apply(to: store)
-        let made = HushProfile(store: store, folder: profile.folder, name: profile.name, dir: nil, downloads: config.downloads, partials: partials, testing: config.testing)
+        let made = HushProfile(store: store, folder: profile.folder, name: profile.name, dir: nil, downloads: config.downloads, partials: partials, testing: config.testing, sharing: profile.extensions)
         made.onUserDownload = { [weak self] in self?.onDownload?($0) }
         made.extensions.engine = self
         privateProfiles[profile.folder] = made

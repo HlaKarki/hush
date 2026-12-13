@@ -285,7 +285,7 @@ final class HushPage: NSObject {
         buildSoon?.cancel()
         buildSoon = nil
         asleep = false
-        build(profile.extensions.configuration(for: held?.url), state: held)
+        build(profile.extensions.configuration(for: held?.url, in: profile), state: held)
         onChange?(self)
     }
 
@@ -293,7 +293,7 @@ final class HushPage: NSObject {
     private func swapView(for url: URL) {
         guard let old = web else { return }
         tearDown(old)
-        build(profile.extensions.configuration(for: url), state: PageState(url: url))
+        build(profile.extensions.configuration(for: url, in: profile), state: PageState(url: url))
         onChange?(self)
     }
 
@@ -539,7 +539,7 @@ final class HushPage: NSObject {
         let restore = WebKitSPI.restoreSessionState
         let session = restore.present ? WebKitSPI.sessionState.object(old) : nil
         tearDown(old)
-        let made = build(profile.extensions.configuration(for: target), state: nil)
+        let made = build(profile.extensions.configuration(for: target, in: profile), state: nil)
         // The back list comes back without a load, so the target's load adds its entry after the page it leaves.
         if let session {
             typealias Call = @convention(c) (AnyObject, Selector, AnyObject, Bool) -> AnyObject?

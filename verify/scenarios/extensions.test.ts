@@ -810,6 +810,7 @@ test("a Space made later gets a shared extension only while Later is on, and a S
   expect(await post({ verb: "later", id, on: true })).toEqual({ ok: true });
   expect((await post({ verb: "detail", id })).later).toBe(true);
   expect((await post({ verb: "group", id, space: "office", on: false })).ok).toBe(true);
+  expect((await hush.call("debug.extensions", { space: "office" })).list.find((e: any) => e.id === id)).toMatchObject({ enabled: false, running: null });
   expect(await post({ verb: "group", id: "a".repeat(32), space: "plain", on: true })).toMatchObject({ ok: false });
 });
 
@@ -837,6 +838,8 @@ test("each Space's profile keeps its own grants, so a grant in one never reaches
 });
 
 test("Remove asks with no switch, and it takes the extension and its data out of every Space, including one that loads later", async () => {
+  await relaunch();
+  await listInFront();
   await until("General's and Campus's data on the disk", () => existsSync(dataOf("general")) && existsSync(dataOf("campus")));
   remove();
   const asked = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Verify”?");
@@ -845,7 +848,16 @@ test("Remove asks with no switch, and it takes the extension and its data out of
   await hush.capture("extension-remove-shared");
   await hush.click(...center(asked.permission.allow));
   await hush.waitFor("the row gone and the toast", s => s.extensions.actions.length === 0 && s.permission === null && s.toast.text === "Removed Hush Verify");
-  for (const space of ["campus", "fresh", "plain", "office", "personal"]) await spaceHas(space, false);
+  await until("General's data gone", () => !existsSync(dataOf("general")));
+  const owing = (): string[] => shares().removals[id] ?? [];
+  expect(owing()).toEqual(expect.arrayContaining(["campus", "office", "personal"]));
+  expect(owing()).not.toContain("general");
+  expect(existsSync(dataOf("office"))).toBe(true);
+  await spaceHas("office", false);
+  await until("Office's data gone", () => !existsSync(dataOf("office")));
+  await until("Office's removal to leave the file", () => !owing().includes("office"));
+  expect(owing()).toContain("campus");
+  for (const space of ["campus", "fresh", "plain", "personal"]) await spaceHas(space, false);
   await until("every Space's data gone", () => ["general", "campus", "office", "personal"].every(space => !existsSync(dataOf(space))));
   await until("the removals to leave the file", () => Object.keys(shares().removals).length === 0);
   expect(shares()).toEqual({ removals: {}, shared: [] });
@@ -1378,7 +1390,7 @@ const spaceHoldsUpdated = (space: string, want: boolean) => until(`${space} ${wa
   async () => (await hush.call("debug.extensions", { space })).list.some((e: any) => e.id === updateKey.id) === want);
 const versionsOf = (id: string) => copies().filter(copy => copy.startsWith(`${id}/`)).map(copy => copy.slice(33));
 
-test("Check for Updates takes a version that asks for nothing new in every Space with its storage kept, and one that asks for more waits for Update and the user's yes", async () => {
+test("Check Now takes a version that asks for nothing new in every Space with its storage kept, and one that asks for more waits for Update and the user's yes", async () => {
   const upd = updateKey.id;
   const [v10, v11, v12] = [updatedFile("1.0"), updatedFile("1.1"), updatedFile("1.2", ["tabs"])];
   beforeUpdates = copies();
@@ -1595,7 +1607,6 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   expect(updateState()).toMatchObject({ waiting: {}, declined: { [linked]: "5.1" } });
   expect(updateState().added ?? {}).not.toHaveProperty(linked);
 
-  // A newer version that asks for more waits again, and the page says what it adds above Keep This Version and Update.
   const v52 = file("linked-5.2.crx", crx3(readFileSync(zipFolder(folder, work, "linked-5.2", { manifest: m => {
     m.name = "Hush Linked";
     m.version = "5.2";
@@ -1715,7 +1726,6 @@ test("after a relaunch a Space turned on still gets a packed extension from the 
   const kept = keptFile(id);
   expect(shares().shared).toMatchObject([{ id, name: "Hush Verify", path: kept }]);
   expect(readFileSync(kept).equals(readFileSync(join(work, "keyed.zip")))).toBe(true);
-  // The turn on put the kept file into a copy of Campus's own.
   await spaceHas("campus", true);
   await copiesAre([`${id}/2.0`, `${id}/2.0`, `${zipped}/1.2`]);
 
@@ -1819,6 +1829,7 @@ test("the empty page offers two extensions and the Web Store, and an Add the sto
   await press(manager, keyed(`add:${bitwarden}`));
   await until("the second offer's ask", () => storeAsks.length === asks + 2);
   expect(storeAsks[asks + 1].query.get("x")).toBe(`id=${bitwarden}&uc`);
+  await until("the second download's end", () => hush.log().includes(`store fetch failed: ${bitwarden}`));
   expect((await hush.state()).permission).toBeNull();
 });
 
@@ -1916,7 +1927,6 @@ test("a row's switch, a click on its row, each Space's line, Later and the toolb
   await until("the extension on", async () => (await mine("general"))?.enabled === true);
   await until("the row back", async () => await rowClass() === "row");
 
-  // A click on the row's name opens its own view at the extension's address.
   await toDetail(loaded);
   const detail = () => manager.evaluate(() => ({
     title: document.querySelector("h1")?.textContent, version: document.querySelector(".top small")?.textContent, tab: document.title,
@@ -1927,7 +1937,6 @@ test("a row's switch, a click on its row, each Space's line, Later and the toolb
     spaces: ["General", "Campus", "Office", "Personal", "Add to Spaces you make later"] });
   await hush.capture("extension-detail");
 
-  // Each Space's line adds the extension to that Space from the folder, and its switch again turns it off there.
   expect(await mine("campus")).toBeUndefined();
   await press(manager, keyed("group:campus"));
   await until("Campus to get it", async () => (await mine("campus"))?.enabled === true);
@@ -1937,7 +1946,6 @@ test("a row's switch, a click on its row, each Space's line, Later and the toolb
   await until("Campus's switch off", async () => !(await switched("group:campus")));
   expect((await mine("general")).enabled).toBe(true);
 
-  // Later is the line under the Spaces, and it writes the shared file's flag.
   const later = () => JSON.parse(readFileSync(join(hush.dir, "extensions.json"), "utf8")).shared.find((e: any) => e.id === loaded)?.later ?? null;
   expect(await switched("later")).toBe(false);
   await press(manager, keyed("later"));
@@ -1958,7 +1966,6 @@ test("a row's switch, a click on its row, each Space's line, Later and the toolb
   expect(await mine("office")).toBeUndefined();
   expect(await switched("group:office")).toBe(false);
 
-  // The toolbar switch moves the icon into the puzzle list and back.
   const pinned = async () => actionOf(await hush.state(), loaded)?.pinned;
   expect(await switched("pin")).toBe(true);
   expect(await pinned()).not.toBeNull();
@@ -1987,7 +1994,6 @@ test("Developer options shows each id and Reload reads the folder again", async 
   expect(await facts()).toEqual({ ID: loaded, "Loaded from": realpathSync(own), Manifest: "version 3", "Calls Hush doesn't have": "none so far" });
   await hush.capture("extension-detail-developer");
 
-  // Reload takes the folder's new manifest, which a change on disk gets with no relaunch.
   const manifest = JSON.parse(readFileSync(join(own, "manifest.json"), "utf8"));
   const turns = () => (hush.log().match(new RegExp(`extension (?:off|on): ${loaded}`, "g")) ?? []).length;
   const before = turns();
@@ -2290,6 +2296,19 @@ test("the search field shows once past 8 extensions, and a verb that fails keeps
   const many = join(runDir, "many");
   mkdirSync(many, { recursive: true });
   const made: string[] = [];
+  // The relaunches closed the list's page, so the list opens again.
+  await hush.newTab(listPage);
+  await hush.waitFor("the new list in front", s => s.page?.url === listPage && !s.page.loading);
+  manager = hush.pages().filter(p => p.url().includes("://extensions")).at(-1)!;
+  await toList();
+  const finds = () => manager.evaluate(() => document.querySelectorAll(".find").length);
+  const names = () => manager.evaluate(() => [...document.querySelectorAll(".list .row .nm a")].map(a => a.textContent));
+  const rows = (count: number) => until(`${count} rows`, async () => {
+    await manager.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+    return (await names()).length === count;
+  });
+  const base = (await hush.call("debug.extensions", { space: "general" })).list.length;
+  expect(base).toBeLessThan(8);
   for (let n = 1; n <= 9; n++) {
     const copy = join(many, `copy-${n}`);
     cpSync(folder, copy, { recursive: true });
@@ -2298,14 +2317,12 @@ test("the search field shows once past 8 extensions, and a verb that fails keeps
     const installed = await hush.call("debug.extension", { path: copy });
     expect(installed.ok).toBe(true);
     made.push(installed.id);
+    if (base + n === 8) {
+      await rows(8);
+      expect(await finds()).toBe(0);
+    }
   }
-  // The relaunches closed the list's page, so the list opens again.
-  await hush.newTab(listPage);
-  await hush.waitFor("the new list in front", s => s.page?.url === listPage && !s.page.loading);
-  manager = hush.pages().filter(p => p.url().includes("://extensions")).at(-1)!;
-  await toList();
-  const finds = () => manager.evaluate(() => document.querySelectorAll(".find").length);
-  const names = () => manager.evaluate(() => [...document.querySelectorAll(".list .row .nm a")].map(a => a.textContent));
+  await rows(base + 9);
   await until("the search field", async () => await finds() === 1).catch(async error => {
     throw new Error(`${error.message}: ${JSON.stringify(await names())}`);
   });
@@ -2326,7 +2343,7 @@ test("the search field shows once past 8 extensions, and a verb that fails keeps
   expect(await finds()).toBe(1);
 
   // An extension whose folder is gone can't turn on, and the page says so on that row alone.
-  const broken = made[0], other = made[1];
+  const broken = made[0];
   await press(manager, keyed(`toggle:${broken}`));
   await until("it off", async () => (await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === broken)?.enabled === false);
   rmSync(join(many, "copy-1"), { recursive: true, force: true });
@@ -2335,6 +2352,5 @@ test("the search field shows once past 8 extensions, and a verb that fails keeps
     .filter(([, note]) => note !== null));
   await until("the row's note", async () => (await notes()).length === 1);
   expect(await notes()).toEqual([[broken, "Hush couldn't turn Many Copy 1 on."]]);
-  expect(other).not.toBe(broken);
   await hush.capture("extension-row-note");
 });

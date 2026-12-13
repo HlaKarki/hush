@@ -314,6 +314,7 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
         guard let host = page?.hostView else { return }
         pick.view.start(over: host)
         page?.onShownMoved = { [weak self] in self?.placeOverPage() }
+        pick.view.onStopped = { [weak page] in page?.onShownMoved = nil }
         placeOverPage()
     }
 

@@ -95,6 +95,7 @@ final class PickLayer: NSView {
     var onPoint: ((NSPoint) -> Void)?
     var onPick: ((NSPoint) -> Void)?
     var onDone: (() -> Void)?
+    var onStopped: (() -> Void)?
     var onResize: ((Int) -> Void)?
     // Only Capture sets it, so a press waits to see whether the user drags, and for Zap a press picks at once.
     var onArea: ((NSRect) -> Void)?
@@ -139,6 +140,8 @@ final class PickLayer: NSView {
     }
 
     func stop() {
+        onStopped?()
+        onStopped = nil
         isHidden = true
         pageView = nil
         pointer = nil

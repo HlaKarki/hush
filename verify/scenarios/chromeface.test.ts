@@ -1343,11 +1343,11 @@ test("a removal from other Spaces while another profile updates the extension ta
   try {
     checking = manager.evaluate(() => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "check" }));
     await until("the update held in Apart", () => hush.log().slice(updated).includes(`extension ${shared.id} is held after its load`), 150);
-    const s = await hush.state();
-    const icon = s.extensions.actions.find((action: any) => action.id === shared.id);
-    if (icon?.shown) await hush.menu(...center(icon.frame), "Remove from Other Spaces");
-    else await hush.menu(...center(s.extensions.more), "All Spaces > Remove “Hush Face Shared Action” from Other Spaces");
-    await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Face Shared from other Spaces");
+    const removing = manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), shared.id);
+    const asked = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Face Shared”?");
+    await hush.click(...center(asked.permission.allow));
+    expect(await removing).toBe(true);
+    await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Face Shared");
     // Apart's settle runs on its own turn, so the update stays held a moment for a settle that doesn't wait for it.
     await Bun.sleep(500);
   } finally {
@@ -1355,7 +1355,7 @@ test("a removal from other Spaces while another profile updates the extension ta
   }
   expect(await checking).toEqual({ ok: true });
   await until("Apart to lose the shared extension", async () => !(await holding("apart")).includes(shared.id), 100);
-  expect(await holding("general")).toContain(shared.id);
+  expect(await holding("general")).not.toContain(shared.id);
   const since = hush.log().slice(updated);
   expect([since.includes(`shared extension ${shared.id} removed from`), since.includes(`extension ${shared.id} was removed during its update`)]).toEqual([true, true]);
   // A Space whose profile hasn't loaded keeps its removal in the file, so only Apart's has to be gone.

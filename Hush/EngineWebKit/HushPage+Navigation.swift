@@ -114,7 +114,7 @@ extension HushPage: WKNavigationDelegate {
             profile.visited(self, url: url, typed: typedLoad == url)
             typedLoad = nil
         }
-        if url?.host() != nil { zoomFactor = CGFloat(profile.zoom(for: url)); web?.pageZoom = zoomFactor }
+        if url?.host() != nil { zoomFactor = CGFloat(profile.zoom(for: url)); applyZoom() }
         iconsCommitted()
         applySiteCSS()
         securityChanged()

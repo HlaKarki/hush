@@ -47,7 +47,13 @@ final class HushPage: NSObject {
     private let forms = PageForms()
     let network = PageNetwork()
     private var buildSoon: DispatchWorkItem?
+    // The site's zoom, which the profile keeps per host. What the page shows is `zoom`.
     var zoomFactor: CGFloat = 1
+    var screen: ScreenMode?
+    var screenLayout: ScreenLayout?
+    var screenChrome: PageScreenChrome?
+    var screenArea: ScreenArea?
+    var screenOffset = CGPoint.zero
     private static var sessions = 0
     let sessionID: Int
     var onChange: ((HushPage) -> Void)?
@@ -203,12 +209,10 @@ final class HushPage: NSObject {
         WebKitSPI.setFindDelegate.send(made, self)
         if muted { WebKitSPI.setPageMuted.set(made, 1 as UInt) }
         WebKitSPI.setAddsVisitedLinks.set(made, (profile.isOffRecord(self) ? 0 : 1) as UInt)
-        made.pageZoom = zoomFactor
         settleBackdrop(made, committed: nil)
-        made.frame = hostView.bounds
-        made.autoresizingMask = [.width, .height]
-        hostView.addSubview(made)
         web = made
+        seat(made)
+        applyAgent(reload: false)
         SiteNoteCenter.shared.watch(made, page: self)
         if onRefused != nil { LocationDeny.shared.prepare(made) }
         agentAttach(made)
@@ -644,7 +648,7 @@ final class HushPage: NSObject {
         WebKitSPI.simulateMouseMove.send(web, event)
     }
 
-    var zoom: Double { Double(zoomFactor) }
+    var zoom: Double { screenLayout?.zoom ?? Double(zoomFactor) }
     // A page with no host zooms alone, since the profile keeps a zoom per host.
     func setZoom(_ factor: Double) {
         guard let host = url?.host() else { return showZoom(factor) }
@@ -654,7 +658,7 @@ final class HushPage: NSObject {
     private func showZoom(_ factor: Double) {
         guard abs(Double(zoomFactor) - factor) > 0.0001 else { return }
         zoomFactor = CGFloat(factor)
-        web?.pageZoom = zoomFactor
+        applyZoom()
         onChange?(self)
     }
     func resetZoom() { setZoom(1) }

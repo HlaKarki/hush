@@ -46,9 +46,12 @@ final class ExtensionUpdates {
         }
     }
 
-    private func copies() -> [StoreCopy] { Set(folders?() ?? []).sorted().flatMap { engine.packedCopies(inProfile: $0) } }
+    // An off extension takes no update until it is on, so only the questions about where a copy came from count its copy too.
+    private func copies(includingOff: Bool = false) -> [StoreCopy] {
+        Set(folders?() ?? []).sorted().flatMap { engine.packedCopies(inProfile: $0, includingOff: includingOff) }
+    }
 
-    func fromStore(_ id: String) -> Bool { copies().contains { $0.id == id && $0.fromStore } }
+    func fromStore(_ id: String) -> Bool { copies(includingOff: true).contains { $0.id == id && $0.fromStore } }
 
     // A profile's settle can take an extension out, so the catch up runs after it and never puts a new version of that one in.
     func settled(_ profile: HushProfile) {
@@ -170,7 +173,10 @@ final class ExtensionUpdates {
                 continue
             case .ask:
                 waits = true
-                change { $0.waiting[id] = found.version }
+                change {
+                    $0.waiting[id] = found.version
+                    $0.added[id] = found.added
+                }
                 Log.line("extension update waits for the user: \(id) \(found.version) with \(found.added.count) more")
             case .apply:
                 switch await profile.installPacked(path) {

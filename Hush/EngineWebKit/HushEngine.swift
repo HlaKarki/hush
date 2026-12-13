@@ -238,8 +238,14 @@ final class HushEngine: NSObject {
         FileManager.default.fileExists(atPath: folderDir(folder).appending(path: PackedCopy.folder).appending(path: id).path)
     }
 
-    func packedCopies(inProfile folder: String) -> [StoreCopy] {
-        profiles[folder]?.extensions.packedCopies() ?? ProfileExtensions.packedCopies(inProfile: folderDir(folder))
+    func packedCopies(inProfile folder: String, includingOff: Bool = false) -> [StoreCopy] {
+        profiles[folder]?.extensions.packedCopies(includingOff: includingOff)
+            ?? ProfileExtensions.packedCopies(inProfile: folderDir(folder), includingOff: includingOff)
+    }
+
+    // A profile that isn't loaded still has its list on disk, so the page can say which Spaces hold an extension.
+    func presence(of id: String, inProfile folder: String) -> (held: Bool, off: Bool) {
+        profiles[folder]?.extensions.presence(of: id) ?? ProfileExtensions.presence(of: id, inProfile: folderDir(folder))
     }
 
     // A folder the book doesn't know means a new profile named `name`, backed by a data store of its own, under that folder when one is named.

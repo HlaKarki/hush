@@ -184,5 +184,6 @@ final class HushBrowser: NSObject {
         (page.web as? PageWebView)?.handed === event && profile.extensions.performCommand(for: event, in: self)
     }
     func unpin(_ id: String) { profile.extensions.unpin(id) }
+    func pin(_ id: String) { profile.extensions.pin(id) }
     func closePopup(_ popup: ExtensionPopup) { profile.extensions.close(popup) }
 }

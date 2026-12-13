@@ -16,6 +16,11 @@ final class ProfileExtensions: NSObject {
         var store: Bool?
         // What the face wrote into the copy, kept here since the copy can hold any file the build shipped.
         var face: ChromeFace.Mark?
+        // The user turned it off, so Hush keeps its folder, data and grants and loads nothing.
+        var off: Bool?
+        var inPrivate: Bool?
+        // The extension's description, saved at load like its name.
+        var summary: String?
     }
 
     private struct Saved: Codable {
@@ -46,6 +51,10 @@ final class ProfileExtensions: NSObject {
     private var records: [Record] = []
     private var removedIDs: Set<String> = []
     private var contexts: [String: WKWebExtensionContext] = [:]
+    // An off extension has no context, so Hush keeps what it parsed to read its icon and capabilities.
+    private var parsed: [String: WKWebExtension] = [:]
+    private var limits: [String: [String]] = [:]
+    private var iconURLs: [String: String] = [:]
     private var built: [ObjectIdentifier: [ExtensionAction]] = [:]
     private var loading: Task<Void, Never>?
     private var refreshQueued = false
@@ -110,7 +119,9 @@ final class ProfileExtensions: NSObject {
         if removedIDs != Set(saved.removed ?? []) { save() }
         let kept = records
         loading = Task { [weak self] in
-            for record in kept { await self?.load(record, fresh: false) }
+            for record in kept {
+                if record.off == true { await self?.park(record) } else { await self?.load(record, fresh: false) }
+            }
             self?.loading = nil
             self?.changed()
         }
@@ -190,8 +201,63 @@ final class ProfileExtensions: NSObject {
 
     func settled() async { await loading?.value }
 
+    // An off extension stays in the list, and a record whose load failed has nothing to show, so it stays out.
     func installed() -> [InstalledExtension] {
-        records.compactMap { record in contexts[record.id].map { InstalledExtension(id: record.id, name: record.name, enabled: true, fromStore: false, running: $0.backgroundRuns) } }
+        records.compactMap { record in
+            let context = contexts[record.id]
+            guard context != nil || record.off == true else { return nil }
+            return InstalledExtension(id: record.id, name: record.name, enabled: record.off != true, fromStore: false, running: context?.backgroundRuns,
+                                      inPrivate: record.inPrivate == true, summary: record.summary ?? "", limits: limits[record.id] ?? [])
+        }
+    }
+
+    func presence(of id: String) -> (held: Bool, off: Bool) {
+        guard let record = records.first(where: { $0.id == id }) else { return (updating[id] != nil, false) }
+        return (true, record.off == true)
+    }
+
+    // A profile that isn't loaded still has its list on disk.
+    static func presence(of id: String, inProfile dir: URL) -> (held: Bool, off: Bool) {
+        guard let data = try? Data(contentsOf: dir.appending(path: "web-extensions.json")),
+              let saved = try? JSONDecoder().decode(Saved.self, from: data),
+              let record = saved.extensions.first(where: { $0.id == id }) else { return (false, false) }
+        return (true, record.off == true)
+    }
+
+    func parsedExtension(_ id: String) -> WKWebExtension? { contexts[id]?.webExtension ?? parsed[id] }
+
+    func isOff(_ id: String) -> Bool { records.first { $0.id == id }?.off == true }
+
+    func isPinned(_ id: String) -> Bool { records.first { $0.id == id }?.pinned == true }
+
+    // What the add ask listed, read from the extension's manifest again.
+    func capabilities(of id: String) -> [String] {
+        guard let made = parsedExtension(id) else { return [] }
+        return Self.lines(sites: made.allRequestedMatchPatterns, permissions: made.requestedPermissions)
+    }
+
+    // The key the extension gave its action, drawn the way the menu bar draws one.
+    func shortcut(of id: String) -> String {
+        guard let command = contexts[id]?.commands.first(where: { $0.id == "_execute_action" }), let key = command.activationKey, !key.isEmpty else { return "" }
+        let flags = command.modifierFlags
+        return ShortcutLabel.text(key: key, control: flags.contains(.control), option: flags.contains(.option), shift: flags.contains(.shift), command: flags.contains(.command))
+    }
+
+    // A 64 pt picture of the extension's own icon, so a page can show it with no file of the extension's.
+    func iconURL(of id: String) -> String? {
+        if let kept = iconURLs[id] { return kept }
+        guard let image = parsedExtension(id)?.icon(for: CGSize(width: 64, height: 64)),
+              let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                         isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        image.draw(in: NSRect(x: 0, y: 0, width: 64, height: 64))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = rep.representation(using: .png, properties: [:]) else { return nil }
+        let url = "data:image/png;base64," + png.base64EncodedString()
+        iconURLs[id] = url
+        return url
     }
 
     // An update unloads the old copy before the new one loads, so a settle counts an id mid-update as held and a removal still reaches it.
@@ -211,6 +277,7 @@ final class ProfileExtensions: NSObject {
         let folder = ExtensionID.folder(path)
         let id = ExtensionID.of(Data(folder.utf8))
         if contexts[id] != nil { return (id, true) }
+        if isOff(id) { return (id, await setOn(id, true)) }
         records.removeAll { $0.id == id }
         guard await load(Record(id: id, path: folder, name: "", pinned: true), fresh: true) else { return (id, false) }
         save()
@@ -224,20 +291,22 @@ final class ProfileExtensions: NSObject {
 
     func path(of id: String) -> String? { records.first { $0.id == id }?.path }
 
-    func version(of id: String) -> String? { path(of: id).flatMap { PackedCopy.version(at: $0, id: id) } ?? contexts[id]?.webExtension.version }
+    func version(of id: String) -> String? { path(of: id).flatMap { PackedCopy.version(at: $0, id: id) } ?? parsedExtension(id)?.version }
 
-    func packedCopies() -> [StoreCopy] { copies.map { Self.packed(records, under: $0) } ?? [] }
+    // An off extension takes no update until it is on, so only a caller that needs every copy asks for the off ones too.
+    func packedCopies(includingOff: Bool = false) -> [StoreCopy] { copies.map { Self.packed(records, under: $0, includingOff: includingOff) } ?? [] }
 
     // A profile that hasn't loaded this launch still has its list on disk, so an update check reads the file.
-    static func packedCopies(inProfile dir: URL) -> [StoreCopy] {
+    static func packedCopies(inProfile dir: URL, includingOff: Bool = false) -> [StoreCopy] {
         guard let data = try? Data(contentsOf: dir.appending(path: "web-extensions.json")),
               let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return [] }
-        return packed(saved.extensions, under: dir.appending(path: PackedCopy.folder))
+        return packed(saved.extensions, under: dir.appending(path: PackedCopy.folder), includingOff: includingOff)
     }
 
     // A folder the user loaded unpacked is theirs to change, so only a copy under the profile's own folder counts.
-    private static func packed(_ records: [Record], under root: URL) -> [StoreCopy] {
+    private static func packed(_ records: [Record], under root: URL, includingOff: Bool) -> [StoreCopy] {
         records.compactMap { record in
+            guard includingOff || record.off != true else { return nil }
             let copy = URL(fileURLWithPath: record.path)
             guard let version = PackedCopy.version(at: record.path, id: record.id),
                   copy.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL.path == root.standardizedFileURL.path else { return nil }
@@ -271,7 +340,8 @@ final class ProfileExtensions: NSObject {
         }
         records.removeAll { $0.id == id }
         let store = fromStore || old?.store == true ? true : nil
-        let ok = await load(Record(id: id, path: folder, name: "", pinned: old?.pinned ?? true, store: store), fresh: true, since: mark)
+        parsed[id] = nil
+        let ok = await load(Record(id: id, path: folder, name: "", pinned: old?.pinned ?? true, store: store, inPrivate: old?.inPrivate), fresh: true, since: mark)
         // An uninstall moves the old copy away too, so a removed extension skips the old version's load and the refusal it would log.
         if !ok, !removed(id, since: mark), let old { await load(old, fresh: true, since: mark) }
         guard !removed(id, since: mark) else { return .removed }
@@ -312,20 +382,24 @@ final class ProfileExtensions: NSObject {
             contexts[record.id] = context
             if let original { face.adopt(context, id: record.id, original: original) }
             let name = made.displayName ?? record.name
+            let summary = made.displayDescription ?? ""
+            limits[record.id] = Self.gaps(at: record.path)
+            iconURLs[record.id] = nil
             if fresh {
                 // A tab made before the profile's first Web Store build has no face, so its later extension frames get it from here.
                 if record.store == true, !faces {
                     for web in browsers.flatMap(\.pages).compactMap(\.web) { ChromeFaceHost.addPageScript(to: web.configuration.userContentController, key: faceKey) }
                 }
-                records.append(Record(id: record.id, path: record.path, name: name, pinned: record.pinned, store: record.store, face: mark))
+                records.append(Record(id: record.id, path: record.path, name: name, pinned: record.pinned, store: record.store, face: mark,
+                                      inPrivate: record.inPrivate, summary: summary))
                 removedIDs.remove(record.id)
                 Log.line("extension installed: \(record.id)")
             } else if let index = records.firstIndex(where: { $0.id == record.id }) {
                 records[index].name = name
-                if records[index].face != mark {
-                    records[index].face = mark
-                    save()
-                }
+                let differs = records[index].face != mark || records[index].summary != summary
+                records[index].face = mark
+                records[index].summary = summary
+                if differs { save() }
             }
             if made.hasBackgroundContent { startBackground(context, of: record.id) }
             return true
@@ -336,6 +410,65 @@ final class ProfileExtensions: NSObject {
             Log.line("extension at \(record.id) didn't load: \(failure.domain) \(failure.code)")
             return false
         }
+    }
+
+    // An off extension loads nothing, so Hush only parses it to keep its name, description, icon and capabilities readable.
+    private func park(_ record: Record) async {
+        guard let made = try? await WKWebExtension(resourceBaseURL: URL(fileURLWithPath: record.path, isDirectory: true)) else {
+            return Log.line("extension at \(record.id) is off and didn't parse")
+        }
+        guard let index = records.firstIndex(where: { $0.id == record.id }), records[index].off == true, contexts[record.id] == nil else { return }
+        parsed[record.id] = made
+        limits[record.id] = Self.gaps(at: record.path)
+        let summary = made.displayDescription ?? ""
+        records[index].name = made.displayName ?? record.name
+        if records[index].summary != summary {
+            records[index].summary = summary
+            save()
+        }
+    }
+
+    // The manifest names more than WebKit's own permission list, so the gaps are read from the file.
+    private static func gaps(at path: String) -> [String] {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path).appending(path: "manifest.json")),
+              let manifest = (try? JSONSerialization.jsonObject(with: data, options: .json5Allowed)) as? [String: Any] else { return [] }
+        let permissions = (manifest["permissions"] as? [Any])?.compactMap { $0 as? String } ?? []
+        return ExtensionGaps.lines(permissions: permissions, keys: Array(manifest.keys))
+    }
+
+    // Off keeps the extension's data, grants and folder, so turning it on again loads the same extension.
+    func setOn(_ id: String, _ on: Bool) async -> Bool {
+        await settled()
+        guard let index = records.firstIndex(where: { $0.id == id }) else { return false }
+        if !on {
+            guard records[index].off != true else { return true }
+            records[index].off = true
+            save()
+            if popup?.id == id { closePopup() }
+            let hidden = face.drop(id, forget: false)
+            let wait = closePages(of: id, hidden: hidden)
+            if let context = contexts.removeValue(forKey: id) {
+                parsed[id] = context.webExtension
+                unload(context, id: id)
+            }
+            changed()
+            await wait.wait()
+            Log.line("extension off: \(id)")
+            return true
+        }
+        guard records[index].off == true || contexts[id] == nil else { return true }
+        var record = records[index]
+        record.off = nil
+        guard await load(record, fresh: false, since: removalMark), let now = records.firstIndex(where: { $0.id == id }) else {
+            if holds(id) { Log.line("extension \(id) stays off") }
+            return false
+        }
+        records[now].off = nil
+        parsed[id] = nil
+        save()
+        changed()
+        Log.line("extension on: \(id)")
+        return true
     }
 
     func heldLoad(_ stage: String, of id: String) async {
@@ -361,6 +494,9 @@ final class ProfileExtensions: NSObject {
             return
         }
         updating[id] = nil
+        parsed[id] = nil
+        limits[id] = nil
+        iconURLs[id] = nil
         removals += 1
         removedAt[id] = removals
         defer { if let copies { Self.dropCopy(copy, of: id, under: copies) } }
@@ -612,9 +748,12 @@ final class ProfileExtensions: NSObject {
         }
     }
 
-    func unpin(_ id: String) {
-        guard let index = records.firstIndex(where: { $0.id == id }), records[index].pinned else { return }
-        records[index].pinned = false
+    func unpin(_ id: String) { setPinned(id, false) }
+    func pin(_ id: String) { setPinned(id, true) }
+
+    private func setPinned(_ id: String, _ pinned: Bool) {
+        guard let index = records.firstIndex(where: { $0.id == id }), records[index].pinned != pinned else { return }
+        records[index].pinned = pinned
         save()
         changed()
     }
@@ -797,4 +936,8 @@ extension HushProfile {
     func heldExtensionIDs() -> Set<String> { extensions.heldIDs() }
 
     func uninstallExtension(_ id: String) { extensions.uninstall(id) }
+
+    func setExtension(_ id: String, on: Bool) async -> Bool { await extensions.setOn(id, on) }
+
+    func pinExtension(_ id: String, _ pinned: Bool) { pinned ? extensions.pin(id) : extensions.unpin(id) }
 }

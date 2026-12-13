@@ -25,6 +25,9 @@ struct InstalledExtension {
     let fromStore: Bool
     // An engine that can't tell leaves it nil, so nil never reads as a stopped worker.
     var running: Bool? = nil
+    var inPrivate = false
+    var summary = ""
+    var limits: [String] = []
 }
 
 // One Space profile: a WebKit data store for cookies and storage, plus the history, site searches and icons WebKit doesn't keep.

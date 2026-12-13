@@ -374,7 +374,10 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
         if listKey?.dropped != droppedPieces() { reloadList() }
     }
 
-    private var agentWidth: CGFloat { ceil(agentLabel.intrinsicContentSize.width) + 6 + 38 }
+    // A label's intrinsic width can be under what its text draws, so the bar measures the cell the way sizeToFit does.
+    private var agentLabelWidth: CGFloat { ceil(agentLabel.cell?.cellSize.width ?? agentLabel.intrinsicContentSize.width) }
+
+    private var agentWidth: CGFloat { agentLabelWidth + 6 + ceil(agent.fittingSize.width) }
 
     private var placement: ScreenBarFit.Layout { ScreenBarFit.place(width: bounds.width, agent: agentWidth) }
 
@@ -404,10 +407,8 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
         if let span = fit.spans[.rotate] { put(rotate, span.lowerBound, 24, 22) }
         if let span = fit.spans[.fit] { put(self.fit, span.lowerBound, ScreenBarFit.fitWidth, 22) }
         if let span = fit.spans[.agent] {
-            agentLabel.sizeToFit()
-            let label = ceil(agentLabel.frame.width)
-            put(agentLabel, span.lowerBound, label, 16)
-            put(agent, span.lowerBound + label + 6, 38, 20)
+            put(agentLabel, span.lowerBound, agentLabelWidth, 16)
+            put(agent, span.lowerBound + agentLabelWidth + 6, ceil(agent.fittingSize.width), ceil(agent.fittingSize.height))
         }
         if let span = fit.spans[.done] { put(done, span.lowerBound, ScreenBarFit.doneWidth, 22) }
     }

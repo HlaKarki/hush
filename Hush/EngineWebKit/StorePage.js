@@ -29,15 +29,16 @@
     hide(document.querySelector('iframe[name="callout"]')?.parentElement);
   }
 
-  function widen() {
+  function widen(extra) {
     button.style.minWidth = "";
     const style = getComputedStyle(label);
     const pen = document.createElement("canvas").getContext("2d");
     pen.font = style.font;
     const wide = text => pen.measureText(text).width;
     const room = button.getBoundingClientRect().width - wide(label.textContent);
-    button.style.minWidth = Math.ceil(room + Math.max(...titles.map(wide))) + "px";
+    button.style.minWidth = Math.ceil(room + Math.max(...titles.concat(extra || []).map(wide))) + "px";
     label.style.fontVariantNumeric = "tabular-nums";
+    label.style.whiteSpace = "nowrap";
   }
 
   function paint(head) {
@@ -85,7 +86,7 @@
     label = [...button.querySelectorAll("span")].find(span => !span.children.length && span.textContent.trim()) || button;
     const first = await handler.postMessage({ verb: "state", id: now }).catch(() => null);
     if (item !== now || !first || !button.isConnected) return;
-    widen();
+    widen(first.title);
     shown = shown || first;
     paint(at.head);
   }

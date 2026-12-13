@@ -91,6 +91,7 @@ svg { flex: none; display: block; }
 .tag { height: 22px; padding: 0 9px; border-radius: 6px; font-weight: 600; font-size: 12px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex: none; }
 .tag.up { background: var(--up-bg); color: var(--up-tx); }
 .tag.lim { background: var(--amber-bg); color: var(--amber); }
+.tag.off { background: var(--fill); color: var(--tx2); }
 .row .sw, .row .b { z-index: 1; }
 .row .b { position: relative; }
 .go { color: var(--tx3); }
@@ -319,11 +320,12 @@ function list() {
       : el("small", { text: !item.on ? "Off in " + facts.space + ". Its settings are kept."
         : item.update ? "Version " + item.update + " asks for more, so it waits for your OK."
         : limited ? item.limited[0] : item.summary || "" });
-    const tags = (item.update || limited) && el("span", { class: "tags" },
-      item.update ? el("span", { class: "tag up", text: "Update waiting" }) : el("span", { class: "tag lim" }, icon("warn", 12, 1.8), "Limited in Hush"));
+    const tags = (item.update || limited || quiet) && el("span", { class: "tags" },
+      item.update ? el("span", { class: "tag up", text: "Update waiting" }) : limited && el("span", { class: "tag lim" }, icon("warn", 12, 1.8), "Limited in Hush"),
+      quiet && el("span", { class: "tag off", text: "Off in private windows" }));
     return el("li", { class: item.on ? "row" : "row off", "data-extension": item.id }, tile(item),
       el("div", { class: "nm" }, el("a", { href: home + "?id=" + encodeURIComponent(item.id), "data-key": "open:" + item.id, text: item.name }), said), tags,
-      (quiet || (item.where && !limited)) && el("span", { class: "where", text: quiet ? "Off in private windows" : item.where }),
+      !quiet && item.where && !limited && el("span", { class: "where", text: item.where }),
       item.update && el("a", { class: "b pri sm review", href: home + "?id=" + encodeURIComponent(item.id), text: "Review" }),
       toggle("toggle:" + item.id, item.on, "Turn " + item.name + " on or off", { verb: "toggle", id: item.id }), el("span", { class: "go" }, icon("chevron", 14, 1.8)));
   }));
@@ -366,7 +368,7 @@ function detail() {
   const limits = one.limits?.length > 0 && el("div", { class: "card amber" }, icon("warn", 20, 1.5), el("div", {}, el("b", { text: "Part of this won't work in Hush" }), el("small", { text: one.limits.join(" ") })));
 
   const can = section("It can", one.lines?.length ? el("ul", {}, one.lines.map(text => el("li", { text }))) : line("Nothing that needs your OK."));
-  const spaces = section("Spaces", (one.spaces || []).map(group => {
+  const spaces = !facts.private && section("Spaces", (one.spaces || []).map(group => {
     const key = "group:" + group.space, stuck = group.can === false && !group.on;
     const note = notes[key] ? el("span", { class: "said err", role: "status", text: notes[key] }) : stuck && el("span", { class: "said", text: "Add it in that Space from its folder." });
     return line(joined(group.names), [note, toggle(key, group.on, "Use " + one.name + " in " + joined(group.names), { verb: "group", id, space: group.space }, stuck)]);

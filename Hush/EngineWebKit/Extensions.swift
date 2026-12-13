@@ -429,7 +429,7 @@ final class ProfileExtensions: NSObject {
     }
 
     // The manifest names more than WebKit's own permission list, so the gaps are read from the file.
-    private static func gaps(at path: String) -> [String] {
+    static func gaps(at path: String) -> [String] {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path).appending(path: "manifest.json")),
               let manifest = (try? JSONSerialization.jsonObject(with: data, options: .json5Allowed)) as? [String: Any] else { return [] }
         let permissions = (manifest["permissions"] as? [Any])?.compactMap { $0 as? String } ?? []

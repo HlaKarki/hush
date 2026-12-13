@@ -160,13 +160,15 @@ public struct PackedPreview: Equatable, Sendable {
     public let lines: [String]
     // The lines the profile's own copy wasn't allowed yet, which is every line while it holds none.
     public let added: [String]
+    public let limits: [String]
 
-    public init(id: String, name: String, version: String, lines: [String], added: [String]? = nil) {
+    public init(id: String, name: String, version: String, lines: [String], added: [String]? = nil, limits: [String] = []) {
         self.id = id
         self.name = name
         self.version = version
         self.lines = lines
         self.added = added ?? lines
+        self.limits = limits
     }
 }
 

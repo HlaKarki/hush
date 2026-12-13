@@ -74,15 +74,16 @@ extension ProfileExtensions {
         // A load grants every permission and site the manifest asks for, so the ask lists those.
         let sites = made.allRequestedMatchPatterns
         let lines = Self.lines(sites: sites, permissions: made.requestedPermissions)
+        let limits = Self.gaps(at: unpacked.tree.path)
         guard let old = context(unpacked.id) else {
-            return .success(PackedPreview(id: unpacked.id, name: unpacked.name, version: unpacked.version, lines: lines))
+            return .success(PackedPreview(id: unpacked.id, name: unpacked.name, version: unpacked.version, lines: lines, limits: limits))
         }
         // An update's load would grant what its manifest adds, so those lines are told apart for an ask of their own.
         let had = old.webExtension.requestedPermissions.union(old.currentPermissions)
         let known = old.webExtension.allRequestedMatchPatterns.union(old.currentPermissionMatchPatterns)
         let added = Self.lines(sites: sites.filter { site in !known.contains { $0.matches(site) } }, permissions: [])
             + PermissionWarnings.added(made.requestedPermissions.map(\.rawValue), to: had.map(\.rawValue))
-        return .success(PackedPreview(id: unpacked.id, name: unpacked.name, version: unpacked.version, lines: lines, added: added))
+        return .success(PackedPreview(id: unpacked.id, name: unpacked.name, version: unpacked.version, lines: lines, added: added, limits: limits))
     }
 
     static func lines(sites: Set<WKWebExtension.MatchPattern>, permissions: Set<WKWebExtension.Permission>) -> [String] {

@@ -3,7 +3,7 @@ import HushCore
 
 @MainActor
 enum MainMenu {
-    static func build(spaces: [Space], history: NSMenuDelegate) -> NSMenu {
+    static func build(spaces: [Space], history: NSMenuDelegate, extensions: NSMenuDelegate) -> NSMenu {
         let bar = NSMenu()
         bar.addItem(submenu("Hush", [
             item("About Hush", #selector(AppController.showAbout(_:))),
@@ -143,13 +143,18 @@ enum MainMenu {
             item("Previous Space", #selector(AppController.previousSpace(_:)), "\u{f702}", [.command, .option]),
             .separator(),
         ] + spaceItems(spaces)))
+        let extensionsMenu = submenu("Extensions", [
+            item("Manage Extensions", #selector(AppController.manageExtensions(_:))),
+            item("Find Extensions", #selector(AppController.findExtensions(_:))),
+            item("Add Extension to Hush", #selector(AppController.addStoreExtension(_:))),
+        ])
+        extensionsMenu.submenu?.delegate = extensions
+        bar.addItem(extensionsMenu)
         let window = submenu("Window", [
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:))),
             .separator(),
             item("Main Window", #selector(AppController.showMainWindow(_:)), "n"),
-            item("Extensions", #selector(AppController.manageExtensions(_:))),
-            item("Add Extension to Hush", #selector(AppController.addStoreExtension(_:))),
         ])
         bar.addItem(window)
         NSApp.windowsMenu = window.submenu

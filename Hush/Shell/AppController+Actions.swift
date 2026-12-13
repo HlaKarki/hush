@@ -58,6 +58,11 @@ extension AppController {
     @objc func zoomOut(_ sender: Any?) { acting.zoomOut(sender) }
     @objc func actualSize(_ sender: Any?) { acting.actualSize(sender) }
     @objc func manageExtensions(_ sender: Any?) { acting.manageExtensions(sender) }
+    @objc func findExtensions(_ sender: Any?) { acting.findExtensions(sender) }
+    @objc func runExtension(_ sender: Any?) { acting.runExtension(sender) }
+    @objc func extensionOptions(_ sender: Any?) { acting.extensionOptions(sender) }
+    @objc func pinExtension(_ sender: Any?) { acting.pinExtension(sender) }
+    @objc func toggleExtension(_ sender: Any?) { acting.toggleExtension(sender) }
     @objc func showHistory(_ sender: Any?) { acting.showHistory(sender) }
     @objc func deleteBrowsingData(_ sender: Any?) { acting.deleteBrowsingData(sender) }
     @objc func openLocation(_ sender: Any?) { acting.openLocation(sender) }

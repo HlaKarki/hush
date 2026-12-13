@@ -105,6 +105,7 @@ extension BrowserWindow {
             return capture != nil || coverBlocked == nil
         case #selector(app.importFromArc(_:)): return askFree
         case #selector(app.addStoreExtension(_:)): return app.storeOffer?.state.acts ?? false
+        case #selector(runExtension(_:)): return validateExtension(item)
         case #selector(boostSite(_:)):
             item.state = boosting == nil ? .off : .on
             return boosting != nil || coverBlocked == nil

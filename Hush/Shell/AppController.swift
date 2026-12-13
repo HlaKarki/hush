@@ -148,9 +148,11 @@ final class AppController: NSObject, NSApplicationDelegate {
     // Nothing checks a store file's signature, so only a test instance may take it from another server.
     private(set) lazy var storeFetch = StoreFetch(endpoint: testing ? options.store.map(StoreEndpoint.init(base:)) : StoreEndpoint(),
                                                   folder: supportDir.appending(path: "store-downloads"))
+    var storeHome: URL { (storeFetch.endpoint ?? StoreEndpoint()).home }
     // Claude's ask about the user's Spaces waits here, so the chat that asked and the page's prompt can each show it in turn.
     var waitingAsk: (ask: ClaudeAsk, answer: (Bool?) -> Void)?
     private(set) lazy var pageMenus = PageMenus(testing: testing)
+    private(set) lazy var extensionsMenu = ExtensionsMenu { [unowned self] in acting }
     // Only a page's first floating video builds the panel, so a read asks pipMade.
     private(set) var pipMade: PiPWindow?
     var pipWindow: PiPWindow {
@@ -365,7 +367,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         HushPage.storeLoaded = { [weak self] page in if self?.storeFailure?.page === page { self?.storeFailure = nil } }
         HushPage.storeAddClicked = { [weak self] page, id, under in self?.addFromStorePage(id, on: page, under: under) }
-        HushPage.storeHome = { [weak self] in (self?.storeFetch.endpoint ?? StoreEndpoint()).home }
+        HushPage.storeHome = { [weak self] in self?.storeHome ?? StoreEndpoint().home }
         HushPage.extensionSpaces = { [weak self] page, id in self?.extensionSpaces(id, for: page) ?? ([], false) }
         HushPage.extensionSwitched = { [weak self] page, id, space, on, done in
             guard let self, let target = spaces.list.first(where: { $0.id == space }) else { return done("That Space isn't there.") }
@@ -518,7 +520,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     // MARK: Window
 
     private func openWindow() {
-        NSApp.mainMenu = MainMenu.build(spaces: spaces.list, history: self)
+        NSApp.mainMenu = MainMenu.build(spaces: spaces.list, history: self, extensions: extensionsMenu)
         installAppHooks()
         main.build()
         updater = Updater(dir: supportDir.appending(path: "update"), bundle: Bundle.main.bundleURL, testing: testing, hooks: .init(

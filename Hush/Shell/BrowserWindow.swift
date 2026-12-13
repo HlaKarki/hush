@@ -115,6 +115,7 @@ final class BrowserWindow: NSObject, SidebarSource {
     var toast: Toast?
     var emptyLater: Later<EmptyCard>?
     var extensionNoteLater: Later<ExtensionNote>?
+    var extensionListLater: Later<ExtensionList>?
     var pendingNote: (id: String, name: String, at: TimeInterval)?
     // The bar lists the closed tabs and opens a typed address itself, so the empty note waits under it until it closes.
     var noteUnderBar = false
@@ -490,6 +491,9 @@ final class BrowserWindow: NSObject, SidebarSource {
         let extensionNote = Later<ExtensionNote>({ ExtensionNote() })
         root.addSubview(extensionNote.slot)
         extensionNoteLater = extensionNote
+        let extensionList = Later<ExtensionList>({ [weak self] in self?.makeExtensionList() ?? ExtensionList() })
+        root.addSubview(extensionList.slot)
+        extensionListLater = extensionList
         let list = TabSwitcherView()
         list.attach(to: root, over: root.card)
         list.onPick = { [weak self] id in self?.endSwitch(commit: true, choice: id) }
@@ -540,6 +544,7 @@ final class BrowserWindow: NSObject, SidebarSource {
                 sidebar.showDownloads(false)
             }
             popups?.mouseDown(event)
+            self?.extensionListMouseDown(event)
             self?.paneClicked(event)
             self?.pageTouched(event)
         }
@@ -558,6 +563,7 @@ final class BrowserWindow: NSObject, SidebarSource {
                 self?.endSwitch(commit: false)
                 return true
             }
+            if flags.isEmpty, self?.closeExtensionListOnEscape() == true { return true }
             if flags.isEmpty, self?.historyShown == true {
                 self?.closeHistory()
                 return true
@@ -580,6 +586,7 @@ final class BrowserWindow: NSObject, SidebarSource {
             guard let self, let browser = self.shownBrowser else { return }
             self.extensionPopups?.run(id, from: anchor, in: browser)
         }
+        extensions.onMore = { [weak self] in self?.toggleExtensionList() }
         extensions.onUnpin = { [weak self] id in self?.shownBrowser?.unpin(id) }
         extensions.onManage = { [weak self] id in self?.openInNewTab(id.map { "\(HushEngine.extensionsPage)/?id=\($0)" } ?? HushEngine.extensionsPage) }
     }

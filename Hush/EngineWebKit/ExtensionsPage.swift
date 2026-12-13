@@ -226,7 +226,7 @@ extension ProfileExtensions {
         panel.beginSheetModal(for: window) { [weak page] response in
             guard response == .OK, let file = panel.urls.first?.path, let page else { return done(["ok": true]) }
             HushPage.extensionFilePicked(page, file) { failure in
-                done(failure.map { ["ok": false, "note": "No extension was installed. \($0.said)."] } ?? ["ok": true])
+                done(failure.map { ["ok": false, "note": "\($0.said). Nothing was added."] } ?? ["ok": true])
             }
         }
     }
@@ -236,7 +236,7 @@ extension ProfileExtensions {
         guard page.permissions != nil else { return done(nil) }
         guard keeps else { return done(["ok": false, "note": ExtensionsPage.privateNote]) }
         HushPage.extensionStoreAsked(page, text) { failure in
-            done(failure.map { ["ok": false, "note": "No extension was installed. \($0.said)."] } ?? ["ok": true])
+            done(failure.map { ["ok": false, "note": "\($0.said). Nothing was added."] } ?? ["ok": true])
         }
     }
 

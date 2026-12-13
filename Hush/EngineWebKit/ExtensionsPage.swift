@@ -101,9 +101,8 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
                 replyHandler(await host.reload(id) ? ["ok": true] : Self.failed("Hush couldn't load that folder again."), nil)
             }
         case "options":
-            guard let page = (view as? PageWebView)?.owner, let options = host.context(id)?.optionsPageURL else { return replyHandler(false, nil) }
-            page.openSeparately(options, foreground: true, opening: .tab)
-            replyHandler(true, nil)
+            guard let page = (view as? PageWebView)?.owner else { return replyHandler(false, nil) }
+            replyHandler(host.openOptions(id, from: page), nil)
         case "private":
             guard let on = body["on"] as? Bool, host.holds(id) else { return replyHandler(Self.failed("This extension isn't in this Space."), nil) }
             guard Self.user(view) != nil else { return replyHandler(Self.failed("Only you can change where an extension runs."), nil) }
@@ -188,6 +187,14 @@ extension ProfileExtensions {
         guard holds(id), !packedCopies(includingOff: true).contains(where: { $0.id == id }) else { return false }
         if context(id) != nil, !(await setOn(id, false)) { return false }
         return await setOn(id, true)
+    }
+
+    func hasOptions(_ id: String) -> Bool { context(id)?.optionsPageURL != nil }
+
+    func openOptions(_ id: String, from page: HushPage) -> Bool {
+        guard let options = context(id)?.optionsPageURL else { return false }
+        page.openSeparately(options, foreground: true, opening: .tab)
+        return true
     }
 
     func granted(_ id: String) -> [String] {

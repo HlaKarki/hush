@@ -1008,4 +1008,8 @@ extension HushProfile {
     func setExtension(_ id: String, on: Bool) async -> Bool { await extensions.setOn(id, on) }
 
     func pinExtension(_ id: String, _ pinned: Bool) { pinned ? extensions.pin(id) : extensions.unpin(id) }
+
+    func extensionHasOptions(_ id: String) -> Bool { extensions.hasOptions(id) }
+
+    func openExtensionOptions(_ id: String, from page: HushPage) -> Bool { extensions.openOptions(id, from: page) }
 }

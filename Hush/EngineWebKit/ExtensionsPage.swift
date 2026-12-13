@@ -48,7 +48,7 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
             return replyHandler(nil, "not the extension list")
         }
         let id = body["id"] as? String ?? ""
-        if ["load", "file", "store", "developer", "reload"].contains(verb), (view as? PageWebView)?.owner?.profile.isPrivate == true {
+        if ["load", "file", "store", "developer", "reload", "group", "later"].contains(verb), (view as? PageWebView)?.owner?.profile.isPrivate == true {
             return replyHandler(Self.failed(Self.privateNote), nil)
         }
         switch verb {
@@ -245,7 +245,6 @@ extension ProfileExtensions {
     // Claude can press a button in a lent tab, so only a tab in the user's own hands asks the store.
     func checkForUpdates(from page: HushPage, done: @escaping ([String: Any]?) -> Void) {
         guard page.permissions != nil else { return done(nil) }
-        guard !page.profile.isPrivate else { return done(["ok": false, "note": "A private window can't check for updates."]) }
         HushPage.extensionCheckAsked(page) { failure in
             done(failure.map { ["ok": false, "note": "Hush couldn't check for updates. \($0.said)."] } ?? ["ok": true])
         }

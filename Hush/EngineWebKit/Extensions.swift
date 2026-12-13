@@ -778,10 +778,10 @@ final class ProfileExtensions: NSObject {
 
     // The last private window's close ends what its tabs granted, since a grant made there is never saved.
     func privateEnded() {
-        for (id, held) in grants.takePrivate() {
-            guard let context = contexts[id] else { continue }
-            context.grantedPermissions = context.grantedPermissions.filter { !held.permissions.contains($0.key.rawValue) }
-            context.grantedPermissionMatchPatterns = context.grantedPermissionMatchPatterns.filter { !held.sites.contains($0.key.string) }
+        grants.endPrivate { id, permissions, sites in
+            guard let context = contexts[id] else { return }
+            context.grantedPermissions = context.grantedPermissions.filter { !permissions.contains($0.key.rawValue) }
+            context.grantedPermissionMatchPatterns = context.grantedPermissionMatchPatterns.filter { !sites.contains($0.key.string) }
         }
     }
 

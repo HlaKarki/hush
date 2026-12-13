@@ -101,9 +101,10 @@ final class ExtensionGrantFile {
         privately[id] = (held.permissions.subtracting(permissions), held.sites.subtracting(sites))
     }
 
-    func takePrivate() -> [String: (permissions: Set<String>, sites: Set<String>)] {
-        defer { privately = [:] }
-        return privately
+    // A change to a context saves it at once, so the private grants stay known until every context has lost them.
+    func endPrivate(_ take: (_ id: String, _ permissions: Set<String>, _ sites: Set<String>) -> Void) {
+        for (id, held) in privately { take(id, held.permissions, held.sites) }
+        privately = [:]
     }
 
     private func keep(_ context: WKWebExtensionContext, as id: String) {

@@ -681,11 +681,13 @@ test("a private window's Extensions page lists the same rows, says which are off
     id: (row as HTMLElement).dataset.extension, where: row.querySelector(".tag.off")?.textContent ?? null, toggle: Boolean(row.querySelector("button[role=switch]")) })));
   expect(rows.map(row => [row.id, row.toggle, row.where === "Off in private windows"]).sort()).toEqual([[probes.yes, true, false], [probes.no, true, true]].sort());
   expect(await page.evaluate(() => ({ find: Boolean(document.querySelector("[data-key=find]")), dev: Boolean(document.querySelector(".dev")),
-    sug: Boolean(document.querySelector(".sug")), load: Boolean(document.querySelector("[data-key=load],[data-key=file],[data-key=link]")) }))).toEqual({ find: false, dev: false, sug: false, load: false });
-  for (const verb of ["load", "file", "store", "developer", "reload", "check", "update"]) {
+    sug: Boolean(document.querySelector(".sug")), load: Boolean(document.querySelector("[data-key=load],[data-key=file],[data-key=link]")),
+    check: Boolean(document.querySelector("[data-key=check]")) }))).toEqual({ find: false, dev: false, sug: false, load: false, check: true });
+  for (const verb of ["load", "file", "store", "developer", "reload", "group", "later", "update"]) {
     expect(await post(page, { verb, id: probes.yes, text: probes.yes, on: true })).toMatchObject({ ok: false });
   }
   expect(await post(page, { verb: "load" })).toEqual({ ok: false, note: "A private window can't add an extension." });
+  expect(await post(page, { verb: "check" })).toEqual({ ok: true });
   await hush.window(win).capture("private-extensions-page");
 
   await page.evaluate((id: string) => (document.querySelector(`[data-key="open:${id}"]`) as HTMLElement).click(), probes.yes);
@@ -728,7 +730,7 @@ test("Run in Private Windows going off takes the button from an open private win
   const manager = await managerPage();
   expect(await post(manager, { verb: "private", id: probes.yes, on: false })).toEqual({ ok: true });
   const s = await hush.waitFor("the button gone", s => shownIn(s, win).length === 0);
-  expect(s.windows[win].extensions.offHere).toEqual([probes.yes, probes.no].sort());
+  expect([...s.windows[win].extensions.offHere].sort()).toEqual([probes.yes, probes.no].sort());
   await load(win, `http://extmark.test:${port}/second?probe=after`, "Second");
   const after = hush.pages().find(p => p.url().includes("probe=after"))!;
   await Bun.sleep(1000);

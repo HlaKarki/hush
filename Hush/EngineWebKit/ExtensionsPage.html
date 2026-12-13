@@ -293,7 +293,7 @@ function page() {
       if (linking) link.focus();
     } }),
     adds && rows.length > 0 && el("a", { class: "b pri", href: facts.store, target: "_blank", rel: "noopener", "data-key": "find", text: "Find Extensions" }));
-  const sub = el("div", { class: "sub", role: "status" }, notes.head ? el("span", { class: "err", text: notes.head }) : el("span", { text: status() }), adds && rows.length > 0 && check);
+  const sub = el("div", { class: "sub", role: "status" }, notes.head ? el("span", { class: "err", text: notes.head }) : el("span", { text: status() }), rows.length > 0 && check);
   const form = adds && facts.developer && linking && el("form", { class: "link", onsubmit: event => {
     event.preventDefault();
     const text = link.value.trim();

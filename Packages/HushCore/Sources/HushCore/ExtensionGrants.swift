@@ -33,6 +33,14 @@ public struct ExtensionGrants: Codable, Equatable, Sendable {
         self.allHosts = allHosts
     }
 
+    // A grant made on a private tab lasts until the private windows close, so what only they granted stays out of the saved copy.
+    public func leaving(permissions: Set<String>, sites: Set<String>) -> ExtensionGrants {
+        var kept = self
+        kept.permissions.granted = kept.permissions.granted.filter { !permissions.contains($0.key) }
+        kept.sites.granted = kept.sites.granted.filter { !sites.contains($0.key) }
+        return kept
+    }
+
     private struct Record: Decodable {
         let grants: ExtensionGrants?
         init(from decoder: any Decoder) throws { grants = try? ExtensionGrants(from: decoder) }

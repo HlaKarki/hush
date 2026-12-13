@@ -87,4 +87,17 @@ import Testing
         let data = try JSONEncoder().encode(saved)
         #expect(try JSONDecoder().decode([String: ExtensionGrants].self, from: data) == saved)
     }
+
+    @Test func aPrivateGrantStaysOutOfTheSavedCopy() {
+        let saved = ExtensionGrants(permissions: .init(granted: ["storage": never, "bookmarks": never, "cookies": now], denied: ["tabs": never], required: ["storage"]),
+                                    sites: .init(granted: ["*://a.com/*": never, "*://b.com/*": never], denied: ["*://c.com/*": never], required: ["*://a.com/*"]), allHosts: true)
+        let kept = saved.leaving(permissions: ["bookmarks", "alarms"], sites: ["*://b.com/*"])
+        #expect(kept.permissions.granted == ["storage": never, "cookies": now])
+        #expect(kept.sites.granted == ["*://a.com/*": never])
+        #expect(kept.permissions.denied == saved.permissions.denied)
+        #expect(kept.sites.denied == saved.sites.denied)
+        #expect(kept.permissions.required == ["storage"])
+        #expect(kept.allHosts)
+        #expect(saved.leaving(permissions: [], sites: []) == saved)
+    }
 }

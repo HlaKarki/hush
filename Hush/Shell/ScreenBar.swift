@@ -22,7 +22,6 @@ private final class Tint: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-// The grip on a frame's edge. It sits in the margin beside the frame, so it never covers the page.
 @MainActor
 final class ScreenHandle: NSView {
     static let thickness: CGFloat = 12
@@ -35,6 +34,7 @@ final class ScreenHandle: NSView {
     init(edge: ScreenEdge) {
         self.edge = edge
         super.init(frame: .zero)
+        setAccessibilityLabel(edge == .right ? "Resize width" : edge == .bottom ? "Resize height" : "Resize width and height")
         grip.layer?.cornerRadius = 2
         addSubview(grip)
     }
@@ -75,7 +75,7 @@ final class ScreenHandle: NSView {
     }
 }
 
-// The size bar over a page's host: a strip of controls on top and a grip on each edge of the frame. It takes clicks only on those.
+// The bar takes clicks only on its controls and grips.
 @MainActor
 final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
     let strip = NSView()
@@ -131,7 +131,7 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
         buildFit()
         list.controlSize = .small
         list.font = .systemFont(ofSize: 12)
-        list.toolTip = "Screen size"
+        list.toolTip = "Pick a screen size"
         fit.controlSize = .small
         fit.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         fit.toolTip = "Fit the frame to the tab, or show it at 100%"
@@ -144,6 +144,9 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
         }
         width.toolTip = "Width in pixels"
         height.toolTip = "Height in pixels"
+        width.setAccessibilityLabel("Width")
+        height.setAccessibilityLabel("Height")
+        fit.setAccessibilityLabel("Zoom")
         times.font = .systemFont(ofSize: 12)
         times.alignment = .center
         times.textColor = .secondaryLabelColor
@@ -153,6 +156,7 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
         agent.target = self
         agent.action = #selector(agentFlipped)
         agent.toolTip = "Load the page the way an iPhone asks for it"
+        agent.setAccessibilityLabel("Phone user agent")
         rotate.target = self
         rotate.action = #selector(rotated)
         done.target = self
@@ -163,7 +167,7 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
         done.contentTintColor = .labelColor
         done.restFill = true
         done.hoverFill = true
-        done.toolTip = MenuCommands.tip("Done", #selector(AppController.toggleScreenSize(_:)))
+        done.toolTip = "Turn Off Screen Size"
         for handle in [right, bottom, corner] { addSubview(handle) }
         right.moved = { [weak self] in self?.drag(.right, $0, ended: false) }
         right.ended = { [weak self] in self?.drag(.right, $0, ended: true) }
@@ -201,11 +205,11 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
         showMode()
         placeEdges()
         needsLayout = true
+        onPlaced?()
     }
 
     // MARK: Controls
 
-        onPlaced?()
     private func showMode() {
         guard let mode, let layout = laidOut else { return }
         for (field, value) in [(width, mode.size.width), (height, mode.size.height)] where field.currentEditor() == nil {
@@ -408,7 +412,6 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
         if let span = fit.spans[.done] { put(done, span.lowerBound, ScreenBarFit.doneWidth, 22) }
     }
 
-    // The grips sit just outside the frame, in the margin, and only at an edge the room still shows.
     private func placeEdges() {
         let t = ScreenHandle.thickness
         let frame = frameShown

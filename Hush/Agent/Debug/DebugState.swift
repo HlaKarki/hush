@@ -9,7 +9,15 @@ extension AppController {
         let frame = owner?.window?.contentView.map { Self.frame(page.hostView, in: $0) } ?? .null
         return ["id": JSON(page.sessionID), "tab": JSON(tab), "url": JSON(page.url?.absoluteString), "title": JSON(page.title),
                 "visibility": JSON(page.visibility), "loading": JSON(page.isLoading), "commits": JSON(page.commits),
-                "zoom": JSON(page.zoom), "frame": frame, "process": JSON(Int(driven(page).contentProcess))]
+                "zoom": JSON(page.zoom), "frame": frame, "process": JSON(Int(driven(page).contentProcess)),
+                "screen": screenEntry(page, in: owner?.window?.contentView)]
+    }
+
+    func screenEntry(_ page: HushPage, in content: NSView?) -> JSON {
+        guard let mode = page.screen else { return .null }
+        let view = content.flatMap { content in page.web.map { Self.frame($0, in: content) } } ?? .null
+        return ["w": JSON(mode.size.width), "h": JSON(mode.size.height), "choice": JSON(mode.choice == .fit ? "fit" : "actual"),
+                "zoom": JSON(page.zoom), "percent": page.screenLayout.map { JSON($0.percent) } ?? .null, "agent": JSON(mode.phoneAgent), "view": view]
     }
 
     func littleState() -> JSON {

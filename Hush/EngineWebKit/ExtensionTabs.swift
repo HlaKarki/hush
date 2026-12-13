@@ -57,7 +57,9 @@ extension HushPage: WKWebExtensionTab {
 
     func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { !isLoading }
 
-    func size(for context: WKWebExtensionContext) -> CGSize { hostView.bounds.size }
+    func size(for context: WKWebExtensionContext) -> CGSize {
+        screen.map { CGSize(width: $0.size.width, height: $0.size.height) } ?? hostView.bounds.size
+    }
 
     func close(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
         close()

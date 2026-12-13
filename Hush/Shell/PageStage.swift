@@ -288,14 +288,17 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
         let frame = host.superview.map { $0.convert(host.frame, to: card) } ?? card.bounds
         if let cover = cover.made, !cover.isHidden { cover.frame = frame }
         if let pick = pick.made, !pick.isHidden { pick.frame = frame }
+        var under = frame
+        under.size.height -= page?.screenBarHeight ?? 0
+        if card.isFlipped { under.origin.y += page?.screenBarHeight ?? 0 }
         if let drawer = drawer.made, !drawer.isHidden {
-            let width = min(BoostDrawer.width, frame.width - 20)
-            drawer.frame = NSRect(x: frame.maxX - 10 - width, y: frame.minY + 10, width: width, height: max(frame.height - 20, 0))
+            let width = min(BoostDrawer.width, under.width - 20)
+            drawer.frame = NSRect(x: under.maxX - 10 - width, y: under.minY + 10, width: width, height: max(under.height - 20, 0))
         }
         guard let hangPrompt = hangPrompt.made, !hangPrompt.isHidden else { return }
-        let size = NSSize(width: min(HangPrompt.width, frame.width - 20), height: hangPrompt.fittingSize.height)
-        let y = card.isFlipped ? frame.minY + 10 : frame.maxY - 10 - size.height
-        hangPrompt.frame = NSRect(origin: NSPoint(x: frame.midX - size.width / 2, y: y), size: size)
+        let size = NSSize(width: min(HangPrompt.width, under.width - 20), height: hangPrompt.fittingSize.height)
+        let y = card.isFlipped ? under.minY + 10 : under.maxY - 10 - size.height
+        hangPrompt.frame = NSRect(origin: NSPoint(x: under.midX - size.width / 2, y: y), size: size)
     }
 
     func showDrawer(site: String, css: String, js: String, on: Bool) {

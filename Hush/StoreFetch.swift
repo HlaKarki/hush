@@ -15,7 +15,7 @@ final class StoreFetch {
     }
 
     // One fetch runs at a time and its file goes when `use` returns, so anything in the folder at a start was left by a Hush that quit mid-way.
-    func fetch(_ id: String, then use: (URL) async -> StoreFailure?) async -> StoreFailure? {
+    func fetch(_ id: String, progress: @escaping @MainActor (StoreProgress?) -> Void = { _ in }, then use: (URL) async -> StoreFailure?) async -> StoreFailure? {
         guard let endpoint else {
             Log.line("store fetch refused in a test instance: \(id)")
             return .testing
@@ -30,10 +30,11 @@ final class StoreFetch {
         }
         do { try files.createDirectory(at: folder, withIntermediateDirectories: true) } catch { return .failed }
         let file = folder.appending(path: id + ".crx")
-        let download = Download(endpoint: endpoint, file: file)
+        let download = Download(endpoint: endpoint, file: file) { step in Task { @MainActor in progress(step) } }
         switch await download.run(endpoint.url(for: id)) {
         case .success(let bytes):
             Log.line("store fetch: \(id) \(bytes) bytes")
+            progress(nil)
         case .failure(let failure):
             Log.line("store fetch failed: \(id) \(failure.code) after \(download.received) bytes")
             return failure
@@ -147,10 +148,22 @@ private final class Download: NSObject, URLSessionDataDelegate, @unchecked Senda
     private var failure: StoreFailure?
     private var done: CheckedContinuation<Result<UInt64, StoreFailure>, Never>?
     private(set) var received: UInt64 = 0
+    private var total: Int?
+    private var reported = -1
+    private let report: @Sendable (StoreProgress) -> Void
 
-    init(endpoint: StoreEndpoint, file: URL) {
+    init(endpoint: StoreEndpoint, file: URL, report: @escaping @Sendable (StoreProgress) -> Void) {
         self.endpoint = endpoint
         self.file = file
+        self.report = report
+    }
+
+    // A whole percent with a length, or each 64 KB without one, so a fast download doesn't flood the main actor.
+    private func tell() {
+        let step = total.map { Int(received) * 100 / max($0, 1) } ?? Int(received) / 65_536
+        guard step != reported else { return }
+        reported = step
+        report(StoreProgress(received: Int(received), total: total))
     }
 
     func run(_ url: URL) async -> Result<UInt64, StoreFailure> {
@@ -191,7 +204,10 @@ private final class Download: NSObject, URLSessionDataDelegate, @unchecked Senda
             failure = .insecure
         } else if response.expectedContentLength > Int64(Self.cap) {
             failure = .tooLarge
+        } else if response.expectedContentLength > 0 {
+            total = Int(response.expectedContentLength)
         }
+        if failure == nil { tell() }
         completionHandler(failure == nil ? .allow : .cancel)
     }
 
@@ -205,6 +221,7 @@ private final class Download: NSObject, URLSessionDataDelegate, @unchecked Senda
             if head.count == 4, !StoreEndpoint.packed(head) { return stop(dataTask, .notPacked) }
         }
         do { try handle?.write(contentsOf: data) } catch { stop(dataTask, .failed) }
+        tell()
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {

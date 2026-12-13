@@ -8,6 +8,8 @@ final class ExtensionGrantFile {
     private let file: URL?
     private var saved: [String: ExtensionGrants] = [:]
     private var stopped = false
+    // What only a private tab granted, so a save leaves it out and the last private window's close takes it back.
+    private var privately: [String: (permissions: Set<String>, sites: Set<String>)] = [:]
     nonisolated(unsafe) private var watching: [NSObjectProtocol] = []
 
     private static let changes: [Notification.Name] = [
@@ -67,6 +69,7 @@ final class ExtensionGrantFile {
 
     // A load grants the manifest's asks, so a context gets its saved state in their place before the controller loads it.
     func restore(_ context: WKWebExtensionContext, as id: String) {
+        privately[id] = nil
         let made = context.webExtension
         let asked = made.allRequestedMatchPatterns.union(made.optionalPermissionMatchPatterns)
         let wanted = ExtensionGrants.restored(saved[id], permissions: Set(made.requestedPermissions.map(\.rawValue)),
@@ -82,8 +85,25 @@ final class ExtensionGrantFile {
     }
 
     func forget(_ id: String) {
+        privately[id] = nil
         guard saved.removeValue(forKey: id) != nil else { return }
         save()
+    }
+
+    func grantedPrivately(_ id: String, permissions: Set<String>, sites: Set<String>) {
+        let held = privately[id] ?? ([], [])
+        privately[id] = (held.permissions.union(permissions), held.sites.union(sites))
+    }
+
+    // A grant on a main page saves as usual, so it no longer counts as private.
+    func grantedPublicly(_ id: String, permissions: Set<String>, sites: Set<String>) {
+        guard let held = privately[id] else { return }
+        privately[id] = (held.permissions.subtracting(permissions), held.sites.subtracting(sites))
+    }
+
+    func takePrivate() -> [String: (permissions: Set<String>, sites: Set<String>)] {
+        defer { privately = [:] }
+        return privately
     }
 
     private func keep(_ context: WKWebExtensionContext, as id: String) {
@@ -95,7 +115,8 @@ final class ExtensionGrantFile {
             sites: .init(granted: Self.strings(context.grantedPermissionMatchPatterns), denied: Self.strings(context.deniedPermissionMatchPatterns),
                          required: made.allRequestedMatchPatterns.map(\.string).sorted()),
             allHosts: context.hasRequestedOptionalAccessToAllHosts)
-        write(now, as: id)
+        let held = privately[id]
+        write(now.leaving(permissions: held?.permissions ?? [], sites: held?.sites ?? []), as: id)
     }
 
     private func write(_ grants: ExtensionGrants, as id: String) {

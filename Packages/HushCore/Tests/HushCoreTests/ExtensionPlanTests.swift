@@ -148,4 +148,62 @@ import HushCore
         #expect(old.shared == [.init(id: "a", name: "A", path: nil, except: [])])
         #expect(old.removals == [:])
     }
+
+    @Test func anOldFileReadsLaterOnAndDeveloperOff() throws {
+        let old = try JSONDecoder().decode(ExtensionShares.self, from: Data(#"{"shared":[{"id":"a","name":"A","except":["x"]}]}"#.utf8))
+        #expect(old.shared[0].later)
+        #expect(!old.developer)
+        var shares = ExtensionShares(developer: true)
+        shares.share("a", name: "A", path: nil)
+        shares.setLater("a", name: "A", path: nil, on: false, lacking: [])
+        let back = try JSONDecoder().decode(ExtensionShares.self, from: JSONEncoder().encode(shares))
+        #expect(back == shares)
+        #expect(back.developer && !back.shared[0].later)
+    }
+
+    @Test func aSpaceMadeOnANewProfileJoinsTheExceptionsWhereLaterIsOff() {
+        var shares = ExtensionShares()
+        shares.share("adguard", name: "AdGuard", path: nil)
+        shares.share("verify", name: "Hush Verify", path: "/tmp/verify")
+        shares.setLater("verify", name: "Hush Verify", path: "/tmp/verify", on: false, lacking: [])
+        shares.made("s3")
+        shares.made("s3")
+        #expect(steps(shares, "s3") == [.install(id: "adguard", path: nil)])
+        #expect(shares.shared.map(\.except) == [[], ["s3"]])
+    }
+
+    @Test func removingEverywhereOwesEverySpaceOutsideTheGroup() {
+        var shares = ExtensionShares()
+        shares.removeEverywhere("adguard", keep: ["general"], spaces: spaces)
+        #expect(shares.removals == ["adguard": ["campus", "work"]])
+        #expect(ExtensionPlan.steps(shares, spaces: ["campus", "work"], installed: ["adguard"]).steps == [.uninstall(id: "adguard")])
+        shares.share("verify", name: "Hush Verify", path: nil)
+        shares.removeEverywhere("verify", keep: spaces, spaces: spaces)
+        #expect(!shares.isShared("verify"))
+        #expect(shares.removals["verify"] == nil)
+    }
+
+    @Test func laterOnForAnUnsharedExtensionLeavesTodaysLackingSpacesWithoutIt() {
+        var shares = ExtensionShares()
+        shares.setLater("adguard", name: "AdGuard", path: nil, on: true, lacking: ["campus"])
+        #expect(shares.shared == [.init(id: "adguard", name: "AdGuard", path: nil, except: ["campus"], later: true)])
+        #expect(steps(shares, "campus") == [])
+        #expect(steps(shares, "s3") == [.install(id: "adguard", path: nil)])
+        shares.setLater("adguard", name: "AdGuard", path: nil, on: false, lacking: [])
+        #expect(!shares.shared[0].later)
+        shares.setLater("other", name: "Other", path: nil, on: false, lacking: [])
+        #expect(!shares.isShared("other"))
+    }
+
+    @Test func aGroupWantsASharedExtensionUnlessEverySpaceOfItIsExcepted() {
+        var shares = ExtensionShares()
+        #expect(!shares.wants("adguard", in: ["general"]))
+        shares.share("adguard", name: "AdGuard", path: nil)
+        #expect(shares.wants("adguard", in: ["general", "sam"]))
+        shares.removed("adguard", from: ["general"], everywhere: false, spaces: spaces)
+        #expect(shares.wants("adguard", in: ["general", "sam"]))
+        shares.removed("adguard", from: ["sam"], everywhere: false, spaces: spaces)
+        #expect(!shares.wants("adguard", in: ["general", "sam"]))
+        #expect(!shares.wants("adguard", in: []))
+    }
 }

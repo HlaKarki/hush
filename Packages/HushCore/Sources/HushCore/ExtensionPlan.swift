@@ -10,12 +10,15 @@ public struct ExtensionShares: Codable, Equatable, Sendable {
         public var path: String?
         // The Spaces the user removed it from, which stay without it.
         public var except: [String]
+        // Whether a Space made later on a new profile gets it.
+        public var later: Bool
 
-        public init(id: String, name: String, path: String?, except: [String] = []) {
+        public init(id: String, name: String, path: String?, except: [String] = [], later: Bool = true) {
             self.id = id
             self.name = name
             self.path = path
             self.except = except
+            self.later = later
         }
 
         public init(from decoder: Decoder) throws {
@@ -24,22 +27,27 @@ public struct ExtensionShares: Codable, Equatable, Sendable {
             name = try values.decode(String.self, forKey: .name)
             path = try values.decodeIfPresent(String.self, forKey: .path)
             except = try values.decodeIfPresent([String].self, forKey: .except) ?? []
+            later = try values.decodeIfPresent(Bool.self, forKey: .later) ?? true
         }
     }
 
     public var shared: [Shared]
     // The Spaces that still hold an extension the user took out of all of them, by extension id.
     public var removals: [String: [String]]
+    // Whether the Extensions page shows Developer options.
+    public var developer: Bool
 
-    public init(shared: [Shared] = [], removals: [String: [String]] = [:]) {
+    public init(shared: [Shared] = [], removals: [String: [String]] = [:], developer: Bool = false) {
         self.shared = shared
         self.removals = removals
+        self.developer = developer
     }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         shared = try values.decodeIfPresent([Shared].self, forKey: .shared) ?? []
         removals = try values.decodeIfPresent([String: [String]].self, forKey: .removals) ?? [:]
+        developer = try values.decodeIfPresent(Bool.self, forKey: .developer) ?? false
     }
 
     public func isShared(_ id: String) -> Bool { shared.contains { $0.id == id } }
@@ -78,6 +86,33 @@ public struct ExtensionShares: Codable, Equatable, Sendable {
         for id in Array(removals.keys) where removals[id]?.contains(other) == true && removals[id]?.contains(space) == false {
             removals[id]?.append(space)
         }
+    }
+
+    // A Space made on a new profile starts with none of the extensions, so it joins each one's exceptions unless the user wants it in later Spaces.
+    public mutating func made(_ space: String) {
+        for index in shared.indices where !shared[index].later && !shared[index].except.contains(space) { shared[index].except.append(space) }
+    }
+
+    // Every Space outside `keep` owes a removal, whether or not the extension was shared.
+    public mutating func removeEverywhere(_ id: String, keep: [String], spaces: [String]) {
+        shared.removeAll { $0.id == id }
+        let losing = spaces.filter { !keep.contains($0) }
+        removals[id] = losing.isEmpty ? nil : losing
+    }
+
+    // `lacking` are the Spaces that don't hold it now, so turning it on leaves them as they are and a Space made later takes it.
+    public mutating func setLater(_ id: String, name: String, path: String?, on: Bool, lacking: [String]) {
+        if let index = shared.firstIndex(where: { $0.id == id }) {
+            shared[index].later = on
+        } else if on {
+            shared.append(Shared(id: id, name: name, path: path, except: lacking, later: true))
+        }
+    }
+
+    // Some Space of the group still has a shared install owed.
+    public func wants(_ id: String, in group: [String]) -> Bool {
+        guard let record = shared.first(where: { $0.id == id }) else { return false }
+        return !group.allSatisfy(record.except.contains)
     }
 
     public mutating func dropSpace(_ space: String) {

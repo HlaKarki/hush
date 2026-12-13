@@ -23,6 +23,7 @@ final class HushBrowser: NSObject {
     var onNewPage: ((HushPage, _ foreground: Bool, _ opener: HushPage?, _ opening: PageOpening) -> Void)?
     var onPageClosed: ((HushPage) -> Void)?
     var actions: [ExtensionAction] { profile.extensions.actions(in: self) }
+    var offHere: [ExtensionAction] { profile.extensions.offHere(in: self) }
     var onActions: (() -> Void)?
     var onPopup: ((ExtensionPopup) -> Void)?
     var onPopupClosed: ((ExtensionPopup) -> Void)?

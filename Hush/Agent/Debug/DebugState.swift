@@ -896,6 +896,7 @@ extension AppController {
                             "lit": JSON(button?.lit ?? false), "frame": button.map { Self.frame($0, in: content) } ?? .null]
                 }),
                 "more": bar.more.isHidden || bar.isHidden ? .null : Self.frame(bar.more, in: content),
+                "offHere": .array((subject.shownBrowser?.offHere ?? []).map { JSON($0.id) }),
                 "popup": popup,
                 "note": subject.extensionNoteLater?.made.flatMap { $0.isHidden ? nil : $0 }
                     .map { ["text": JSON($0.text), "frame": Self.frame($0, in: content), "arrow": Self.frame($0.arrow, in: content)] as JSON } ?? .null]

@@ -61,7 +61,7 @@ final class BrowserWindow: NSObject, SidebarSource {
     var appAsk: AppAsk?
     var recordingLater: Later<RecordingView>?
     var page: HushPage? {
-        didSet { if page !== oldValue { showDevBar() } }
+        didSet { if page !== oldValue { showDevBar(); screenChanged() } }
     }
     // Every page the card shows, which is several for a split, with the focused one as page.
     var shownPanes: [HushPage] = []
@@ -119,6 +119,7 @@ final class BrowserWindow: NSObject, SidebarSource {
     var switcherView: TabSwitcherView?
     var splitDropView: SplitDropView?
     var findLater: Later<FindBar>?
+    var findTop: NSLayoutConstraint?
     weak var findPage: HushPage?
     // Each search bumps this, so answers to an older search can't overwrite the count.
     var findAsk = 0
@@ -381,11 +382,13 @@ final class BrowserWindow: NSObject, SidebarSource {
             find.onSearch = { [weak self] text, forward in self?.find(text, forward: forward) }
             find.onClose = { [weak self] in self?.closeFind(focusPage: true) }
             return find
-        }, placed: { [weak card = root.card] find in
+        }, placed: { [weak self, weak card = root.card] find in
             guard let card else { return }
             find.translatesAutoresizingMaskIntoConstraints = false
+            let top = find.topAnchor.constraint(equalTo: card.topAnchor, constant: 10 + (self?.page?.screen == nil ? 0 : ScreenFit.barHeight))
+            self?.findTop = top
             NSLayoutConstraint.activate([
-                find.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+                top,
                 find.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
                 find.widthAnchor.constraint(equalToConstant: 340),
                 find.heightAnchor.constraint(equalToConstant: 38),
@@ -431,7 +434,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         note.top = noteTop
         note.drop = { [weak self, weak card = root.card] size in
             guard let self, let card else { return ToastPlacement.margin }
-            return Toast.top(size, in: card, under: [permissionPrompt, findBar, stage?.hangPrompt.made, cardDialog?.view.shownPanel])
+            return Toast.top(size, in: card, under: [permissionPrompt, findBar, stage?.hangPrompt.made, cardDialog?.view.shownPanel, screenStrip])
         }
         prompt.onShown = { [weak note] in note?.settle() }
         dialogs.view.onShown = { [weak note] in note?.settle() }

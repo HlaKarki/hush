@@ -71,6 +71,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private(set) var engine: HushEngine!
     private(set) var spaces: Spaces!
     var devMode: DevMode?
+    var screenSizes: ScreenSizeStore?
     private(set) var agents: AgentHost!
     private(set) var sites: SiteLog!
     private(set) var runs: ClaudeRuns!
@@ -296,6 +297,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         // The suffix list takes up to 45 ms to parse, so it loads off the main thread before the first page asks for a site.
         Task.detached(priority: .utility) { _ = PublicSuffixList.shared }
         devMode = DevMode(file: supportDir.appending(path: "devmode.json"))
+        screenSizes = ScreenSizeStore(file: supportDir.appending(path: "screensizes.json"))
         sites = SiteLog(file: (profile.guarded ? profile.dir.deletingLastPathComponent() : supportDir).appending(path: "sites.json"))
         sharedExtensions = SharedExtensions(file: supportDir.appending(path: "extensions.json"))
         sharedExtensions.onFailure = { [weak self] name, folder in

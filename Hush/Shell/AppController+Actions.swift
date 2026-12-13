@@ -23,6 +23,7 @@ extension AppController {
     @objc func devBarNetwork(_ sender: Any?) { acting.devBarNetwork(sender) }
     @objc func viewSource(_ sender: Any?) { acting.viewSource(sender) }
     @objc func toggleDevMode(_ sender: Any?) { acting.toggleDevMode(sender) }
+    @objc func toggleScreenSize(_ sender: Any?) { acting.toggleScreenSize(sender) }
     @objc func goBack(_ sender: Any?) { acting.goBack(sender) }
     @objc func goForward(_ sender: Any?) { acting.goForward(sender) }
     @objc func addSplitView(_ sender: Any?) { acting.addSplitView(sender) }

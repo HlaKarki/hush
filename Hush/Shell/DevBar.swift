@@ -8,6 +8,7 @@ final class DevBar: NSView {
     let console = DevBar.button("terminal", "Console", MenuCommands.tip("Console", #selector(AppController.showConsole(_:))), #selector(AppController.devBarConsole(_:)))
     let network = DevBar.button("network", "Network", MenuCommands.tip("Network", #selector(AppController.showNetwork(_:))), #selector(AppController.devBarNetwork(_:)))
     let capture = DevBar.button("camera.viewfinder", "Capture", MenuCommands.tip("Capture", #selector(AppController.capturePage(_:))), #selector(AppController.capturePage(_:)))
+    let screen = DevBar.button("iphone", "Screen Size", MenuCommands.tip("Screen Size", #selector(AppController.toggleScreenSize(_:))), #selector(AppController.toggleScreenSize(_:)))
     let off = DevBar.button("xmark", "Turn Off Developer Mode", "Turn Off Developer Mode", #selector(AppController.toggleDevMode(_:)))
     let label = NSTextField(labelWithString: "")
 
@@ -22,7 +23,7 @@ final class DevBar: NSView {
         label.lineBreakMode = .byTruncatingMiddle
         label.cell?.usesSingleLineMode = true
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let buttons = NSStackView(views: [inspect, console, network, capture, off])
+        let buttons = NSStackView(views: [inspect, console, network, capture, screen, off])
         buttons.spacing = 2
         for view in [icon, label, buttons] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false

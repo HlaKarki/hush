@@ -16,7 +16,7 @@ extension BrowserWindow {
              #selector(printPage(_:)), #selector(savePage(_:)),
              #selector(toggleDevTools(_:)), #selector(showConsole(_:)), #selector(inspectElements(_:)),
              #selector(showNetwork(_:)), #selector(viewSource(_:)),
-             #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(actualSize(_:)),
+             #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(actualSize(_:)), #selector(toggleScreenSize(_:)),
              #selector(zapElements(_:)), #selector(capturePage(_:)), #selector(boostSite(_:)): false
         default: nil
         }
@@ -122,7 +122,10 @@ extension BrowserWindow {
         case #selector(addSplitView(_:)): return front != nil
         case #selector(removeFromSplitView(_:)), #selector(nextSplit(_:)), #selector(previousSplit(_:)): return shownSplit != nil
         case #selector(findInPage(_:)), #selector(findNext(_:)), #selector(findPrevious(_:)): return page != nil
-        case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(actualSize(_:)): return page != nil
+        case #selector(zoomIn(_:)), #selector(zoomOut(_:)), #selector(actualSize(_:)): return page != nil && page?.screen == nil
+        case #selector(toggleScreenSize(_:)):
+            item.state = page?.screen == nil ? .off : .on
+            return page != nil && linkPeek == nil
         case #selector(copyURL(_:)), #selector(copyMarkdownURL(_:)): return page != nil
         case #selector(stopLoading(_:)): return page?.isLoading ?? false
         case #selector(clearOpenTabs(_:)): return !(current?.list.open.isEmpty ?? true)

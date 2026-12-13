@@ -213,7 +213,7 @@ extension BrowserWindow {
     }
 
     func showZoom() {
-        shell?.toolbar.showZoom(page.flatMap { ZoomSteps.percent($0.zoom) })
+        shell?.toolbar.showZoom(page.flatMap { $0.screen == nil ? ZoomSteps.percent($0.zoom) : nil })
     }
 
     func openURL(_ url: URL) async -> NSWindow? {

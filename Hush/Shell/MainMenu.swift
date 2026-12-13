@@ -75,6 +75,7 @@ enum MainMenu {
                 item("Network", #selector(AppController.showNetwork(_:))),
                 item("Inspect Elements", #selector(AppController.inspectElements(_:)), "c", [.command, .option]),
                 item("View Source", #selector(AppController.viewSource(_:)), "u", [.command, .option]),
+                item("Screen Size", #selector(AppController.toggleScreenSize(_:)), "r", [.command, .control]),
                 .separator(),
                 item("Turn Off Developer Mode", #selector(AppController.toggleDevMode(_:))),
             ]),

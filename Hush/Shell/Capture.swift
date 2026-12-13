@@ -31,10 +31,11 @@ final class CaptureSession {
     func shoot(_ rect: CGRect) {
         guard active, !shooting, let page else { return }
         shooting = true
-        let view = layer.bounds.size
+        let view = page.screenSize ?? layer.bounds.size
+        let rect = rect.offsetBy(dx: page.shownOffset.x, dy: page.shownOffset.y)
         Task { [weak self] in
             let shot: Result<CGImage, Error>
-            do { shot = .success(try await page.screenshot()) } catch { shot = .failure(error) }
+            do { shot = .success(try await page.screenshot(trueSize: true)) } catch { shot = .failure(error) }
             guard let self, active else { return }
             shooting = false
             switch shot {

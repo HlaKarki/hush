@@ -66,12 +66,13 @@ extension HushPage {
     func elementChain(at point: CGPoint) async -> [PageElement] {
         guard zapHost != nil else { return [] }
         let zoom = max(zoom, 0.01)
-        guard let reply = await javascript(Self.elementProbe, ["x": point.x / zoom, "y": point.y / zoom]), let found = Self.parsed(reply) as? [[String: Any]] else { return [] }
+        let off = shownOffset
+        guard let reply = await javascript(Self.elementProbe, ["x": (point.x + off.x) / zoom, "y": (point.y + off.y) / zoom]), let found = Self.parsed(reply) as? [[String: Any]] else { return [] }
         return found.compactMap { entry in
             guard let selector = entry["selector"] as? String, !selector.isEmpty,
                   let x = entry["x"] as? Double, let y = entry["y"] as? Double,
                   let w = entry["w"] as? Double, let h = entry["h"] as? Double else { return nil }
-            return PageElement(selector: selector, rect: CGRect(x: x * zoom, y: y * zoom, width: w * zoom, height: h * zoom))
+            return PageElement(selector: selector, rect: CGRect(x: x * zoom - off.x, y: y * zoom - off.y, width: w * zoom, height: h * zoom))
         }
     }
 

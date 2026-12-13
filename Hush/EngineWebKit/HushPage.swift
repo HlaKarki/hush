@@ -55,6 +55,7 @@ final class HushPage: NSObject {
     var screenArea: ScreenArea?
     var screenOffset = CGPoint.zero
     var screenRubber: UInt?
+    var onShownMoved: (() -> Void)?
     private static var sessions = 0
     let sessionID: Int
     var onChange: ((HushPage) -> Void)?
@@ -845,10 +846,13 @@ final class HushPage: NSObject {
     func dropThumbnail() { thumbnailReady = nil }
     var thumbnailAsked: Bool { thumbnailReady != nil }
 
-    func screenshot() async throws -> CGImage {
+    // In the screen size mode a true size shot is the picked width in points, so a pixel is one of the screen's own.
+    func screenshot(trueSize: Bool = false) async throws -> CGImage {
         guard let web else { throw PageError("the page is asleep") }
+        let conf = WKSnapshotConfiguration()
+        if trueSize, let size = screen?.size { conf.snapshotWidth = NSNumber(value: size.width) }
         let image: NSImage = try await withCheckedThrowingContinuation { done in
-            web.takeSnapshot(with: nil) { image, error in
+            web.takeSnapshot(with: conf) { image, error in
                 if let image { return done.resume(returning: image) }
                 done.resume(throwing: PageError("takeSnapshot failed: \(error?.localizedDescription ?? "no image")"))
             }

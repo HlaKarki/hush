@@ -13,17 +13,33 @@ protocol PageScreenChrome: NSView {
 final class ScreenArea: NSView {
     var onLayout: (() -> Void)?
     var onScroll: ((CGSize) -> Bool)?
+    var room: (() -> NSRect)?
+    private var watching: NSObjectProtocol?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
-        autoresizingMask = [.width, .height]
     }
 
     required init?(coder: NSCoder) { nil }
 
     override var isFlipped: Bool { true }
+
+    // Autoresizing keeps the margins fixed and shifts the delta from whatever size the host had at first, which can be 0 in a new split pane.
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        watching.map(NotificationCenter.default.removeObserver)
+        watching = nil
+        guard let host = superview else { return }
+        host.postsFrameChangedNotifications = true
+        watching = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: host, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let room = self.room?(), self.frame != room else { return }
+                self.frame = room
+            }
+        }
+    }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         super.resizeSubviews(withOldSize: oldSize)
@@ -42,7 +58,7 @@ final class ScreenArea: NSView {
 extension HushPage {
     var screenBarHeight: CGFloat { screen == nil ? 0 : ScreenFit.barHeight }
 
-    private var screenRoom: NSRect {
+    fileprivate var screenRoom: NSRect {
         let host = hostView.bounds
         let inset = ScreenFit.margin
         return NSRect(x: inset, y: inset, width: max(host.width - 2 * inset, 0), height: max(host.height - ScreenFit.barHeight - 2 * inset, 0))
@@ -52,6 +68,14 @@ extension HushPage {
     var shownFrame: CGRect {
         guard screen != nil, let area = screenArea, let web, web.superview === area else { return hostView.bounds }
         return area.convert(web.frame, to: hostView).intersection(area.frame)
+    }
+
+    var screenSize: CGSize? { screen == nil ? nil : web?.bounds.size }
+
+    // Where shownFrame starts inside the web view, in view points, nonzero once a frame past its room has scrolled.
+    var shownOffset: CGPoint {
+        guard screen != nil, let area = screenArea, let web, web.superview === area else { return .zero }
+        return CGPoint(x: max(-web.frame.minX, 0), y: max(-web.frame.minY, 0))
     }
 
     func setScreen(_ mode: ScreenMode?, chrome: PageScreenChrome? = nil) {
@@ -112,6 +136,7 @@ extension HushPage {
 
     private func makeScreenArea() -> ScreenArea {
         let area = ScreenArea(frame: screenRoom)
+        area.room = { [weak self] in self?.screenRoom ?? .zero }
         area.onLayout = { [weak self] in self?.layoutScreen() }
         area.onScroll = { [weak self] move in self?.scrollScreen(by: move) ?? false }
         hostView.addSubview(area)
@@ -205,6 +230,7 @@ extension HushPage {
         guard let mode = screen, let layout = screenLayout, let area = screenArea, let chrome = screenChrome else { return }
         let frame = area.convert(layout.frame.offsetBy(dx: -screenOffset.x, dy: -screenOffset.y), to: hostView)
         chrome.screenLaidOut(layout, mode: mode, frame: frame, room: area.frame)
+        onShownMoved?()
     }
 
     // The only writer of the view's page zoom, so another tab's change to the site's zoom can't undo the fit.

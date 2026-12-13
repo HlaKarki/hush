@@ -17,7 +17,8 @@ extension AppController {
         guard let mode = page.screen else { return .null }
         let view = content.flatMap { content in page.web.map { Self.frame($0, in: content) } } ?? .null
         return ["w": JSON(mode.size.width), "h": JSON(mode.size.height), "choice": JSON(mode.choice == .fit ? "fit" : "actual"),
-                "zoom": JSON(page.zoom), "percent": page.screenLayout.map { JSON($0.percent) } ?? .null, "agent": JSON(mode.phoneAgent), "view": view]
+                "zoom": JSON(page.zoom), "percent": page.screenLayout.map { JSON($0.percent) } ?? .null, "agent": JSON(mode.phoneAgent), "view": view,
+                "shown": content.map { Self.frame(page.shownFrame, of: page.hostView, in: $0) } ?? .null]
     }
 
     func littleState() -> JSON {

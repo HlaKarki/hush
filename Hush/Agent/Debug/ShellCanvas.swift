@@ -47,6 +47,19 @@ struct ShellCanvas {
         ctx.draw(image, in: pixels(view, view.bounds))
     }
 
+    // A screen size frame is the whole web view, which may run past the room it shows through, so only the shown part lands.
+    func paint(_ image: CGImage, of page: HushPage) {
+        guard page.screen != nil, let size = page.screenSize, size.width > 0, size.height > 0 else {
+            return paint(image, over: page.hostView)
+        }
+        let shown = page.shownFrame, offset = page.shownOffset
+        let sx = CGFloat(image.width) / size.width, sy = CGFloat(image.height) / size.height
+        let crop = CGRect(x: offset.x * sx, y: offset.y * sy, width: shown.width * sx, height: shown.height * sy).integral
+        guard let part = image.cropping(to: crop) else { return }
+        ctx.draw(part, in: pixels(page.hostView, shown))
+        if let chrome = page.screenChrome { draw(chrome) }
+    }
+
     private func pixels(_ view: NSView, _ rect: NSRect) -> CGRect {
         var rect = view.convert(rect, to: content)
         if content.isFlipped { rect.origin.y = content.bounds.height - rect.maxY }
@@ -187,15 +200,16 @@ extension AppController {
         let swipe = sidebar?.swipeParts
         if swipe != nil { sidebar?.hideSwipe(true) }
         main.shell?.toolbar.loadGlow.pose(flowing: true)
-        let drawn = Result { try ShellCanvas(content, page: pageImage, in: host) }
+        let drawn = Result { try ShellCanvas(content, page: shown.screen == nil ? pageImage : nil, in: host) }
         main.shell?.toolbar.loadGlow.pose(flowing: false)
         if swipe != nil { sidebar?.hideSwipe(false) }
         let canvas = try drawn.get()
+        if shown.screen != nil, let pageImage { canvas.paint(pageImage, of: shown) }
         if let sidebar, let swipe { canvas.paintSwipe(sidebar, swipe) }
         ask?.paintsDim = true
         if claude == nil {
             for pane in main.shownPanes where pane !== main.page && pane.hostView.window != nil && pane.crash == nil && !pane.isHung {
-                if let image = try? await pane.screenshot() { canvas.paint(image, over: pane.hostView) }
+                if let image = try? await pane.screenshot() { canvas.paint(image, of: pane) }
             }
         }
         if let dialog = main.stage?.overlay.dialog, let image = await dialog.snapshot() {

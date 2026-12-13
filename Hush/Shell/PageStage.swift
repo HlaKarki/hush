@@ -287,7 +287,9 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
         guard let host = page?.hostView, let card = cover.slot.superview else { return }
         let frame = host.superview.map { $0.convert(host.frame, to: card) } ?? card.bounds
         if let cover = cover.made, !cover.isHidden { cover.frame = frame }
-        if let pick = pick.made, !pick.isHidden { pick.frame = frame }
+        if let pick = pick.made, !pick.isHidden {
+            pick.frame = page.map { host.convert($0.shownFrame, to: card) } ?? frame
+        }
         var under = frame
         under.size.height -= page?.screenBarHeight ?? 0
         if card.isFlipped { under.origin.y += page?.screenBarHeight ?? 0 }
@@ -311,6 +313,7 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
     func startPick() {
         guard let host = page?.hostView else { return }
         pick.view.start(over: host)
+        page?.onShownMoved = { [weak self] in self?.placeOverPage() }
         placeOverPage()
     }
 

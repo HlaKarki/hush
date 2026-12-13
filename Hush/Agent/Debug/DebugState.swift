@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import HushCore
 
 extension AppController {
@@ -985,7 +986,8 @@ extension AppController {
             context?.draw(image, in: CGRect(x: -(image.width / 2), y: -(image.height / 2), width: image.width, height: image.height))
         }
         return ["width": JSON(image.width), "height": JSON(image.height),
-                "tiff": JSON(TestPasteboard.board.data(forType: .tiff) != nil), "digest": JSON(data.hashValue),
+                "tiff": JSON(TestPasteboard.board.data(forType: .tiff) != nil),
+                "digest": JSON(SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()),
                 "center": .array(pixel.prefix(3).map { JSON(Int($0)) })]
     }
 

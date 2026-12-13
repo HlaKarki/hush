@@ -58,6 +58,16 @@ async function captureWhole() {
   return { image: s.clipboardImage, layer };
 }
 
+// Capture's click on a part of the page, and the image it copies.
+async function captureClick(dx: number, dy: number) {
+  await hush.key("2", "cmd", "shift");
+  let s = await hush.waitFor("the capture bar", s => s.capture?.label === "Click a part or drag an area to capture" && s.capture.focused);
+  const layer = s.capture.frame;
+  await hush.click(layer.x + dx, layer.y + dy);
+  s = await hush.waitFor("the copied toast", s => s.capture === null && s.toast?.text === "Copied capture");
+  return s.clipboardImage;
+}
+
 let loadId: number;
 const sameLoad = async () => expect(await hush.page().evaluate(() => (window as any).loadId)).toBe(loadId);
 
@@ -311,6 +321,14 @@ test("Capture with the frame scrolled at 100% still gives the picked width", asy
   await keep("screen-scrolled-100", "scrolled-100");
 });
 
+test("a click that boxes a part as wide as the frame, with the frame scrolled at 100%, gives the picked width", async () => {
+  const before = await shown();
+  const image = await captureClick(300, 20);
+  expect(Math.abs(image.width - 1440 * density)).toBeLessThanOrEqual(density);
+  expect(Math.abs(image.height - 340 * density)).toBeLessThanOrEqual(density);
+  expect(await shown()).toEqual(before);
+});
+
 test("the find bar opens below the size bar", async () => {
   await hush.key("f", "cmd");
   const s = await hush.waitFor("the find bar", s => s.find?.shown);
@@ -350,6 +368,19 @@ test("in the narrowest split pane every shown control sits inside the pane, and 
   expect(inside((await active()).entry.screen.shown, pane)).toBe(true);
   await keep("screen-narrow-split", "narrow-split");
   await hush.key("escape");
+});
+
+test("a sidebar toggle refits the pane's bar and frame inside the pane", async () => {
+  const focused = (s: any) => s.panes.find((p: any) => p.focused).frame;
+  const first = focused(await hush.state());
+  for (const resized of [(w: number) => w !== first.w, (w: number) => w === first.w]) {
+    await hush.key("s", "cmd");
+    await hush.waitFor("the pane to resize", s => resized(focused(s).w));
+    await Bun.sleep(settle);
+    const now = await hush.state();
+    expect(inside(now.screenBar.frame, focused(now))).toBe(true);
+    expect(inside((await active()).entry.screen.shown, focused(now))).toBe(true);
+  }
 });
 
 test("Done restores the full frame and the site's zoom, and a relaunch brings the tab back with no mode", async () => {

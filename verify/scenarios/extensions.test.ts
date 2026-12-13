@@ -9,7 +9,7 @@ import { center, row } from "../lib/sidebar";
 
 // S33 extensions: an extension's icon shows under the address field, its popup opens under the icon and closes the
 // way Chrome's does, Unpin moves it into the puzzle menu, an optional permission asks on the shown tab, and removing
-// it asks the user first. Its key opens its popup once Hush's menu and the page pass the key on. An Add or Remove ask has an All Spaces switch, and a shared extension reaches each Space when
+// it asks the user first. Its key opens its popup once Hush's menu and the page pass the key on. An Add ask has an All Spaces switch, a Remove always leaves every Space, and a shared extension reaches each Space when
 // the user shares it or when the Space's profile loads. The Web Store's Add button
 // needs the network, so the fixture goes in unpacked. The extension
 // reaches a desktop app's helper through the manifest the app left in Chrome's folder.
@@ -115,6 +115,8 @@ const list = (verb: string) => manager.evaluate(([verb, id]) =>
   (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb, id }), [verb, id]);
 // The uninstall call waits for the user's answer, so a test doesn't wait on it.
 const remove = () => void list("remove");
+const post = (body: Record<string, unknown>) => manager.evaluate(body =>
+  (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage(body), body);
 const granted = (): Promise<string[]> => list("permissions");
 // WebKit knows no bookmarks or topSites permission, so the popup's c key and the pop-up window ask for ones it has.
 const optional = {
@@ -122,7 +124,13 @@ const optional = {
   window: "webNavigation", windowLine: "Read your browsing history",
 };
 const askToAdd = () => hush.call("debug.extensionAsk", { path: folder, name: "Hush Verify" });
-const shares = () => JSON.parse(readFileSync(join(hush.dir, "extensions.json"), "utf8"));
+// The file always carries `developer` and each extension's `later`, so the checks read only the ones off their defaults.
+const shares = () => {
+  const file = JSON.parse(readFileSync(join(hush.dir, "extensions.json"), "utf8"));
+  if (file.developer === false) delete file.developer;
+  for (const one of file.shared) if (one.later === true) delete one.later;
+  return file;
+};
 const until = async (what: string, test: () => boolean | Promise<boolean>) => {
   for (let i = 0; i < 80; i++) {
     if (await test()) return;
@@ -236,8 +244,7 @@ test("Manage opens its page, Unpin moves it into the puzzle menu, and the puzzle
   const unpinned = await hush.waitFor("the icon in the puzzle menu", s => action(s)?.pinned === null && s.extensions.more);
   expect(action(unpinned).shown).toBe(false);
   const items = await hush.call("debug.menu", { x: center(unpinned.extensions.more)[0], y: center(unpinned.extensions.more)[1], title: "Hush Verify Action" });
-  // Hush loaded this one from a folder it knows, so the menu can share it with the other Spaces.
-  expect(items.items).toEqual(["Hush Verify Action", "", "All Spaces", "Manage Extensions"]);
+  expect(items.items).toEqual(["Hush Verify Action", "", "Manage Extensions"]);
   // The popup's size comes after its first frame, so the wait takes the placed one.
   const opened = await hush.waitFor("the popup", s => s.extensions.popup?.id === id && s.extensions.popup.focused && s.extensions.popup.frame.w === 220);
   expect(opened.extensions.popup.frame.x).toBe(unpinned.extensions.more.x + unpinned.extensions.more.w - 220);
@@ -604,8 +611,7 @@ test("removing it asks first, Cancel keeps it and Remove takes the row away", as
   await hush.waitFor("chrome://extensions in front", s => s.page?.url?.includes("://extensions"));
   remove();
   const asked = await hush.waitFor("the remove prompt", s => s.permission !== null);
-  expect(asked.permission).toMatchObject({ title: "Remove “Hush Verify”?", lines: [], buttons: ["Cancel", "Remove"] });
-  // Only this Space has it, so the ask has no All Spaces switch.
+  expect(asked.permission).toMatchObject({ title: "Remove “Hush Verify”?", lines: ["It leaves every Space.", "Its data is deleted."], buttons: ["Cancel", "Remove"] });
   expect(asked.permission.everywhere).toBeNull();
   // No click in the page led to this ask, and the click on the sidebar row doesn't count, so it takes the top left.
   const card = asked.sidebar.card;
@@ -662,28 +668,98 @@ test("an Add ask has All Spaces off, and with it on each Space gets the extensio
   expect(hush.log()).toContain("extension added in all Spaces: Hush Verify");
 });
 
-test("the icon's menu takes it out of the other Spaces, and the puzzle menu shares it again", async () => {
+test("the icon's menu has no All Spaces item, pin puts the icon back, and detail names each Space with its switch", async () => {
   const icon = center(action(await hush.state()).frame);
-  const taken = await hush.menu(...icon, "Remove from Other Spaces");
-  expect(taken.items).toEqual(["Unpin", "Remove from Other Spaces", "Manage Extension"]);
-  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Verify from other Spaces");
-  await spaceHas("campus", false);
-  await spaceHas("office", false);
-  expect(await has("general")).toBe(true);
-  // Personal hasn't loaded, so its removal waits in the file until it does.
-  expect(shares()).toEqual({ removals: { [id]: ["personal"] }, shared: [] });
-  expect(await has("personal")).toBe(false);
-  await until("the removal to leave the file", () => Object.keys(shares().removals).length === 0);
+  const menu = await hush.menu(...icon, "Unpin");
+  expect(menu.items).toEqual(["Unpin", "Manage Extension"]);
+  await hush.waitFor("the icon in the puzzle menu", s => action(s)?.pinned === null && s.extensions.more);
+  expect(await post({ verb: "pin", id, on: true })).toEqual({ ok: true });
+  await hush.waitFor("the icon back in the row", s => action(s)?.shown === true);
 
-  const unshared = await hush.menu(...icon, "Unpin");
-  expect(unshared.items).toEqual(["Unpin", "Add to All Spaces", "Manage Extension"]);
-  const more = center((await hush.waitFor("the puzzle button", s => s.extensions.more)).extensions.more);
-  const again = await hush.menu(...more, "All Spaces > Add “Hush Verify Action” to All Spaces");
-  expect(again.items).toEqual(["Add “Hush Verify Action” to All Spaces"]);
-  await hush.waitFor("the toast", s => s.toast.text === "Added Hush Verify to all Spaces");
-  await spaceHas("campus", true);
+  // Personal's profile loads for this read, and its load installs what the user shares.
   await spaceHas("personal", true);
-  expect(shares().shared).toEqual([{ id, name: "Hush Verify", path: folder, except: [] }]);
+  const detail = await post({ verb: "detail", id });
+  expect(detail).toMatchObject({ ok: true, later: true });
+  expect(detail.spaces.map((line: any) => [line.space, line.on, line.can])).toEqual([["general", true, true], ["campus", true, true], ["office", true, true], ["personal", true, true]]);
+});
+
+test("Off closes the popup and takes the button away, and On brings both back", async () => {
+  const icon = center(action(await hush.state()).frame);
+  await openPopup(() => hush.click(...icon));
+  expect(await post({ verb: "toggle", id, on: false })).toEqual({ ok: true });
+  const off = await hush.waitFor("the popup closed and the button gone", s => s.extensions.popup === null && !action(s));
+  expect(off.extensions.bar).toBeNull();
+  expect((await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === id)).toMatchObject({ enabled: false, running: null });
+  expect((await post({ verb: "list" })).rows.find((row: any) => row.id === id)).toMatchObject({ on: false, update: null });
+  expect(hush.log()).toContain(`extension off: ${id}`);
+  expect(await post({ verb: "toggle", id, on: true })).toEqual({ ok: true });
+  await hush.waitFor("the button back", s => action(s)?.shown === true);
+  expect((await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === id)).toMatchObject({ enabled: true });
+  expect(shares().shared).toMatchObject([{ id, except: [] }]);
+});
+
+test("an extension's own page in a tab closes when it goes off, and its stored value is still there when it comes back", async () => {
+  const kept = join(runDir, "kept-extension");
+  mkdirSync(kept, { recursive: true });
+  writeFileSync(join(kept, "manifest.json"), JSON.stringify({
+    manifest_version: 3, name: "Hush Kept", version: "1.0", permissions: ["storage"],
+    action: { default_title: "Hush Kept" }, background: { service_worker: "background.js" },
+  }));
+  writeFileSync(join(kept, "background.js"), "\n");
+  writeFileSync(join(kept, "page.html"), "<!doctype html><title>Kept Page</title><p>kept</p>\n");
+  expect((await hush.call("debug.extension", { path: kept })).ok).toBe(true);
+  const made = (await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.name === "Hush Kept").id as string;
+
+  await hush.newTab(`chrome-extension://${made}/page.html`);
+  const own = await hush.waitForPage("its own page", p => p.url() === `chrome-extension://${made}/page.html`);
+  await own.evaluate(() => (globalThis as any).chrome.storage.local.set({ kept: "yes" }));
+  const tabs = (s: any) => s.tabs.general.open.filter((t: any) => t.url?.startsWith(`chrome-extension://${made}/`));
+  await hush.waitFor("its page in a tab", s => tabs(s).length === 1);
+
+  await listInFront();
+  expect(await post({ verb: "toggle", id: made, on: false })).toEqual({ ok: true });
+  const gone = await hush.waitFor("its page closed", s => tabs(s).length === 0);
+  expect(gone.extensions.actions.some((a: any) => a.id === made)).toBe(false);
+  expect(await post({ verb: "toggle", id: made, on: true })).toEqual({ ok: true });
+  await hush.waitFor("its button back", s => s.extensions.actions.some((a: any) => a.id === made));
+
+  const started = await hush.call("task.start", { name: "kept", space: "general", allow: ["*"] });
+  const reader = await hush.pageFor(started.targetIDs[0]);
+  await reader.goto(`chrome-extension://${made}/page.html`);
+  expect(await reader.evaluate(() => (globalThis as any).chrome.storage.local.get("kept"))).toEqual({ kept: "yes" });
+  await hush.call("task.end", { name: "kept" });
+
+  await listInFront();
+  void post({ verb: "remove", id: made });
+  const asked = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Kept”?");
+  await hush.click(...center(asked.permission.allow));
+  await hush.waitFor("the row gone", s => !s.extensions.actions.some((a: any) => a.id === made) && s.permission === null);
+});
+
+test("a Space made later gets a shared extension only while Later is on, and a Space's switch installs it there or stops it", async () => {
+  expect((await post({ verb: "detail", id })).later).toBe(true);
+  await hush.call("space.create", { name: "Fresh", from: "new" });
+  await spaceHas("fresh", true);
+
+  expect(await post({ verb: "later", id, on: false })).toEqual({ ok: true });
+  expect((await post({ verb: "detail", id })).later).toBe(false);
+  await hush.call("space.create", { name: "Plain", from: "new" });
+  await spaceHas("plain", false);
+  const lineOf = async (space: string) => (await post({ verb: "detail", id })).spaces.find((line: any) => line.space === space);
+  expect(await lineOf("plain")).toMatchObject({ names: ["Plain"], on: false, can: true });
+
+  expect(await post({ verb: "group", id, space: "plain", on: true })).toEqual({ ok: true });
+  await spaceHas("plain", true);
+  expect(await lineOf("plain")).toMatchObject({ on: true });
+  expect(await post({ verb: "group", id, space: "plain", on: false })).toEqual({ ok: true });
+  expect((await hush.call("debug.extensions", { space: "plain" })).list.find((e: any) => e.id === id)).toMatchObject({ enabled: false, running: null });
+  expect(await lineOf("plain")).toMatchObject({ on: false });
+  expect(await lineOf("fresh")).toMatchObject({ on: true });
+
+  expect(await post({ verb: "later", id, on: true })).toEqual({ ok: true });
+  expect((await post({ verb: "detail", id })).later).toBe(true);
+  expect((await post({ verb: "group", id, space: "office", on: false })).ok).toBe(true);
+  expect(await post({ verb: "group", id: "a".repeat(32), space: "plain", on: true })).toMatchObject({ ok: false });
 });
 
 test("each Space's profile keeps its own grants, so a grant in one never reaches a profile with none saved", async () => {
@@ -709,39 +785,28 @@ test("each Space's profile keeps its own grants, so a grant in one never reaches
   expect([await holds("general"), await holds("campus")]).toEqual([true, false]);
 });
 
-test("removing a shared extension asks about all Spaces: off leaves the others, and on takes it from each", async () => {
+test("Remove asks with no switch, and it takes the extension and its data out of every Space, including one that loads later", async () => {
   await until("General's and Campus's data on the disk", () => existsSync(dataOf("general")) && existsSync(dataOf("campus")));
   remove();
   const asked = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Verify”?");
-  expect(asked.permission.everywhere).toMatchObject({ on: false });
+  expect(asked.permission.everywhere).toBeNull();
+  expect(asked.permission.lines).toEqual(["It leaves every Space.", "Its data is deleted."]);
   await hush.capture("extension-remove-shared");
   await hush.click(...center(asked.permission.allow));
-  await hush.waitFor("the row gone", s => s.extensions.actions.length === 0 && s.permission === null);
-  await until("General to be excepted", () => shares().shared[0]?.except.join() === "general");
-  await Bun.sleep(500);
-  expect(await has("campus")).toBe(true);
-  expect(await has("general")).toBe(false);
-  await until("General's data gone", () => !existsSync(dataOf("general")));
-  expect(existsSync(dataOf("campus"))).toBe(true);
-
-  // Adding it here again ends General's exception, with the switch left off.
-  await askToAdd();
-  const add = await hush.waitFor("the add prompt", s => s.permission?.title === "Add “Hush Verify”?");
-  expect(add.permission.everywhere).toMatchObject({ on: false });
-  await hush.click(...center(add.permission.allow));
-  await hush.waitFor("the extension back", s => action(s));
-  await until("the exception to end", () => shares().shared[0]?.except.length === 0);
-
-  remove();
-  const second = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Verify”?");
-  await hush.click(...center(second.permission.everywhere.frame));
-  const on = await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true);
-  await hush.click(...center(on.permission.allow));
-  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Verify from all Spaces" && s.extensions.actions.length === 0);
-  for (const space of ["campus", "office", "personal"]) await spaceHas(space, false);
+  await hush.waitFor("the row gone and the toast", s => s.extensions.actions.length === 0 && s.permission === null && s.toast.text === "Removed Hush Verify");
+  for (const space of ["campus", "fresh", "plain", "office", "personal"]) await spaceHas(space, false);
   await until("every Space's data gone", () => ["general", "campus", "office", "personal"].every(space => !existsSync(dataOf(space))));
+  await until("the removals to leave the file", () => Object.keys(shares().removals).length === 0);
   expect(shares()).toEqual({ removals: {}, shared: [] });
-  expect(hush.log()).toContain("extension removed in all Spaces: Hush Verify");
+
+  // The two Spaces made for the switches go, so the later tests count the Spaces they were written for.
+  for (const [space, name] of [["fresh", "Fresh"], ["plain", "Plain"]]) {
+    const button = (s: any) => s.sidebar.spaces.find((b: any) => b.id === space);
+    await hush.menu(...center(button(await hush.state()).frame), "Delete Space…");
+    await hush.waitFor("the ask", s => s.ask?.title === `Delete ${name}?`);
+    await hush.key("delete", "cmd");
+    await hush.waitFor(`${name} deleted`, s => !button(s) && !s.ask);
+  }
 });
 
 // WebKit wrote uBOL's rules database back into its folder after the removal deleted it, so the test writes one there
@@ -1106,9 +1171,9 @@ test("Add From Web Store takes a link or an id, asks before anything installs, a
   // Remove from every Space takes each copy, and the kept file goes with the last one.
   manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), stored).catch(() => {});
   const leaving = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Stored”?");
-  await hush.click(...center(leaving.permission.everywhere.frame));
-  await hush.click(...center((await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true)).permission.allow));
-  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Stored from all Spaces" && !actionOf(s, stored));
+  expect(leaving.permission.everywhere).toBeNull();
+  await hush.click(...center(leaving.permission.allow));
+  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Stored" && !actionOf(s, stored));
   for (const space of others) await spaceHolds(space, false);
   await copiesAre(before);
   await until("the kept file gone", () => !existsSync(keptFile(stored)));
@@ -1274,7 +1339,7 @@ test("Check for Updates takes a version that asks for nothing new in every Space
     } : null;
   }, upd);
   const granted = async () => (await manager.evaluate(() => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "list" })))
-    .find((e: any) => e.id === upd).permissions;
+    .rows.find((e: any) => e.id === upd).permissions;
   let marks = 0;
   const marked = async (want: string) => {
     const tag = `?mark=${++marks}`;
@@ -1462,9 +1527,9 @@ test("a launch a day after the last check takes a new version with no toast, and
   await listInFront();
   manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), upd).catch(() => {});
   const leaving = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Updated”?");
-  await hush.click(...center(leaving.permission.everywhere.frame));
-  await hush.click(...center((await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true)).permission.allow));
-  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Updated from all Spaces" && !actionOf(s, upd));
+  expect(leaving.permission.everywhere).toBeNull();
+  await hush.click(...center(leaving.permission.allow));
+  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Updated" && !actionOf(s, upd));
   for (const space of updateOthers) await spaceHoldsUpdated(space, false);
   await copiesAre(beforeUpdates);
   await until("the kept file gone", () => !existsSync(keptFile(upd)));
@@ -1472,18 +1537,17 @@ test("a launch a day after the last check takes a new version with no toast, and
   expect(readdirSync(join(hush.dir, "extension-files")).sort()).toEqual([id, zipped].sort());
 });
 
-test("after a relaunch All Spaces still installs a packed extension into another Space from the file Hush kept, and the last Remove deletes Hush's copies and that file", async () => {
-  // A relaunch forgets which file each extension came from, so All Spaces finds the kept file by the extension's id.
+test("after a relaunch a Space turned on still gets a packed extension from the file Hush kept, and the last Remove deletes Hush's copies and that file", async () => {
+  // A relaunch forgets which file each extension came from, so turning a Space on finds the kept file by the extension's id.
   await relaunch();
   await hush.waitFor("the extensions back", s => action(s) && actionOf(s, zipped));
   await listInFront();
-  const more = center((await hush.waitFor("the puzzle button", s => s.extensions.more)).extensions.more);
-  await hush.menu(...more, "All Spaces > Add “Hush Verify Action” to All Spaces");
-  await hush.waitFor("the toast", s => s.toast.text === "Added Hush Verify to all Spaces");
+  expect(await post({ verb: "later", id, on: true })).toEqual({ ok: true });
+  expect(await post({ verb: "group", id, space: "campus", on: true })).toEqual({ ok: true });
   const kept = keptFile(id);
-  expect(shares().shared).toEqual([{ id, name: "Hush Verify", path: kept, except: [] }]);
+  expect(shares().shared).toMatchObject([{ id, name: "Hush Verify", path: kept }]);
   expect(readFileSync(kept).equals(readFileSync(join(work, "keyed.zip")))).toBe(true);
-  // Campus's profile loads for this read, and its load installs the kept file into a copy of its own.
+  // The turn on put the kept file into a copy of Campus's own.
   await spaceHas("campus", true);
   await copiesAre([`${id}/2.0`, `${id}/2.0`, `${zipped}/1.2`]);
 
@@ -1496,10 +1560,9 @@ test("after a relaunch All Spaces still installs a packed extension into another
 
   remove();
   const asked = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Verify”?");
-  await hush.click(...center(asked.permission.everywhere.frame));
-  const on = await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true);
-  await hush.click(...center(on.permission.allow));
-  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Verify from all Spaces" && !action(s));
+  expect(asked.permission.everywhere).toBeNull();
+  await hush.click(...center(asked.permission.allow));
+  await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Verify" && !action(s));
   for (const space of ["campus", "office", "personal"]) await spaceHas(space, false);
   await copiesAre([`${zipped}/1.2`]);
   await until("the removals to leave the file", () => Object.keys(shares().removals).length === 0);

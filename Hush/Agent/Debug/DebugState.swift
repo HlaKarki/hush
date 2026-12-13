@@ -985,7 +985,7 @@ extension AppController {
             context?.draw(image, in: CGRect(x: -(image.width / 2), y: -(image.height / 2), width: image.width, height: image.height))
         }
         return ["width": JSON(image.width), "height": JSON(image.height),
-                "tiff": JSON(TestPasteboard.board.data(forType: .tiff) != nil),
+                "tiff": JSON(TestPasteboard.board.data(forType: .tiff) != nil), "digest": JSON(data.hashValue),
                 "center": .array(pixel.prefix(3).map { JSON(Int($0)) })]
     }
 

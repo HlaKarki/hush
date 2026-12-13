@@ -116,7 +116,7 @@ final class PageWebView: WKWebView, HoldsOffFocus {
     }
     // Momentum and a mouse wheel's notches carry no gesture phase, and the gesture's own end always reaches the page so its scroll ends.
     override func scrollWheel(with event: NSEvent) {
-            let ends = event.phase.contains(.ended) || event.phase.contains(.cancelled)
+        let ends = event.phase.contains(.ended) || event.phase.contains(.cancelled)
         guard event.momentumPhase.isEmpty, !event.phase.isEmpty, !ends else { return super.scrollWheel(with: event) }
         let keeps = historySwipe.scroll(deltaY: event.scrollingDeltaY, inverted: event.isDirectionInvertedFromDevice, can: swipeCan)
         trackSwipe()

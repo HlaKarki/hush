@@ -840,6 +840,8 @@ extension HushPage: AgentDriven {
         AgentButtons.install()
         AgentButtons.held = rig.buttons
         defer { AgentButtons.held = nil }
+        (web as? PageWebView)?.reachesAll = true
+        defer { (web as? PageWebView)?.reachesAll = false }
         WebKitSPI.simulateMouseMove.send(web, event)
         return true
     }

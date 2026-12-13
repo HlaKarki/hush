@@ -29,6 +29,8 @@ final class PageWebView: WKWebView, HoldsOffFocus {
     // WebKit drops a move outside the visible rect of the view that holds its window's focus, and a hidden task page's rect
     // is empty, so a driven page answers its bounds while it hides.
     var reachesHidden = false
+    // The size mode clips a frame to its room, so a driven move to a part outside the room reads the whole view.
+    var reachesAll = false
     var agentCalls = 0
     var holdsOffFocus: Bool { agentCalls > 0 }
     // A test instance starts no native drag at all, since one would follow the user's real pointer.
@@ -186,6 +188,7 @@ final class PageWebView: WKWebView, HoldsOffFocus {
 
     override var visibleRect: NSRect {
         let rect = super.visibleRect
+        if reachesAll { return bounds }
         return reachesHidden && rect.isEmpty && isHiddenOrHasHiddenAncestor ? bounds : rect
     }
 }

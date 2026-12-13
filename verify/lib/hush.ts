@@ -389,8 +389,9 @@ export class Hush {
   }
 
   // Reads a main menu submenu, like "View" or "View > Developer", as items, checked and dim, without opening it.
-  mainMenu(title: string) {
-    return this.call("debug.mainMenu", { title });
+  // A window number reads it as that window validates it, 0 being the main window.
+  mainMenu(title: string, window?: number) {
+    return this.call("debug.mainMenu", { title, window });
   }
 
   // A test instance can't open a real menu, so this draws one item's view from the menu at the point into a PNG.

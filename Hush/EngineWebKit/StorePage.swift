@@ -42,7 +42,7 @@ final class StorePage: NSObject, WKScriptMessageHandlerWithReply {
         }
         switch verb {
         case "state":
-            Log.line("store page state: \(id)")
+            if !page.profile.isPrivate { Log.line("store page state: \(id)") }
             replyHandler(HushPage.storeState(page, id)?.body, nil)
         case "add":
             var box: CGRect?
@@ -51,7 +51,7 @@ final class StorePage: NSObject, WKScriptMessageHandlerWithReply {
                 let zoom = page.zoom
                 box = CGRect(x: x * zoom, y: y * zoom, width: width * zoom, height: height * zoom)
             }
-            Log.line("store page add: \(id)")
+            if !page.profile.isPrivate { Log.line("store page add: \(id)") }
             HushPage.storeAddClicked(page, id, box)
             replyHandler(nil, nil)
         default:

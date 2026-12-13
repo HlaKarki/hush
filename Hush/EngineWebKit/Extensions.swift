@@ -914,10 +914,10 @@ extension ProfileExtensions: WKWebExtensionControllerDelegate {
     }
 
     @discardableResult
-    func open(_ url: URL, in browser: HushBrowser, foreground: Bool) -> HushPage {
+    func open(_ url: URL, in browser: HushBrowser, foreground: Bool, opener: HushPage? = nil) -> HushPage {
         let page = browser.makePage()
         page.load(url)
-        browser.onNewPage?(page, foreground, nil, .tab)
+        browser.onNewPage?(page, foreground, opener, .tab)
         return page
     }
 

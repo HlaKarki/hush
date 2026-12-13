@@ -193,9 +193,9 @@ extension ProfileExtensions {
     func openOptions(_ id: String, from page: HushPage) -> Bool {
         guard let options = context(id)?.optionsPageURL else { return false }
         let asked = browser(of: page)
-        Task { @MainActor [self] in
+        Task { @MainActor [self, weak page] in
             guard let target = await home(for: options, of: id, asked: asked) else { return }
-            open(options, in: target, foreground: true)
+            open(options, in: target, foreground: true, opener: target === asked ? page : nil)
         }
         return true
     }

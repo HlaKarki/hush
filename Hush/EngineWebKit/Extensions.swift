@@ -566,11 +566,12 @@ final class ProfileExtensions: NSObject {
 
     private func allows(_ id: String, in browser: HushBrowser) -> Bool { !browser.profile.isPrivate || hasPrivateAccess(id) }
 
-    // An extension's own page isn't a private page, so a private window that asks for one gets it in the Space's main window.
-    private func home(for url: URL, asked: HushBrowser?) async -> HushBrowser? {
+    // An extension's own page isn't a private page, and one with no private access has no tab in a private window, so a private window gets neither and the Space's main window does.
+    func home(for url: URL, of id: String?, asked: HushBrowser?) async -> HushBrowser? {
         let target = asked ?? front
-        guard url.scheme == Self.scheme, let target, target.profile.isPrivate else { return target }
-        return await engine?.mainHome?(target) ?? target
+        let own = url.scheme == Self.scheme
+        guard let target, target.profile.isPrivate, own || !hasPrivateAccess(id) else { return target }
+        return await engine?.mainHome?(target) ?? (own ? target : nil)
     }
 
     // An extension's page and Hush's extension list each load only in a view made for them, so a configuration is marked with what it can show.
@@ -879,7 +880,7 @@ extension ProfileExtensions: WKWebExtensionControllerDelegate {
         }
         guard configuration.windowType == .popup else {
             Task { @MainActor [self] in
-                guard let target = await home(for: url, asked: nil) else { return completionHandler(nil, PageError("no Space is showing")) }
+                guard let target = await home(for: url, of: id(of: context), asked: nil) else { return completionHandler(nil, PageError("no Space is showing")) }
                 for (index, url) in configuration.tabURLs.enumerated() { open(url, in: target, foreground: index == 0) }
                 completionHandler(target, nil)
             }
@@ -897,7 +898,7 @@ extension ProfileExtensions: WKWebExtensionControllerDelegate {
         let asked = (configuration.window as? HushBrowser).flatMap { $0.isPopup ? nil : $0 }
         guard let url = configuration.url else { return completionHandler(nil, PageError("Hush has no page for an empty tab")) }
         Task { @MainActor [self] in
-            guard let target = await home(for: url, asked: asked) else { return completionHandler(nil, PageError("Hush has no page for an empty tab")) }
+            guard let target = await home(for: url, of: id(of: context), asked: asked) else { return completionHandler(nil, PageError("Hush has no page for an empty tab")) }
             completionHandler(open(url, in: target, foreground: configuration.shouldBeActive), nil)
         }
     }
@@ -906,14 +907,14 @@ extension ProfileExtensions: WKWebExtensionControllerDelegate {
                                 completionHandler: @escaping ((any Error)?) -> Void) {
         guard let options = context.optionsPageURL else { return completionHandler(PageError("the extension has no options page")) }
         Task { @MainActor [self] in
-            guard let target = await home(for: options, asked: nil) else { return completionHandler(PageError("no Space is showing")) }
+            guard let target = await home(for: options, of: id(of: context), asked: nil) else { return completionHandler(PageError("no Space is showing")) }
             open(options, in: target, foreground: true)
             completionHandler(nil)
         }
     }
 
     @discardableResult
-    private func open(_ url: URL, in browser: HushBrowser, foreground: Bool) -> HushPage {
+    func open(_ url: URL, in browser: HushBrowser, foreground: Bool) -> HushPage {
         let page = browser.makePage()
         page.load(url)
         browser.onNewPage?(page, foreground, nil, .tab)
@@ -958,7 +959,7 @@ extension ProfileExtensions: WKWebExtensionControllerDelegate {
         let browser = (asked?.id == id ? asked?.browser.value : nil) ?? front
         asked = nil
         closePopup()
-        guard let browser, let show = browser.onPopup else {
+        guard let browser, let show = browser.onPopup, allows(id, in: browser) else {
             action.closePopup()
             return completionHandler(nil)
         }

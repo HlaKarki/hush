@@ -192,7 +192,11 @@ extension ProfileExtensions {
 
     func openOptions(_ id: String, from page: HushPage) -> Bool {
         guard let options = context(id)?.optionsPageURL else { return false }
-        page.openSeparately(options, foreground: true, opening: .tab)
+        let asked = browser(of: page)
+        Task { @MainActor [self] in
+            guard let target = await home(for: options, of: id, asked: asked) else { return }
+            open(options, in: target, foreground: true)
+        }
         return true
     }
 

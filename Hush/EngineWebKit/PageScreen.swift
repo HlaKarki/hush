@@ -5,7 +5,7 @@ import WebKit
 // The shell's size bar, which sits over the page's host and learns each layout, so the engine never names a shell type.
 @MainActor
 protocol PageScreenChrome: NSView {
-    // Both rects are in the host's coordinates: the frame as laid out (it may run past the room), and the room it shows through.
+    // Both rects are in the bar's own coordinates: the frame as laid out (it may run past the room), and the room it shows through.
     func screenLaidOut(_ layout: ScreenLayout, mode: ScreenMode, frame: CGRect, room: CGRect)
 }
 
@@ -13,8 +13,6 @@ protocol PageScreenChrome: NSView {
 final class ScreenArea: NSView {
     var onLayout: (() -> Void)?
     var onScroll: ((CGSize) -> Bool)?
-    var room: (() -> NSRect)?
-    private var watching: NSObjectProtocol?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -25,21 +23,6 @@ final class ScreenArea: NSView {
     required init?(coder: NSCoder) { nil }
 
     override var isFlipped: Bool { true }
-
-    // Autoresizing keeps the margins fixed and shifts the delta from whatever size the host had at first, which can be 0 in a new split pane.
-    override func viewDidMoveToSuperview() {
-        super.viewDidMoveToSuperview()
-        watching.map(NotificationCenter.default.removeObserver)
-        watching = nil
-        guard let host = superview else { return }
-        host.postsFrameChangedNotifications = true
-        watching = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: host, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, let room = self.room?(), self.frame != room else { return }
-                self.frame = room
-            }
-        }
-    }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         super.resizeSubviews(withOldSize: oldSize)
@@ -54,20 +37,40 @@ final class ScreenArea: NSView {
     }
 }
 
+// The attachment view for Web Inspector. It fills the host and holds the area and the bar, so the frames WebKit sets when it docks,
+// undocks and resizes are the ones the mode wants.
+final class ScreenDock: NSView {
+    let area = ScreenArea(frame: .zero)
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        autoresizingMask = [.width, .height]
+        addSubview(area)
+        fitArea()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        super.resizeSubviews(withOldSize: oldSize)
+        fitArea()
+    }
+
+    private func fitArea() {
+        let inset = ScreenFit.margin
+        area.frame = NSRect(x: inset, y: inset, width: max(bounds.width - 2 * inset, 0),
+                            height: max(bounds.height - ScreenFit.barHeight - 2 * inset, 0))
+    }
+}
+
 // The screen size mode lives in memory on the page, never in its saved state, so a relaunch brings the tab back at full size.
 extension HushPage {
     var screenBarHeight: CGFloat { screen == nil ? 0 : ScreenFit.barHeight }
 
-    fileprivate var screenRoom: NSRect {
-        let host = hostView.bounds
-        let inset = ScreenFit.margin
-        return NSRect(x: inset, y: inset, width: max(host.width - 2 * inset, 0), height: max(host.height - ScreenFit.barHeight - 2 * inset, 0))
-    }
-
     // The part of the host that shows the page, in host coordinates.
     var shownFrame: CGRect {
         guard screen != nil, let area = screenArea, let web, web.superview === area else { return hostView.bounds }
-        return area.convert(web.frame, to: hostView).intersection(area.frame)
+        return area.convert(web.frame, to: hostView).intersection(area.convert(area.bounds, to: hostView))
     }
 
     var screenSize: CGSize? { screen == nil ? nil : web?.bounds.size }
@@ -84,13 +87,14 @@ extension HushPage {
         screen = mode
         if mode != nil {
             _ = WebKitSPI.unusedWheel
-            let area = screenArea ?? makeScreenArea()
+            let dock = screenDock ?? makeScreenDock()
+            let area = dock.area
             if let chrome, chrome !== screenChrome {
                 screenChrome?.removeFromSuperview()
                 screenChrome = chrome
-                chrome.frame = hostView.bounds
+                chrome.frame = dock.bounds
                 chrome.autoresizingMask = [.width, .height]
-                hostView.addSubview(chrome, positioned: .above, relativeTo: area)
+                dock.addSubview(chrome, positioned: .above, relativeTo: area)
             }
             if was == nil { screenOffset = .zero }
             if let web, web.superview !== area {
@@ -98,11 +102,8 @@ extension HushPage {
                 web.autoresizingMask = []
             }
             layoutScreen()
+            attachInspector()
         } else {
-            screenChrome?.removeFromSuperview()
-            screenArea?.removeFromSuperview()
-            screenChrome = nil
-            screenArea = nil
             screenLayout = nil
             syncRubberBanding()
             if let web {
@@ -110,9 +111,13 @@ extension HushPage {
                 web.frame = hostView.bounds
                 hostView.addSubview(web)
             }
+            attachInspector()
+            screenDock?.removeFromSuperview()
+            screenChrome = nil
+            screenArea = nil
+            screenDock = nil
             applyZoom()
         }
-        attachInspector()
         applyAgent(reload: true)
         if hadFocus, let web { web.window?.makeFirstResponder(web) }
         onChange?(self)
@@ -128,7 +133,7 @@ extension HushPage {
             attachInspector()
             return
         }
-        let area = screenArea ?? makeScreenArea()
+        let area = (screenDock ?? makeScreenDock()).area
         view.autoresizingMask = []
         area.addSubview(view)
         screenRubber = nil
@@ -137,14 +142,15 @@ extension HushPage {
         attachInspector()
     }
 
-    private func makeScreenArea() -> ScreenArea {
-        let area = ScreenArea(frame: screenRoom)
-        area.room = { [weak self] in self?.screenRoom ?? .zero }
+    private func makeScreenDock() -> ScreenDock {
+        let dock = ScreenDock(frame: hostView.bounds)
+        let area = dock.area
         area.onLayout = { [weak self] in self?.layoutScreen() }
         area.onScroll = { [weak self] move in self?.scrollScreen(by: move) ?? false }
-        hostView.addSubview(area)
+        hostView.addSubview(dock)
+        screenDock = dock
         screenArea = area
-        return area
+        return dock
     }
 
     // An empty room keeps the last layout, so a view that hasn't been sized yet doesn't collapse the frame.
@@ -168,10 +174,10 @@ extension HushPage {
     }
 
     // The bounce at a pinned edge would use up the gesture the frame needs, so it is off while the frame scrolls and back as it was after.
-    // WebKit docks the inspector by shrinking the attachment view, so in the mode that is the area and not the host the chrome shares.
+    // WebKit resizes the attachment view to its superview's full width, so the mode hands it a view that fills the host.
     func attachInspector() {
         guard let web else { return }
-        WebKitSPI.setInspectorAttachmentView.send(web, screen == nil ? nil : screenArea)
+        WebKitSPI.setInspectorAttachmentView.send(web, screen == nil ? nil : screenDock)
     }
 
     private func syncRubberBanding() {
@@ -236,8 +242,8 @@ extension HushPage {
     }
 
     private func tellChrome() {
-        guard let mode = screen, let layout = screenLayout, let area = screenArea, let chrome = screenChrome else { return }
-        let frame = area.convert(layout.frame.offsetBy(dx: -screenOffset.x, dy: -screenOffset.y), to: hostView)
+        guard let mode = screen, let layout = screenLayout, let area = screenArea, let dock = screenDock, let chrome = screenChrome else { return }
+        let frame = area.convert(layout.frame.offsetBy(dx: -screenOffset.x, dy: -screenOffset.y), to: dock)
         chrome.screenLaidOut(layout, mode: mode, frame: frame, room: area.frame)
         onShownMoved?()
     }

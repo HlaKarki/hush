@@ -53,6 +53,7 @@ final class HushPage: NSObject {
     var screenLayout: ScreenLayout?
     var screenChrome: PageScreenChrome?
     var screenArea: ScreenArea?
+    var screenDock: ScreenDock?
     var screenOffset = CGPoint.zero
     var screenRubber: UInt?
     var onShownMoved: (() -> Void)?

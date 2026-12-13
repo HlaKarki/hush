@@ -167,6 +167,8 @@ extension BrowserWindow {
             return
         }
         guard let pane = shownPanes.first(where: { view.isDescendant(of: $0.hostView) }) else { return }
+        // The size bar sits in the page's host but is the user's tool, so a click or key there leaves a lent tab lent.
+        if let chrome = pane.screenChrome, view.isDescendant(of: chrome) { return }
         if event.type == .leftMouseDown { pageClick = (pane, event.locationInWindow, ProcessInfo.processInfo.systemUptime) }
         // Space and the arrow keys scroll a page, so only a character that draws counts as text.
         if event.type == .keyDown, let scalar = event.characters?.unicodeScalars.first, scalar.value > 0x20, scalar.value != 0x7F,

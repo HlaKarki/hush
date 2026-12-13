@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright";
 import { chromeID, crx2, crx3, packKey, zipFolder } from "../lib/crx";
@@ -1061,7 +1061,7 @@ test("Install From File on the list asks for a file and installs it with a toast
 
   await pick(join(work, "old.crx"));
   await until("the note", async () => await note() !== "");
-  expect(await note()).toBe("No extension was installed. That file uses the old CRX2 format.");
+  expect(await note()).toBe("That file uses the old CRX2 format. Nothing was added.");
   expect((await hush.state()).toast.text).not.toContain("CRX2");
   await lookBoth("extension-file-refused");
   await copiesAre([`${id}/2.0`, `${zipped}/1.2`]);
@@ -1166,7 +1166,7 @@ test("Add From Web Store takes a link or an id, asks before anything installs, a
   const toast = (await hush.state()).toast.text;
   const refused = async (text: string, said: string) => {
     await send(text);
-    await until(`the note ${said}`, async () => await note() === `No extension was installed. ${said}.` && !(await field()).off);
+    await until(`the note ${said}`, async () => await note() === `${said}. Nothing was added.` && !(await field()).off);
     expect(await field()).toMatchObject({ shown: true, focused: true, text });
     const s = await hush.state();
     expect(s.permission).toBeNull();
@@ -1186,7 +1186,7 @@ test("Add From Web Store takes a link or an id, asks before anything installs, a
   await hush.key("l", "cmd", "shift");
   await hush.waitFor("the lend", s => s.lends.length === 1);
   await send(stored);
-  await until("the lent tab's note", async () => await note() === "No extension was installed. A tab lent to Claude adds no extensions.");
+  await until("the lent tab's note", async () => await note() === "A tab lent to Claude adds no extensions. Nothing was added.");
   expect((await hush.state()).permission).toBeNull();
   await hush.key("l", "cmd", "shift");
   await hush.waitFor("the lend over", s => s.lends.length === 0);
@@ -1559,12 +1559,73 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   await until("the version declined", () => updateState().declined?.[linked] === "5.1" && updateState().waiting[linked] === undefined);
   await until("the card gone", async () => (await buttons()).length === 0);
   expect(((await post({ verb: "list" })).rows.find((e: any) => e.id === linked)).update).toBeNull();
+  expect(updateState().waiting).not.toHaveProperty(linked);
+  expect(updateState().added ?? {}).not.toHaveProperty(linked);
+  await toList();
+  await statusIs(/^\d+ in General\. All up to date/);
   const [checks, downloads] = [updateAsks.length, storeAsks.length];
   await check();
   await until("the next check", () => updateAsks.length === checks + 1);
   await statusIs(/^\d+ in General\. All up to date, checked today at /);
   expect(storeAsks).toHaveLength(downloads);
   expect(updateState()).toMatchObject({ waiting: {}, declined: { [linked]: "5.1" } });
+  expect(updateState().added ?? {}).not.toHaveProperty(linked);
+
+  // A newer version that asks for more waits again, and the page says what it adds above Keep This Version and Update.
+  const v52 = file("linked-5.2.crx", crx3(readFileSync(zipFolder(folder, work, "linked-5.2", { manifest: m => {
+    m.name = "Hush Linked";
+    m.version = "5.2";
+    m.action.default_title = "Hush Linked Action";
+    m.update_url = "https://clients2.google.com/service/update2/crx";
+    m.permissions = ["nativeMessaging", "tabs", "webNavigation", "history"];
+  } })), linkedKey));
+  storeVersions.set(linked, "5.2");
+  storeAnswers.set(linked, { file: v52 });
+  await check();
+  await until("5.2 waiting", () => updateState().waiting[linked] === "5.2");
+  const adds: string[] = updateState().added[linked];
+  expect(adds.length).toBeGreaterThan(0);
+  expect(updateState().declined[linked]).toBe("5.1");
+  await statusIs(/^\d+ in General\. 1 update waits for you\.$/);
+  expect(((await post({ verb: "list" })).rows.find((e: any) => e.id === linked)).update).toBe("5.2");
+  await toDetail(linked);
+  await until("the update card", async () => (await buttons()).join() === "Keep This Version,Update");
+  const said = () => manager.evaluate(() => [...document.querySelectorAll(".card small.add")].map(small => small.textContent));
+  expect(await said()).toEqual(adds);
+  await hush.capture("extension-detail-waiting");
+  await press(manager, `[data-update="${linked}"]`);
+  const ask52 = await hush.waitFor("the update prompt", s => s.permission?.title === "Update “Hush Linked”?");
+  expect(ask52.permission.lines).toEqual(adds);
+  await hush.click(...center(ask52.permission.allow));
+  await hush.waitFor("the update's toast", s => s.toast.shown && s.toast.text === "Updated Hush Linked to 5.2");
+  await until("the state clear of the version", () => ["waiting", "added", "declined"].every(key => !(linked in (updateState()[key] ?? {}))));
+  expect(updateState()).toMatchObject({ kept: { [linked]: "5.2" }, approved: { [linked]: "5.2" } });
+  await until("the card gone", async () => (await buttons()).length === 0);
+
+  // An extension that is off takes no update, so the check leaves it out, and it takes the update once it is on.
+  const v53 = file("linked-5.3.crx", crx3(readFileSync(zipFolder(folder, work, "linked-5.3", { manifest: m => {
+    m.name = "Hush Linked";
+    m.version = "5.3";
+    m.action.default_title = "Hush Linked Action";
+    m.update_url = "https://clients2.google.com/service/update2/crx";
+    m.permissions = ["nativeMessaging", "tabs", "webNavigation", "history"];
+  } })), linkedKey));
+  storeVersions.set(linked, "5.3");
+  storeAnswers.set(linked, { file: v53 });
+  const heldOff = storeAsks.length;
+  await post({ verb: "toggle", id: linked, on: false });
+  await until("the extension off", async () => (await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === linked)?.enabled === false);
+  const asksOff = updateAsks.length;
+  await check();
+  await until("the check while off", () => updateAsks.length === asksOff + 1);
+  expect(updateAsks[asksOff].asked.some(x => x.includes(linked))).toBe(false);
+  expect(storeAsks).toHaveLength(heldOff);
+  expect(((await post({ verb: "list" })).rows.find((e: any) => e.id === linked)).version).toBe("5.2");
+  await post({ verb: "toggle", id: linked, on: true });
+  await until("the extension on", async () => (await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === linked)?.enabled === true);
+  await check();
+  await hush.waitFor("the update's toast", s => s.toast.shown && s.toast.text === "Updated Hush Linked to 5.3");
+  expect(((await post({ verb: "list" })).rows.find((e: any) => e.id === linked)).version).toBe("5.3");
 
   manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), linked).catch(() => {});
   await hush.click(...center((await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Linked”?")).permission.allow));
@@ -1725,7 +1786,7 @@ test("the empty page offers two extensions and the Web Store, and an Add the sto
   const said = () => manager.evaluate(() => document.querySelector(".empty .said")?.textContent ?? "");
   const asks = storeAsks.length;
   await press(manager, keyed(`add:${ublock}`));
-  await until("the offer's note", async () => await said() === "No extension was installed. The Chrome Web Store has no extension with that ID.");
+  await until("the offer's note", async () => await said() === "The Chrome Web Store has no extension with that ID. Nothing was added.");
   expect(storeAsks).toHaveLength(asks + 1);
   expect(storeAsks[asks].query.get("x")).toBe(`id=${ublock}&uc`);
   expect(await noteOf()).toBe("");
@@ -1860,6 +1921,19 @@ test("a row's switch, a click on its row, each Space's line, Later and the toolb
   await press(manager, keyed("later"));
   await until("Later off", async () => later() === false && !(await switched("later")));
 
+  // A folder that is gone can't give a Space the extension, so the Space's line says where to add it from.
+  const moved = `${own}-moved`;
+  renameSync(own, moved);
+  await press(manager, keyed("group:office"));
+  const lineNote = () => manager.evaluate(selector => document.querySelector(selector)?.closest(".ln")?.querySelector(".said")?.textContent ?? "", keyed("group:office"));
+  await until("the Space's refusal", async () => (await lineNote()) === "Add it in that Space from its folder.").catch(async error => {
+    renameSync(moved, own);
+    throw new Error(`${error.message}, the line says "${await lineNote()}"`);
+  });
+  renameSync(moved, own);
+  expect(await mine("office")).toBeUndefined();
+  expect(await switched("group:office")).toBe(false);
+
   // The toolbar switch moves the icon into the puzzle menu and back.
   const pinned = async () => actionOf(await hush.state(), loaded)?.pinned;
   expect(await switched("pin")).toBe(true);
@@ -1901,6 +1975,19 @@ test("Developer options shows each id and Reload reads the folder again", async 
   await press(manager, keyed("reload"));
   await until("the old name back", async () => await manager.evaluate(() => document.querySelector("h1")?.textContent) === "Loaded Here");
   await hush.waitFor("its icon", s => actionOf(s, loaded)?.shown);
+
+  // Reload is for an extension that is on, so an off one shows no button and the verb answers why it did nothing.
+  const reloadShown = () => manager.evaluate(() => document.querySelector('[data-key="reload"]') !== null);
+  const enabled = async () => (await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === loaded)?.enabled;
+  expect(await reloadShown()).toBe(true);
+  await press(manager, keyed(`toggle:${loaded}`));
+  await until("the extension off", async () => (await enabled()) === false);
+  await until("Reload gone", async () => !(await reloadShown()));
+  expect(await post({ verb: "reload", id: loaded })).toEqual({ ok: false, note: "Turn it on to reload it." });
+  expect(await enabled()).toBe(false);
+  await press(manager, keyed(`toggle:${loaded}`));
+  await until("the extension on", async () => (await enabled()) === true);
+  await until("Reload back", reloadShown);
   await developer(false);
 });
 

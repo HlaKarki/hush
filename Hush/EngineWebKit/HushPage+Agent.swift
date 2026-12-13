@@ -777,9 +777,9 @@ extension HushPage: AgentDriven {
 
     // MARK: Input
 
-    // Points come in CSS pixels from the view's top left, the frame a page's getBoundingClientRect uses at zoom 1.
+    // Points come in CSS pixels from the view's top left, the frame a page's getBoundingClientRect uses, and a CSS pixel is `zoom` view points.
     private func windowPoint(_ args: [String: JSON], in web: WKWebView) -> NSPoint {
-        let x = args["x"]?.number ?? 0, y = args["y"]?.number ?? 0
+        let x = (args["x"]?.number ?? 0) * zoom, y = (args["y"]?.number ?? 0) * zoom
         let point = web.isFlipped ? NSPoint(x: x, y: y) : NSPoint(x: x, y: web.bounds.height - y)
         return web.convert(point, to: nil)
     }
@@ -994,7 +994,7 @@ extension HushPage: AgentDriven {
         let web = try liveView
         let conf = WKSnapshotConfiguration()
         if let rect = args["rect"]?.array?.compactMap(\.number), rect.count == 4 {
-            conf.rect = CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])
+            conf.rect = CGRect(x: rect[0] * zoom, y: rect[1] * zoom, width: rect[2] * zoom, height: rect[3] * zoom)
         }
         let scale = web.window?.backingScaleFactor ?? 2
         // snapshotWidth is in points and the picture comes at the window's scale, so a pixel width is divided by it.

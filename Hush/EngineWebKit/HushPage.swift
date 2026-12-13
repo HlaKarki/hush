@@ -638,7 +638,8 @@ final class HushPage: NSObject {
     // A test can't move the user's pointer, so it hands a page point here as the mouse move the web view would get.
     func movePointer(to point: CGPoint) async throws {
         guard let web, let window = web.window else { throw PageError("the page shows in no window") }
-        let inView = NSPoint(x: point.x * zoomFactor, y: web.isFlipped ? point.y * zoomFactor : web.bounds.height - point.y * zoomFactor)
+        let scale = CGFloat(zoom)
+        let inView = NSPoint(x: point.x * scale, y: web.isFlipped ? point.y * scale : web.bounds.height - point.y * scale)
         guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: web.convert(inView, to: nil), modifierFlags: [],
                                              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                              context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else {

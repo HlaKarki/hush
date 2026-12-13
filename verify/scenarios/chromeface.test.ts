@@ -976,7 +976,7 @@ test("a classic worker that declares chrome in its own file keeps WebKit's chrom
   await hush.call("task.end", { name: "declares" });
 });
 
-test("a module worker never sees the face's wake in its list or its listener, and it adds, reads and removes a rule", async () => {
+test("a module worker never sees the face's wake in its list or its listener, it adds, reads and removes a rule, and its page lists only what it asked for, on and off", async () => {
   const module = packKey();
   storeAnswers.set(module.id, pack("module", module, m => {
     m.name = "Hush Face Module";
@@ -999,6 +999,12 @@ test("a module worker never sees the face's wake in its list or its listener, an
   // A module worker reads WebKit's own rules namespace, so the face's read sits there in place of WebKit's.
   expect([await on("pairAdd", [1]), await on("pairRemove", [1, 0])]).toEqual([[1], []]);
   await hush.call("task.end", { name: "module" });
+  const post = (body: Record<string, unknown>) => manager.evaluate(body => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage(body), body) as Promise<any>;
+  const lines = async () => ((await post({ verb: "detail", id: module.id })).lines as string[]).filter(line => /notifications|native/.test(line));
+  expect(await lines()).toEqual(["Display notifications"]);
+  expect(await post({ verb: "toggle", id: module.id, on: false })).toEqual({ ok: true });
+  expect(await lines()).toEqual(["Display notifications"]);
+  expect(await post({ verb: "toggle", id: module.id, on: true })).toEqual({ ok: true });
 });
 
 // An unload closes the extension's tabs as their own window.close() would, so a Space it empties shows its empty card.

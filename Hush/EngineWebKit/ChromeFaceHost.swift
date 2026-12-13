@@ -153,6 +153,14 @@ final class ChromeFaceHost {
 
     func hidden(in id: String) -> Set<String> { faces[id]?.permissions.hidden ?? [] }
 
+    // An off extension has no face loaded, so what the face added comes from the shipped manifest it kept, once the mark names it.
+    func added(in id: String, at path: String, mark: ChromeFace.Mark?) -> Set<String> {
+        if let face = faces[id] { return face.permissions.added }
+        let kept = URL(fileURLWithPath: path, isDirectory: true).appending(path: ChromeFace.folder).appending(path: "manifest.json")
+        guard let mark, let shipped = try? Data(contentsOf: kept), mark.names(shipped) else { return [] }
+        return FacePermissions(original: shipped, revealed: []).added
+    }
+
     // The face adds native messaging to every faced manifest, so a faced build reaches a Mac app only when it asked, and WebKit gates the rest.
     func reaches(native name: String, from id: String) -> Bool { faces[id]?.permissions.reaches(native: name) ?? true }
 

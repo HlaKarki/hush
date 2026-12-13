@@ -232,10 +232,11 @@ final class ProfileExtensions: NSObject {
 
     func isPinned(_ id: String) -> Bool { records.first { $0.id == id }?.pinned == true }
 
-    // What the add ask listed, read from the extension's manifest again.
+    // What the add ask listed, read from the extension's manifest again, less what the face asked for itself.
     func capabilities(of id: String) -> [String] {
-        guard let made = parsedExtension(id) else { return [] }
-        return Self.lines(sites: made.allRequestedMatchPatterns, permissions: made.requestedPermissions)
+        guard let made = parsedExtension(id), let record = records.first(where: { $0.id == id }) else { return [] }
+        let added = face.added(in: id, at: record.path, mark: record.face)
+        return Self.lines(sites: made.allRequestedMatchPatterns, permissions: made.requestedPermissions.filter { !added.contains($0.rawValue) })
     }
 
     // The key the extension gave its action, drawn the way the menu bar draws one.

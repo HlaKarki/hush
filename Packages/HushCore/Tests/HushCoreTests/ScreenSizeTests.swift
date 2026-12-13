@@ -108,7 +108,6 @@ import HushCore
         #expect(Self.phone.rotated.rotated == Self.phone)
     }
 
-    // The pointer's move is in the frame's flipped coordinates, where down is positive and the bottom edge grows going down.
     @Test func dragScalesByZoom() {
         let move = CGSize(width: 50, height: -20)
         #expect(ScreenFit.dragged(Self.phone, edge: .right, by: move, zoom: 0.5) == ScreenSize(width: 490, height: 844))

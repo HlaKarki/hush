@@ -29,7 +29,7 @@ public struct ScreenMode: Equatable, Sendable {
     }
 }
 
-// The frame sits in the room with its top left at the room's origin, so a frame that fills a side of the room starts at 0 there.
+// The frame is centred in the room, except on an axis where it is bigger than the room, where its top left starts at 0.
 public struct ScreenLayout: Equatable, Sendable {
     public var frame: CGRect
     public var zoom: Double

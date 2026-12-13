@@ -5,7 +5,7 @@ import WebKit
 // The shell's size bar, which sits over the page's host and learns each layout, so the engine never names a shell type.
 @MainActor
 protocol PageScreenChrome: NSView {
-    // Both rects are in the bar's own coordinates: the frame as laid out (it may run past the room), and the room it shows through.
+    // Both rects are in the dock's coordinates, the bar's superview: the frame as laid out (it may run past the room), and the room it shows through.
     func screenLaidOut(_ layout: ScreenLayout, mode: ScreenMode, frame: CGRect, room: CGRect)
 }
 
@@ -29,7 +29,6 @@ final class ScreenArea: NSView {
         onLayout?()
     }
 
-    // A wheel the page left unused scrolls a frame that runs past the room.
     override func scrollWheel(with event: NSEvent) {
         let scale: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
         let move = CGSize(width: -event.scrollingDeltaX * scale, height: -event.scrollingDeltaY * scale)
@@ -66,7 +65,6 @@ final class ScreenDock: NSView {
 extension HushPage {
     var screenBarHeight: CGFloat { screen == nil ? 0 : ScreenFit.barHeight }
 
-    // The part of the host that shows the page, in host coordinates.
     var shownFrame: CGRect {
         guard screen != nil, let area = screenArea, let web, web.superview === area else { return hostView.bounds }
         return area.convert(web.frame, to: hostView).intersection(area.convert(area.bounds, to: hostView))

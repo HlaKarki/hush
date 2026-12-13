@@ -1,13 +1,11 @@
 import Foundation
 import HushCore
 
-// The sizes the person saved in screensizes.json, one list for every site and Space.
 @MainActor
 final class ScreenSizeStore {
     private let store: JSONStore<ScreenSizesFile>
     private let bars = NSHashTable<ScreenBar>.weakObjects()
     var saved: [ScreenSize] { store.value.sizes }
-    // The size the mode opens at, kept for this launch only. Phone is the first.
     var last = ScreenSizes.devices[0].size
 
     init(file: URL) {

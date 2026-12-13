@@ -49,13 +49,15 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate {
 
     private static func submenu(_ row: Row) -> NSMenuItem {
         let inner = NSMenu(title: row.name)
-        if row.on, row.acts {
-            inner.addItem(item("Open \(row.name)", #selector(AppController.runExtension(_:)), row.id))
+        if row.on {
+            if row.acts { inner.addItem(item("Open \(row.name)", #selector(AppController.runExtension(_:)), row.id)) }
             if row.options { inner.addItem(item("\(row.name) Options", #selector(AppController.extensionOptions(_:)), row.id)) }
-            let pin = item("Show \(row.name) in Toolbar", #selector(AppController.pinExtension(_:)), row.id)
-            pin.state = row.pinned ? .on : .off
-            inner.addItem(pin)
-            inner.addItem(.separator())
+            if row.acts {
+                let pin = item("Show \(row.name) in Toolbar", #selector(AppController.pinExtension(_:)), row.id)
+                pin.state = row.pinned ? .on : .off
+                inner.addItem(pin)
+            }
+            if !inner.items.isEmpty { inner.addItem(.separator()) }
         }
         inner.addItem(item(row.on ? "Turn Off \(row.name)" : "Turn On \(row.name)", #selector(AppController.toggleExtension(_:)), row.id))
         let holder = NSMenuItem(title: row.name, action: nil, keyEquivalent: "")

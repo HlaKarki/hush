@@ -23,6 +23,16 @@ extension HushPage {
     static var extensionCheckAsked: (HushPage, _ done: @escaping (StoreFailure?) -> Void) -> Void = { _, done in done(.file(.unsupported)) }
     // The store's version of each extension whose update waits for the user's yes.
     static var waitingUpdates: () -> [String: String] = { [:] }
+    // What each waiting update asks for beyond what the extension holds.
+    static var waitingAdds: () -> [String: [String]] = { [:] }
+    static var updateLine: () -> UpdateLine = { .never }
+    static var extensionsDeveloper: () -> Bool = { false }
+    // One entry per group of Spaces that share a profile: {names, on, can}, and whether a Space made later gets the extension.
+    static var extensionSpaces: (HushPage, _ id: String) -> (spaces: [[String: Any]], later: Bool) = { _, _ in ([], false) }
+    static var extensionSwitched: (HushPage, _ id: String, _ space: String, _ on: Bool, _ done: @escaping (String?) -> Void) -> Void = { _, _, _, _, done in
+        done("Hush can't change that Space.")
+    }
+    static var extensionLaterSet: (HushPage, _ id: String, _ on: Bool) -> String? = { _, _, _ in "Hush can't change that." }
     static var printFailed: (HushPage, _ reason: String) -> Void = { _, _ in }
 
     private var zapHost: String? {

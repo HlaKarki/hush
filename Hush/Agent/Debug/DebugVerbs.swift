@@ -244,7 +244,8 @@ extension AppController {
                 let profile = try await debugProfile(request.args)
                 await profile.extensionsLoaded()
                 result = ["list": .array(profile.installedExtensions().map {
-                    ["id": JSON($0.id), "name": JSON($0.name), "enabled": JSON($0.enabled), "fromStore": JSON($0.fromStore), "running": $0.running.map { JSON($0) } ?? .null]
+                    ["id": JSON($0.id), "name": JSON($0.name), "enabled": JSON($0.enabled), "fromStore": JSON($0.fromStore), "inPrivate": JSON($0.inPrivate),
+                     "running": $0.running.map { JSON($0) } ?? .null]
                 })]
             // WebKit has no CDP and so no Playwright, so the harness reads and drives its pages through these verbs.
             case "debug.pages":

@@ -85,7 +85,7 @@ extension ProfileExtensions {
         return .success(PackedPreview(id: unpacked.id, name: unpacked.name, version: unpacked.version, lines: lines, added: added))
     }
 
-    private static func lines(sites: Set<WKWebExtension.MatchPattern>, permissions: Set<WKWebExtension.Permission>) -> [String] {
+    static func lines(sites: Set<WKWebExtension.MatchPattern>, permissions: Set<WKWebExtension.Permission>) -> [String] {
         StoreAsk.lines(hosts: sites.compactMap(\.host), everywhere: sites.contains { $0.matchesAllHosts }, permissions: permissions.map(\.rawValue))
     }
 

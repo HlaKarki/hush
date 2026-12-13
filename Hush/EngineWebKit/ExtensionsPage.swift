@@ -44,12 +44,15 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
         switch verb {
         case "list":
             let waiting = HushPage.waitingUpdates()
-            replyHandler(host.installed().map { item in
+            let rows = host.installed().map { item -> [String: Any] in
                 let version = host.version(of: item.id) ?? ""
-                let update = waiting[item.id].flatMap { ChromeVersion.newer($0, than: version) ? $0 : nil }
+                let update = item.enabled ? waiting[item.id].flatMap { ChromeVersion.newer($0, than: version) ? $0 : nil } : nil
                 return ["id": item.id, "name": item.name, "version": version, "update": update ?? NSNull(), "permissions": host.granted(item.id),
-                        "options": host.context(item.id)?.optionsPageURL != nil] as [String: Any]
-            }, nil)
+                        "options": host.context(item.id)?.optionsPageURL != nil, "summary": item.summary, "icon": host.iconURL(of: item.id) ?? NSNull(),
+                        "on": item.enabled, "limited": item.limits, "inPrivate": item.inPrivate]
+            }
+            replyHandler(["rows": rows, "status": Self.status(HushPage.updateLine()), "developer": HushPage.extensionsDeveloper(),
+                          "private": (view as? PageWebView)?.owner?.profile.isPrivate == true], nil)
         case "permissions":
             replyHandler(host.granted(id), nil)
         case "remove":
@@ -74,8 +77,50 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
             guard let page = (view as? PageWebView)?.owner, let options = host.context(id)?.optionsPageURL else { return replyHandler(false, nil) }
             page.openSeparately(options, foreground: true, opening: .tab)
             replyHandler(true, nil)
+        case "toggle":
+            guard let on = body["on"] as? Bool, host.holds(id) else { return replyHandler(Self.failed("This extension isn't in this Space."), nil) }
+            guard Self.user(view) != nil else { return replyHandler(Self.failed("Only you can turn an extension on or off."), nil) }
+            Task { @MainActor in
+                let done = await host.setOn(id, on)
+                replyHandler(done ? ["ok": true] : Self.failed("Hush couldn't turn \(host.name(of: id) ?? "it") on."), nil)
+            }
+        case "pin":
+            guard let on = body["on"] as? Bool, host.holds(id) else { return replyHandler(Self.failed("This extension isn't in this Space."), nil) }
+            guard Self.user(view) != nil else { return replyHandler(Self.failed("Only you can pin an extension."), nil) }
+            if on { host.pin(id) } else { host.unpin(id) }
+            replyHandler(["ok": true], nil)
+        case "detail":
+            guard let page = (view as? PageWebView)?.owner, host.holds(id) else { return replyHandler(Self.failed("This extension isn't in this Space."), nil) }
+            replyHandler(host.detail(id, on: page), nil)
+        case "group":
+            guard let page = Self.user(view), let space = body["space"] as? String, let on = body["on"] as? Bool else {
+                return replyHandler(Self.failed("Only you can change which Spaces have an extension."), nil)
+            }
+            HushPage.extensionSwitched(page, id, space, on) { note in replyHandler(note.map { Self.failed($0) } ?? ["ok": true], nil) }
+        case "later":
+            guard let page = Self.user(view), let on = body["on"] as? Bool else {
+                return replyHandler(Self.failed("Only you can change which Spaces get an extension."), nil)
+            }
+            replyHandler(HushPage.extensionLaterSet(page, id, on).map { Self.failed($0) } ?? ["ok": true], nil)
         default:
             replyHandler(nil, "unknown verb")
+        }
+    }
+
+    private static func failed(_ note: String) -> [String: Any] { ["ok": false, "note": note] }
+
+    // Claude can press a button in a lent tab, so only a tab in the user's own hands changes what an extension does.
+    private static func user(_ view: WKWebView) -> HushPage? {
+        guard let page = (view as? PageWebView)?.owner, page.permissions != nil, !page.lent else { return nil }
+        return page
+    }
+
+    private static func status(_ line: UpdateLine) -> [String: Any] {
+        switch line {
+        case .never: ["state": "never"]
+        case .current(let date): ["state": "current", "checked": date.timeIntervalSince1970]
+        case .waiting(let count): ["state": "waiting", "waiting": count]
+        case .failed: ["state": "failed"]
         }
     }
 
@@ -121,7 +166,7 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
       return made;
     };
     async function draw() {
-      const all = await ask({ verb: "list" });
+      const all = (await ask({ verb: "list" })).rows;
       const shown = only ? all.filter(item => item.id === only) : all;
       const list = document.getElementById("list");
       list.textContent = "";
@@ -136,6 +181,7 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
         const about = document.createElement("div");
         about.className = "about";
         about.append(line("name", item.name));
+        if (!item.on) about.append(line("mark", "Off"));
         if (item.update) about.append(line("mark", "Update Available"));
         about.append(line("more", item.id));
         if (item.version) about.append(line("more", item.update ? "Version " + item.version + ", and " + item.update + " needs your OK" : "Version " + item.version));
@@ -225,6 +271,23 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
 }
 
 extension ProfileExtensions {
+    // The page's one extension view: what it can do, what Hush lacks for it, and where it stands in each group of Spaces.
+    func detail(_ id: String, on page: HushPage) -> [String: Any] {
+        let version = version(of: id) ?? ""
+        let waiting = HushPage.waitingUpdates()[id].flatMap { ChromeVersion.newer($0, than: version) ? $0 : nil }
+        let spaces = HushPage.extensionSpaces(page, id)
+        let copy = packedCopies(includingOff: true).first { $0.id == id }
+        var found: [String: Any] = [
+            "ok": true, "version": version, "lines": capabilities(of: id), "limits": installed().first { $0.id == id }?.limits ?? [],
+            "spaces": spaces.spaces, "later": spaces.later, "pinned": isPinned(id), "shortcut": shortcut(of: id),
+            "inPrivate": installed().first { $0.id == id }?.inPrivate ?? false, "options": context(id)?.optionsPageURL != nil,
+            "store": copy?.fromStore == true ? "https://chromewebstore.google.com/detail/\(id)" : NSNull(),
+            "added": waiting == nil ? NSNull() : HushPage.waitingAdds()[id] ?? [], "missed": [String](),
+        ]
+        if copy == nil, let folder = path(of: id) { found["folder"] = folder }
+        return found
+    }
+
     func granted(_ id: String) -> [String] {
         let hidden = hiddenPermissions(of: id)
         return context(id)?.currentPermissions.map(\.rawValue).filter { !hidden.contains($0) }.sorted() ?? []
@@ -296,18 +359,20 @@ extension ProfileExtensions {
         }
     }
 
-    // Other Spaces on this profile lose the extension too, so the ask names them.
+    // A removal takes the extension and its data out of every Space, and the Spaces on this profile are named since they lose it with no further step.
     // An update's record leaves the list while its new version loads, so the ask can take the name the list still shows.
     func askToRemove(_ id: String, shown: String?, on page: HushPage, done: @escaping (Bool) -> Void) {
         guard holds(id), let name = name(of: id) ?? shown else { return done(false) }
         let others = HushPage.sharingSpaces(page)
-        let note = others.isEmpty ? [] : others.count == 1
+        var note = others.isEmpty ? [] : others.count == 1
             ? ["\(others[0]) shares this Space's profile, so it loses the extension too"]
             : ["\(Prose.and(others)) share this Space's profile, so they lose the extension too"]
-        page.askAboutExtension(name, kinds: note, verb: .remove, allSpaces: HushPage.offersAllSpaces(page, .remove, id)) { [weak self, weak page] yes, everywhere in
+        if HushPage.offersAllSpaces(page, .remove, id) { note.append("It leaves every Space.") }
+        note.append("Its data is deleted.")
+        page.askAboutExtension(name, kinds: note, verb: .remove) { [weak self, weak page] yes, _ in
             if yes {
                 self?.uninstall(id)
-                if let page { HushPage.extensionAnswered(page, .remove, id, name, everywhere) }
+                if let page { HushPage.extensionAnswered(page, .remove, id, name, true) }
             }
             done(yes)
         }

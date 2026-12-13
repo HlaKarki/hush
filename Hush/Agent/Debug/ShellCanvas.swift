@@ -226,7 +226,7 @@ extension AppController {
             }
         }
         // The page image covers a floating sidebar, the find bar, the prompts, the link status, Claude's glow and pill, the pick layer, the Boost drawer,
-        // the toast, the switcher, the drop zone, the answer card, the recording and the command bar, and the traffic lights live outside the
+        // the toast, the puzzle list, the switcher, the drop zone, the answer card, the recording and the command bar, and the traffic lights live outside the
         // content view, so all of them go on top.
         let lights = NSWindow.ButtonType.traffic.map { kind in
             main.window?.standardWindowButton(kind).flatMap { $0.isHidden ? nil : $0 }
@@ -240,6 +240,7 @@ extension AppController {
                                            + [main.stage?.pick.made.flatMap { $0.isHidden ? nil : $0 },
                                             main.stage?.drawer.made.flatMap { $0.isHidden ? nil : $0 },
                                             main.toast.flatMap { $0.isHidden ? nil : $0 },
+                                            main.extensionListLater?.made.flatMap { $0.isHidden ? nil : $0 },
                                             main.switcherView.flatMap { $0.isHidden ? nil : $0 },
                                             main.splitDropView.flatMap { $0.isHidden ? nil : $0 },
                                             main.answerCard.flatMap { $0.isHidden ? nil : $0.panel },

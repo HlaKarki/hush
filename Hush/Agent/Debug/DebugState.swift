@@ -897,6 +897,15 @@ extension AppController {
                 }),
                 "more": bar.more.isHidden || bar.isHidden ? .null : Self.frame(bar.more, in: content),
                 "offHere": .array((subject.shownBrowser?.offHere ?? []).map { JSON($0.id) }),
+                "list": subject.extensionListLater?.made.flatMap { $0.shown ? $0 : nil }.map { list in
+                    ["frame": Self.frame(list, in: content),
+                     "rows": .array(list.rows.map { row in
+                         ["id": JSON(row.id), "name": JSON(row.label.stringValue), "note": JSON(row.note.stringValue),
+                          "pinned": JSON(row.toggle.state == .on), "enabled": JSON(row.enabled),
+                          "frame": Self.frame(row, in: content), "switch": Self.frame(row.toggle, in: content)]
+                     }),
+                     "manage": Self.frame(list.manage, in: content), "store": Self.frame(list.store, in: content)] as JSON
+                } ?? .null,
                 "popup": popup,
                 "note": subject.extensionNoteLater?.made.flatMap { $0.isHidden ? nil : $0 }
                     .map { ["text": JSON($0.text), "frame": Self.frame($0, in: content), "arrow": Self.frame($0.arrow, in: content)] as JSON } ?? .null]
@@ -1094,12 +1103,23 @@ extension AppController {
                 button.isHiddenOrHasHiddenAncestor ? nil : (button.image?.accessibilityDescription ?? button.accessibilityLabel() ?? button.title, tip)
             }
         }
+        if let bar = find(ExtensionBar.self, in: content), !bar.isHiddenOrHasHiddenAncestor { pairs.append(("Extensions", bar.more.toolTip ?? "")) }
+        if let list = find(ExtensionList.self, in: content), list.shown {
+            pairs += [list.manage, list.store].map { ($0.label.stringValue, $0.toolTip ?? "") }
+        }
         if let sidebar {
             pairs.append(("Downloads", sidebar.spaceBar.downloads.toolTip ?? ""))
             pairs += sidebar.spaceBar.buttons.map { ($0.space.name, $0.toolTip ?? "") }
             if !sidebar.list.newTab.isHiddenOrHasHiddenAncestor { pairs.append(("New Tab", sidebar.list.newTab.toolTip ?? "")) }
         }
         return pairs.map { .array([JSON($0.0), JSON($0.1)]) }
+    }
+
+    static func find<V: NSView>(_ type: V.Type, in view: NSView) -> V? {
+        for sub in view.subviews {
+            if let found = sub as? V ?? find(type, in: sub) { return found }
+        }
+        return nil
     }
 
     static func buttons(in view: NSView) -> [NSButton] {

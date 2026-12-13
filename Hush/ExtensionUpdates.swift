@@ -204,7 +204,11 @@ final class ExtensionUpdates {
             shared.keep(id, file: path)
             change {
                 $0.kept[id] = made.version
-                if !waits { $0.waiting[id] = nil }
+                if !waits {
+                    $0.waiting[id] = nil
+                    $0.added[id] = nil
+                    $0.declined[id] = nil
+                }
             }
         }
         return offered
@@ -242,7 +246,10 @@ final class ExtensionUpdates {
             }
             switch UpdatePlan.step(installed: copy.version, found: found.version, more: found.added, approved: state.approved[id], declined: state.declined[id]) {
             case .current:
-                change { $0.waiting[id] = nil }
+                change {
+                    $0.waiting[id] = nil
+                    $0.added[id] = nil
+                }
                 return nil
             case .ask:
                 let yes = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in

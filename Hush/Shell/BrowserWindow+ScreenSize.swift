@@ -26,6 +26,7 @@ extension BrowserWindow {
             if ended { self?.app.screenSizes?.last = ScreenFit.clamped(size) }
         }
         bar.onCommitted = { [weak self] in self?.focusPage() }
+        bar.onPlaced = { [weak self] in self?.clearFindOfStrips() }
     }
 
     func screenPicked(_ item: ScreenSizeItem, on target: HushPage? = nil) {
@@ -57,14 +58,26 @@ extension BrowserWindow {
         page.setScreen(mode)
     }
 
-    // The find bar and toasts sit under the size bar while the shown page has one, and the zoom badge gives way to the fit percent.
+    // The find bar and toasts sit under the size bar of any shown pane, and the zoom badge gives way to the fit percent.
     func screenChanged() {
-        findTop?.constant = 10 + (page?.screen == nil ? 0 : ScreenFit.barHeight)
+        clearFindOfStrips()
         showZoom()
     }
 
-    var screenStrip: NSView? {
-        guard let strip = (page?.screenChrome as? ScreenBar)?.strip, strip.window != nil else { return nil }
-        return strip
+    var screenStrips: [NSView] {
+        shownPanes.compactMap { ($0.screenChrome as? ScreenBar)?.strip }.filter { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor }
+    }
+
+    func clearFindOfStrips() {
+        guard let top = findTop, let card = shell?.card else { return }
+        card.superview?.layoutSubtreeIfNeeded()
+        let width: CGFloat = 340, inset: CGFloat = 10
+        let under = screenStrips.contains { strip in
+            let frame = strip.convert(strip.bounds, to: card)
+            let place = card.isFlipped ? inset : card.bounds.height - inset - 38
+            return frame.intersects(CGRect(x: card.bounds.width - inset - width, y: place, width: width, height: 38))
+        }
+        let wanted = inset + (under ? ScreenFit.barHeight : 0)
+        if top.constant != wanted { top.constant = wanted }
     }
 }

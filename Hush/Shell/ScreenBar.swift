@@ -111,6 +111,7 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
     var onDone: (() -> Void)?
     var onResize: ((ScreenSize, _ ended: Bool) -> Void)?
     var onCommitted: (() -> Void)?
+    var onPlaced: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -204,6 +205,7 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
 
     // MARK: Controls
 
+        onPlaced?()
     private func showMode() {
         guard let mode, let layout = laidOut else { return }
         for (field, value) in [(width, mode.size.width), (height, mode.size.height)] where field.currentEditor() == nil {

@@ -385,7 +385,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         }, placed: { [weak self, weak card = root.card] find in
             guard let card else { return }
             find.translatesAutoresizingMaskIntoConstraints = false
-            let top = find.topAnchor.constraint(equalTo: card.topAnchor, constant: 10 + (self?.page?.screen == nil ? 0 : ScreenFit.barHeight))
+            let top = find.topAnchor.constraint(equalTo: card.topAnchor, constant: 10)
             self?.findTop = top
             NSLayoutConstraint.activate([
                 top,
@@ -393,6 +393,7 @@ final class BrowserWindow: NSObject, SidebarSource {
                 find.widthAnchor.constraint(equalToConstant: 340),
                 find.heightAnchor.constraint(equalToConstant: 38),
             ])
+            self?.clearFindOfStrips()
         })
         root.addSubview(find.slot)
         findLater = find
@@ -434,7 +435,7 @@ final class BrowserWindow: NSObject, SidebarSource {
         note.top = noteTop
         note.drop = { [weak self, weak card = root.card] size in
             guard let self, let card else { return ToastPlacement.margin }
-            return Toast.top(size, in: card, under: [permissionPrompt, findBar, stage?.hangPrompt.made, cardDialog?.view.shownPanel, screenStrip])
+            return Toast.top(size, in: card, under: [permissionPrompt, findBar, stage?.hangPrompt.made, cardDialog?.view.shownPanel] + screenStrips.map { Optional($0) })
         }
         prompt.onShown = { [weak note] in note?.settle() }
         dialogs.view.onShown = { [weak note] in note?.settle() }

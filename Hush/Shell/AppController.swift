@@ -290,6 +290,12 @@ final class AppController: NSObject, NSApplicationDelegate {
             guard let self else { return nil }
             return popups.first { $0.browser === popup }?.home
         }
+        engine.mainHome = { [weak self] browser in
+            guard let self, let held = windows.lazy.filter(\.isPrivate).compactMap({ window in
+                window.spaceTabs.first { $0.value.browser === browser }?.key
+            }).first, let space = spaces.list.first(where: { $0.id == held }) else { return nil }
+            return try? await main.tabs(for: space, startTab: false).browser
+        }
     }
 
     private func makeStores() {
@@ -319,11 +325,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         HushPage.openPrivately = { [weak self] url, _ in self?.openPrivately(url) }
         // A switch for all Spaces means something only while Spaces sit on more than one profile, and a Remove always leaves every Space.
         HushPage.offersAllSpaces = { [weak self] page, verb, _ in
-            guard let self, spaces.profileCount > 1, space(of: page) != nil else { return false }
+            guard let self, spaces.profileCount > 1, extensionSpace(of: page) != nil else { return false }
             return verb == .add || verb == .remove
         }
         HushPage.sharingSpaces = { [weak self] page in
-            guard let self, let space = space(of: page) else { return [] }
+            guard let self, let space = extensionSpace(of: page) else { return [] }
             return spaces.sharing(space.id).map(\.name)
         }
         HushPage.extensionAnswered = { [weak self] page, verb, id, name, everywhere in

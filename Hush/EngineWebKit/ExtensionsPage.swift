@@ -198,7 +198,6 @@ extension ProfileExtensions {
     // Only the user picks a folder, so a page with no prompt of its own, like a task's, gets no panel.
     func askToLoad(from page: HushPage, done: @escaping ([String: Any]?) -> Void) {
         guard page.permissions != nil, let window = page.hostView.window, window.attachedSheet == nil else { return done(nil) }
-        guard keeps else { return done(["ok": false, "note": ExtensionsPage.privateNote]) }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -221,7 +220,6 @@ extension ProfileExtensions {
     // The user's pick is the only check a packed file gets, so a page with no prompt of its own, like a task's, gets no panel.
     func askForFile(from page: HushPage, done: @escaping ([String: Any]?) -> Void) {
         guard page.permissions != nil, let window = page.hostView.window, window.attachedSheet == nil else { return done(nil) }
-        guard keeps else { return done(["ok": false, "note": ExtensionsPage.privateNote]) }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = ["crx", "zip"].compactMap { UTType(filenameExtension: $0) }
         panel.canChooseDirectories = false
@@ -239,7 +237,6 @@ extension ProfileExtensions {
     // The user's answer in the prompt is the only check the store's file gets, so a page with no prompt of its own, like a task's, starts no download.
     func addFromStore(_ text: String, from page: HushPage, done: @escaping ([String: Any]?) -> Void) {
         guard page.permissions != nil else { return done(nil) }
-        guard keeps else { return done(["ok": false, "note": ExtensionsPage.privateNote]) }
         HushPage.extensionStoreAsked(page, text) { failure in
             done(failure.map { ["ok": false, "note": "\($0.said). Nothing was added."] } ?? ["ok": true])
         }
@@ -248,14 +245,15 @@ extension ProfileExtensions {
     // Claude can press a button in a lent tab, so only a tab in the user's own hands asks the store.
     func checkForUpdates(from page: HushPage, done: @escaping ([String: Any]?) -> Void) {
         guard page.permissions != nil else { return done(nil) }
-        guard keeps else { return done(["ok": false, "note": "A private window keeps no extensions."]) }
+        guard !page.profile.isPrivate else { return done(["ok": false, "note": "A private window can't check for updates."]) }
         HushPage.extensionCheckAsked(page) { failure in
             done(failure.map { ["ok": false, "note": "Hush couldn't check for updates. \($0.said)."] } ?? ["ok": true])
         }
     }
 
     func update(_ id: String, from page: HushPage, done: @escaping ([String: Any]?) -> Void) {
-        guard page.permissions != nil, keeps else { return done(nil) }
+        guard page.permissions != nil else { return done(nil) }
+        guard !page.profile.isPrivate else { return done(["ok": false, "note": "A private window can't update an extension."]) }
         HushPage.extensionUpdateAsked(page, id) { failure in
             done(failure.map { ["ok": false, "note": "No update was installed. \($0.said)."] } ?? ["ok": true])
         }

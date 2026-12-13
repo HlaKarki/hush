@@ -292,7 +292,7 @@ function page() {
       if (linking) link.focus();
     } }),
     adds && rows.length > 0 && el("a", { class: "b pri", href: facts.store, target: "_blank", rel: "noopener", "data-key": "find", text: "Find Extensions" }));
-  const sub = el("div", { class: "sub", role: "status" }, notes.head ? el("span", { class: "err", text: notes.head }) : el("span", { text: status() }), rows.length > 0 && check);
+  const sub = el("div", { class: "sub", role: "status" }, notes.head ? el("span", { class: "err", text: notes.head }) : el("span", { text: status() }), adds && rows.length > 0 && check);
   const form = adds && facts.developer && linking && el("form", { class: "link", onsubmit: event => {
     event.preventDefault();
     const text = link.value.trim();
@@ -323,7 +323,7 @@ function list() {
       item.update ? el("span", { class: "tag up", text: "Update waiting" }) : el("span", { class: "tag lim" }, icon("warn", 12, 1.8), "Limited in Hush"));
     return el("li", { class: item.on ? "row" : "row off", "data-extension": item.id }, tile(item),
       el("div", { class: "nm" }, el("a", { href: home + "?id=" + encodeURIComponent(item.id), "data-key": "open:" + item.id, text: item.name }), said), tags,
-      (quiet || item.where) && !limited && el("span", { class: "where", text: quiet ? "Off in private windows" : item.where }),
+      (quiet || (item.where && !limited)) && el("span", { class: "where", text: quiet ? "Off in private windows" : item.where }),
       item.update && el("a", { class: "b pri sm review", href: home + "?id=" + encodeURIComponent(item.id), text: "Review" }),
       toggle("toggle:" + item.id, item.on, "Turn " + item.name + " on or off", { verb: "toggle", id: item.id }), el("span", { class: "go" }, icon("chevron", 14, 1.8)));
   }));

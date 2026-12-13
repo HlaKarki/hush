@@ -1772,13 +1772,18 @@ test("deleting a Space clears its extension data at once, its folder goes at the
   const kept = join(data("general"), loaded);
 
   const button = (s: any) => s.sidebar.spaces.find((b: any) => b.id === "personal");
+  // Earlier tests deleted Spaces too, so each line is counted before this delete and read as one more.
+  const cleared = "a deleted profile's site and extension data were cleared, and its folder goes at the next launch";
+  const wentWith = "a deleted profile's extension data went with it";
+  const count = (line: string) => hush.log().split(line).length - 1;
+  const [clearedBefore, wentBefore] = [count(cleared), count(wentWith)];
   await hush.menu(...center(button(await hush.state()).frame), "Delete Space…");
   await hush.waitFor("the ask", s => s.ask?.title === "Delete Personal?");
   await hush.key("delete", "cmd");
   await hush.waitFor("Personal deleted", s => !button(s) && !s.ask);
   // WebKit's helpers can write the folder back after a remove, so WebKit clears the data now and the folder waits for the next launch.
-  await until("its data cleared", () => hush.log().includes("a deleted profile's site and extension data were cleared, and its folder goes at the next launch"));
-  expect(hush.log()).toContain("a deleted profile's extension data went with it");
+  await until("its data cleared", () => count(cleared) === clearedBefore + 1);
+  expect(count(wentWith)).toBe(wentBefore + 1);
   expect(existsSync(kept)).toBe(true);
 
   const quit = await hush.quit();

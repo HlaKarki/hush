@@ -1130,12 +1130,13 @@ test("a chat acts in the tab the user asked from behind a glow and a pill, the u
   await hush.key("r", "ctrl", "cmd");
   s = await hush.waitFor("the size bar over the driven tab", s => s.screenBar != null);
   const shown = (await hush.listPages()).find((p: any) => p.tab === s.tabs.general.active).screen.shown;
+  await hush.waitFor("an earlier toast gone", s => !s.toast?.shown, 15000);
   await hush.click(s.screenBar.frame.x + 6, s.screenBar.frame.y + s.screenBar.frame.h / 2);
   await hush.click(shown.x - 30, shown.y + 100);
   await Bun.sleep(400);
   s = await hush.state();
   expect(s.lends[0].drive).toBe("driving");
-  expect(s.toast?.text).not.toBe("Claude stopped working in this tab");
+  expect(s.toast?.shown).toBeFalsy();
   await hush.click(page.x + page.w / 2, page.y + page.h * 0.3);
   s = await hush.waitFor("the tab taken back by a click", s => s.lends[0]?.drive === "taken" && s.drives.length === 0 && s.answerCard.send.stop);
   await hush.key("r", "ctrl", "cmd");

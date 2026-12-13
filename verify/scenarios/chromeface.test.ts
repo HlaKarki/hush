@@ -117,7 +117,7 @@ const addFromStore = async (extension: string, name: string) => {
   // The store's answer reaches the page a few hops after the install's log line, so a quit before it closes the socket under the eval.
   const answered = manager.evaluate(text => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "store", text }), extension);
   const asked = await hush.waitFor("the add prompt", s => s.permission?.title === `Add “${name}”?`);
-  await hush.click(...center(asked.permission.allow));
+  await allowHere(asked);
   await until("the add", () => hush.log().slice(from).includes(`extension file installed: ${extension} `));
   expect(await answered).toEqual({ ok: true });
   return asked.permission;
@@ -134,25 +134,32 @@ const box = (on: Page, selector: string) => on.evaluate(selector => {
   const at = document.querySelector(selector)!.getBoundingClientRect();
   return { x: at.x, y: at.y, w: at.width, h: at.height };
 }, selector);
+const allowHere = async (ask: any) => {
+  if (ask.permission.everywhere?.on) {
+    await hush.click(...center(ask.permission.everywhere.frame));
+    ask = await hush.waitFor("the switch off", s => s.permission?.everywhere?.on === false);
+  }
+  await hush.click(...center(ask.permission.allow));
+};
 const press = async (on: Page, selector: string) => {
   const [at, { sidebar: { card } }] = [await box(on, selector), await hush.state()];
   await hush.click(card.x + at.x + at.w / 2, card.y + at.y + at.h / 2);
 };
-const key = (name: string) => `[data-key="${name}"]`;
+const keyed = (name: string) => `[data-key="${name}"]`;
 const toList = async () => {
-  if (await manager.evaluate(() => new URLSearchParams(location.search).has("id"))) await press(manager, key("back"));
+  if (await manager.evaluate(() => new URLSearchParams(location.search).has("id"))) await press(manager, keyed("back"));
   await until("the list", () => manager.evaluate(() => !new URLSearchParams(location.search).has("id") && document.querySelector(".hd") !== null));
 };
 const toDetail = async (of: string) => {
   await toList();
   await manager.evaluate(() => { window.dispatchEvent(new Event("focus")); });
-  await until("its row", () => manager.evaluate(selector => document.querySelector(selector) !== null, key(`open:${of}`)));
-  await press(manager, key(`open:${of}`));
+  await until("its row", () => manager.evaluate(selector => document.querySelector(selector) !== null, keyed(`open:${of}`)));
+  await press(manager, keyed(`open:${of}`));
   await until("its detail", () => manager.evaluate(of => new URLSearchParams(location.search).get("id") === of && document.querySelector(".top") !== null, of));
 };
 const check = async () => {
   await toList();
-  await press(manager, key("check"));
+  await press(manager, keyed("check"));
 };
 // The scenario drives the extension from its own page in a task's window, which asks the worker for each command.
 const openPage = async (name: string, extension = id, space = "general") => {
@@ -638,7 +645,7 @@ test("an optional permission only the face serves opens its calls once the user 
   // Chrome warns for notifications and not for idle, so the ask names the one line.
   const asked = await hush.waitFor("Hush's ask", s => s.permission?.lines?.includes("Display notifications"));
   expect(asked.permission.lines).toEqual(["Display notifications"]);
-  await hush.click(...center(asked.permission.allow));
+  await allowHere(asked);
   expect(await granted).toBe(true);
   expect([await on("holds", ["idle", "notifications"]), await on("holds", ["offscreen"])]).toEqual([true, false]);
   expect(await on("optionalUse")).toEqual({ idle: null, offscreen: lacks("offscreen"), notes: null });
@@ -668,7 +675,7 @@ test("a saved grant of all hosts goes once an update stops asking for them", asy
   // The worker's request raised no ask on WebKit while the page's did, so the page asks.
   const granted = opened.evaluate(() => (globalThis as any).chrome.permissions.request({ origins: ["<all_urls>"] }));
   const asked = await hush.waitFor("Hush's ask", s => s.permission?.lines?.includes("Read and change all your data on all websites"));
-  await hush.click(...center(asked.permission.allow));
+  await allowHere(asked);
   expect(await granted).toBe(true);
   expect([await say(opened, "test.allHosts"), await on("holdsSites", ["<all_urls>"])]).toEqual([true, true]);
   expect(await hush.call("debug.extension", { file: wideBuild("1.1", []) })).toMatchObject({ ok: true, id: wide.id, outcome: "updated" });
@@ -698,7 +705,7 @@ test("an uninstall closes the extension's sockets and its offscreen document", a
   // The answer reaches the page a few hops after the uninstall's log line, so a quit before it closes the socket under the eval.
   const removed = manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), gone.id);
   const asked = await hush.waitFor("the remove prompt", s => s.permission?.title?.includes("Hush Face Gone"));
-  await hush.click(...center(asked.permission.allow));
+  await allowHere(asked);
   await until("the uninstall", () => hush.log().includes(`extension uninstalled: ${gone.id}`));
   expect(await removed).toBe(true);
   await until("both sockets closed", () => ["/held-socket", "/held-document"].every(path => echo.closed().includes(path)));
@@ -1199,7 +1206,6 @@ const storeBuild = (name: string, packed: ReturnType<typeof packKey>, title: str
 const addEverywhere = async (extension: string, name: string) => {
   const done = manager.evaluate(text => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "store", text }), extension);
   const asked = await hush.waitFor("the add prompt", s => s.permission?.title === `Add “${name}”?` && s.permission.everywhere);
-  await hush.click(...center(asked.permission.everywhere.frame));
   const on = await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true);
   await hush.click(...center(on.permission.allow));
   return { done };
@@ -1272,7 +1278,7 @@ test("a Remove click while an update loads the new version still asks, by the na
   const keep = packKey();
   expect(await hush.call("debug.extension", { file: storeBuild("keep", keep, "Hush Face Keep") })).toMatchObject({ ok: true, id: keep.id, outcome: "installed" });
   await hush.waitFor("the list in front", s => s.page?.url?.includes("://extensions"));
-  const button = key("remove");
+  const button = keyed("remove");
   await toDetail(keep.id);
   const driver = await openPage("keep");
   const from = hush.log().length;
@@ -1297,7 +1303,7 @@ test("a Remove click on a row an uninstall already took asks nothing", async () 
   const gone = packKey();
   expect(await hush.call("debug.extension", { file: storeBuild("gone", gone, "Hush Face Gone") })).toMatchObject({ ok: true, id: gone.id, outcome: "installed" });
   await hush.waitFor("the list in front", s => s.page?.url?.includes("://extensions"));
-  const button = key("remove");
+  const button = keyed("remove");
   const row = () => manager.evaluate(selector => document.querySelector(selector) !== null, button);
   await toDetail(gone.id);
   const driver = await openPage("gone");
@@ -1358,7 +1364,7 @@ test("a removal from other Spaces while another profile updates the extension ta
     await until("the update held in Apart", () => hush.log().slice(updated).includes(`extension ${shared.id} is held after its load`), 150);
     const removing = manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), shared.id);
     const asked = await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Face Shared”?");
-    await hush.click(...center(asked.permission.allow));
+    await allowHere(asked);
     expect(await removing).toBe(true);
     await hush.waitFor("the toast", s => s.toast.text === "Removed Hush Face Shared");
     // Apart's settle runs on its own turn, so the update stays held a moment for a settle that doesn't wait for it.
@@ -1640,7 +1646,7 @@ test("a worker Hush couldn't read when it faced the build is scanned at the next
   try {
     answered = manager.evaluate(text => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "store", text }), late.id);
     const asked = await hush.waitFor("the add prompt", s => s.permission?.title === "Add “Hush Face Late”?");
-    await hush.click(...center(asked.permission.allow));
+    await allowHere(asked);
     await until("the hold after the unpack", () => hush.log().slice(from).includes(`extension ${late.id} is held after its unpack`));
     const tree = readdirSync(holder()).filter(name => name.startsWith("tmp-")).map(name => join(holder(), name));
     expect(tree.length).toBe(1);
@@ -1866,7 +1872,7 @@ test("a page's pushState reaches onHistoryStateUpdated, chrome.privacy keeps a p
   expect(await on("privacyFails", ["get"])).toBe("The extension doesn't hold the privacy permission.");
   const granted = on("request", ["privacy"]);
   const asked = await hush.waitFor("Hush's ask", s => s.permission?.lines?.includes("Change your privacy-related settings"));
-  await hush.click(...center(asked.permission.allow));
+  await allowHere(asked);
   expect(await granted).toBe(true);
   expect(await on("privacyOn")).toBe(true);
   expect(await on("privacy", ["get"])).toEqual({ value: true, levelOfControl: "controllable_by_this_extension" });

@@ -123,6 +123,14 @@ const optional = {
   key: "c", popup: "clipboardWrite", popupLine: "Modify data you copy and paste",
   window: "webNavigation", windowLine: "Read your browsing history",
 };
+// An Add ask starts with All Spaces on, so a test for one Space turns the switch off before its yes.
+const allowHere = async (ask: any) => {
+  if (ask.permission.everywhere?.on) {
+    await hush.click(...center(ask.permission.everywhere.frame));
+    ask = await hush.waitFor("the switch off", s => s.permission?.everywhere?.on === false);
+  }
+  await hush.click(...center(ask.permission.allow));
+};
 const askToAdd = () => hush.call("debug.extensionAsk", { path: folder, name: "Hush Verify" });
 // The file always carries `developer` and each extension's `later`, so the checks read only `later` when it is off, and Developer options has its own check.
 const shares = () => {
@@ -680,15 +688,14 @@ test("removing it asks first, Cancel keeps it and Remove takes the row away", as
   await until("the removed extension's helper gone", async () => helpers() === 0);
 });
 
-test("an Add ask has All Spaces off, and with it on each Space gets the extension, now or when it loads", async () => {
+test("an Add ask starts with All Spaces on, and with it on each Space gets the extension, now or when it loads", async () => {
   await askToAdd();
   const asked = await hush.waitFor("the add prompt", s => s.permission?.title === "Add “Hush Verify”?");
-  expect(asked.permission).toMatchObject({ lines: [], buttons: ["Cancel", "Add Extension"], everywhere: { on: false } });
+  expect(asked.permission).toMatchObject({ lines: [], buttons: ["Cancel", "Add Extension"], everywhere: { on: true } });
   const toggle = asked.permission.everywhere.frame, panel = asked.permission.frame;
   expect(toggle.x + toggle.w).toBeLessThanOrEqual(panel.x + panel.w - 10);
   expect(toggle.y + toggle.h).toBeLessThan(asked.permission.allow.y);
-  await hush.click(...center(toggle));
-  const on = await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true);
+  const on = asked;
   // The switch's knob slides over, so the picture waits for it to land.
   await Bun.sleep(600);
   await hush.capture("extension-add-all-spaces");
@@ -1105,7 +1112,7 @@ test("Add From Web Store takes a link or an id, asks before anything installs, a
   const first = await asked();
   expect(first.permission).toMatchObject({
     lines: ["Read and change all your data on all websites", "Communicate with cooperating native applications"],
-    buttons: ["Cancel", "Add Extension"], everywhere: { on: false },
+    buttons: ["Cancel", "Add Extension"], everywhere: { on: true },
   });
   // Nothing installs before the answer: the file waits in its own folder and the field waits with it.
   expect(readdirSync(downloads)).toEqual([`${stored}.crx`]);
@@ -1137,7 +1144,7 @@ test("Add From Web Store takes a link or an id, asks before anything installs, a
   expect((await field()).text).toBe(stored);
   await hush.key("return");
   const from = hush.log().length;
-  await hush.click(...center((await asked()).permission.allow));
+  await allowHere(await asked());
   await until("the add", () => hush.log().slice(from).includes(`extension file installed: ${stored} `));
   // Chromium shows a new extension's icon with no toast, so a one-Space add toasts nothing.
   const added = await hush.waitFor("its icon", s => actionOf(s, stored)?.shown);
@@ -1197,7 +1204,6 @@ test("Add From Web Store takes a link or an id, asks before anything installs, a
 
   // With All Spaces on, the same file goes on to each other Space from the copy Hush kept.
   await send(stored);
-  await hush.click(...center((await asked()).permission.everywhere.frame));
   await hush.click(...center((await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true)).permission.allow));
   await hush.waitFor("the toast", s => s.toast.text === "Added Hush Stored to all Spaces");
   expect(shares().shared).toEqual([{ id: stored, name: "Hush Stored", path: keptFile(stored), except: [] }]);
@@ -1262,7 +1268,7 @@ test("a store item page offers Add to Hush in the address pill, which asks and i
   const first = await asked();
   expect(first.permission).toMatchObject({
     lines: ["Read and change all your data on all websites", "Communicate with cooperating native applications"],
-    buttons: ["Cancel", "Add Extension"], everywhere: { on: false },
+    buttons: ["Cancel", "Add Extension"], everywhere: { on: true },
   });
   // The offer keeps its place and dims while the add runs, and a click on it starts no second download.
   expect(offer(first)).toMatchObject({ shown: true, enabled: false, title: "Add to Hush", label: "Hush is adding an extension", frame: at });
@@ -1277,7 +1283,7 @@ test("a store item page offers Add to Hush in the address pill, which asks and i
   await copiesAre(before);
 
   await hush.click(...center(at));
-  await hush.click(...center((await asked()).permission.allow));
+  await allowHere(await asked());
   const added = await hush.waitFor("the offer spent", s => offer(s).title === "Added to Hush" && !offer(s).enabled);
   expect(offer(added)).toMatchObject({ shown: true, title: "Added to Hush", label: "This extension is already in this Space" });
   expect(added.tips).toContainEqual(["Added to Hush", "This extension is already in this Space"]);
@@ -1295,7 +1301,7 @@ test("a store item page offers Add to Hush in the address pill, which asks and i
   await hush.newTab(item("gone", gone));
   const other = await hush.waitFor("the second store page", s => s.page?.title === "gone, a stand-in store page" && offer(s).shown && offer(s).enabled);
   await hush.click(...center(offer(other).frame));
-  const failed = await hush.waitFor("the failure's toast", s => s.toast.shown && s.toast.text === "The Chrome Web Store has no extension with that ID");
+  const failed = await hush.waitFor("the failure's toast", s => s.toast.shown && s.toast.text === "The Chrome Web Store has no extension with that ID. Nothing was added.");
   expect(failed.toast.icon).toBe("exclamationmark.triangle");
   expect(failed.permission).toBeNull();
   await lookBoth("extension-offer-failed");
@@ -1310,7 +1316,7 @@ test("a store item page offers Add to Hush in the address pill, which asks and i
     bar = await hush.state();
   }
   await hush.key("return");
-  await hush.waitFor("the command's toast", s => s.toast.shown && s.toast.text === "The Chrome Web Store has no version of that extension for this browser");
+  await hush.waitFor("the command's toast", s => s.toast.shown && s.toast.text === "The Chrome Web Store has no version of that extension for this browser. Nothing was added.");
   expect(hush.log()).toContain(`store fetch failed: ${gone} noVersion after 0 bytes`);
 
   // A lent tab is in Claude's hands, so it gets no offer and no command.
@@ -1407,7 +1413,6 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   storeVersions.set(upd, "1.0");
   manager.evaluate(text => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "store", text }), upd).catch(() => {});
   const add = await hush.waitFor("the add prompt", s => s.permission?.title === "Add “Hush Updated”?");
-  await hush.click(...center(add.permission.everywhere.frame));
   await hush.click(...center((await hush.waitFor("the switch on", s => s.permission?.everywhere?.on === true)).permission.allow));
   await hush.waitFor("the toast", s => s.toast.text === "Added Hush Updated to all Spaces");
   for (const space of updateOthers) await spaceHoldsUpdated(space, true);

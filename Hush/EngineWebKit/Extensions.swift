@@ -1009,6 +1009,8 @@ extension HushProfile {
 
     func pinExtension(_ id: String, _ pinned: Bool) { pinned ? extensions.pin(id) : extensions.unpin(id) }
 
+    func setExtensionPrivate(_ id: String, _ on: Bool) -> Bool { extensions.setPrivate(id, on) }
+
     func extensionHasOptions(_ id: String) -> Bool { extensions.hasOptions(id) }
 
     func openExtensionOptions(_ id: String, from page: HushPage) -> Bool { extensions.openOptions(id, from: page) }

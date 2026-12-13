@@ -45,6 +45,8 @@ extension BrowserWindow {
         list.onPin = { [weak self] id, on in
             if on { self?.shownBrowser?.pin(id) } else { self?.shownBrowser?.unpin(id) }
         }
+        list.onPrivate = { [weak self] id in self?.shownBrowser?.profile.setExtensionPrivate(id, true) ?? false }
+        list.canFind = !isPrivate
         list.onManage = { [weak self] in self?.manageExtensions(nil) }
         list.onStore = { [weak self] in self?.findExtensions(nil) }
         list.onClosed = { [weak self] in self?.shell?.toolbar.extensionBar.more.lit = false }
@@ -55,7 +57,7 @@ extension BrowserWindow {
         guard let shell, let list = extensionListLater?.view else { return }
         let more = shell.toolbar.extensionBar.more
         if list.shown { return list.dismiss() }
-        list.show(shownBrowser?.actions ?? [], under: more, in: shell)
+        list.show(shownBrowser?.actions ?? [], off: shownBrowser?.offHere ?? [], under: more, in: shell)
         more.lit = true
     }
 

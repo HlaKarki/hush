@@ -311,7 +311,7 @@ extension BrowserWindow {
     func refreshExtensions() {
         let actions = shownBrowser?.actions ?? []
         shell?.toolbar.showExtensions(actions)
-        extensionListLater?.made?.update(actions)
+        extensionListLater?.made?.update(actions, off: shownBrowser?.offHere ?? [])
         if !isPrivate { app.showStoreOffer() }
         showPendingNote()
         if let shown = extensionPopups?.shown, !actions.contains(where: { $0.id == shown.popup.id }) {

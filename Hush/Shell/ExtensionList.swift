@@ -1,34 +1,47 @@
 import AppKit
 
 // The puzzle button's list: every extension of the shown Space with a switch for its toolbar button, then Manage and Find.
+// A private window adds the extensions that are off there, each with a Turn On button.
 @MainActor
 final class ExtensionList: RaisedCard {
     static let width: CGFloat = 300
     static let pad: CGFloat = 6
     static let rowHeight: CGFloat = 38
     static let fixedHeight: CGFloat = 32
+    static let headerHeight: CGFloat = 20
     static let ruleSpace: CGFloat = 11
     static let side: CGFloat = 8
 
     var onRun: ((String) -> Void)?
     var onPin: ((String, Bool) -> Void)?
+    var onPrivate: ((String) -> Bool)?
     var onManage: (() -> Void)?
     var onStore: (() -> Void)?
     var onClosed: (() -> Void)?
+    var canFind = true
 
     private(set) var rows: [ExtensionRow] = []
+    private(set) var offRows: [OffRow] = []
     let manage = ListRow(icon: 15)
     let store = ListRow(icon: 15)
-    private let rule = ListRule()
+    let header = NSTextField(labelWithString: "Off in private windows")
+    private let rules = [ListRule(), ListRule()]
     private weak var anchor: NSView?
     private weak var root: NSView?
+    private var order: [String] = []
+    private var offOrder: [String] = []
+    private var turnedOn: Set<String> = []
 
     init() {
         super.init(radius: 13)
         isHidden = true
         fixed(manage, symbol: "gearshape", title: "Manage Extensions", action: #selector(AppController.manageExtensions(_:))) { $0.onManage?() }
         fixed(store, symbol: "plus", title: "Find Extensions", action: #selector(AppController.findExtensions(_:))) { $0.onStore?() }
-        addSubview(rule)
+        header.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        header.textColor = .tertiaryLabelColor
+        header.isHidden = true
+        addSubview(header)
+        rules.forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -51,10 +64,13 @@ final class ExtensionList: RaisedCard {
 
     var shown: Bool { !isHidden }
 
-    func show(_ actions: [ExtensionAction], under anchor: NSView, in root: NSView) {
+    func show(_ actions: [ExtensionAction], off: [ExtensionAction], under anchor: NSView, in root: NSView) {
         self.anchor = anchor
         self.root = root
-        fill(actions)
+        order = Self.ordered(actions).map(\.id)
+        offOrder = off.map(\.id)
+        turnedOn = []
+        fill(actions, off: off)
         isHidden = false
         place()
         Motion.enter(self, name: "extensionList", scale: 0.97, duration: 0.18)
@@ -65,17 +81,22 @@ final class ExtensionList: RaisedCard {
         isHidden = true
         manage.clearHover()
         store.clearHover()
+        turnedOn = []
         onClosed?()
     }
 
-    func update(_ actions: [ExtensionAction]) {
+    func update(_ actions: [ExtensionAction], off: [ExtensionAction]) {
         guard shown else { return }
-        fill(actions)
+        fill(actions, off: off)
         place()
     }
 
-    private func fill(_ actions: [ExtensionAction]) {
-        let next = Self.ordered(actions)
+    // Rows keep the order the list opened with, so a row never moves under the pointer when a switch flips.
+    private func fill(_ actions: [ExtensionAction], off: [ExtensionAction]) {
+        let listed = actions.filter { !turnedOn.contains($0.id) }
+        let ids = listed.map(\.id)
+        order = order.filter(ids.contains) + ids.filter { !order.contains($0) }
+        let next = listed.sorted { order.firstIndex(of: $0.id)! < order.firstIndex(of: $1.id)! }
         if next.map(\.id) == rows.map(\.id) {
             for (row, action) in zip(rows, next) { row.show(action) }
         } else {
@@ -92,12 +113,48 @@ final class ExtensionList: RaisedCard {
                 return row
             }
         }
-        rule.isHidden = rows.isEmpty
+        fillOff(off)
         needsLayout = true
     }
 
+    // A row turned on since the list opened keeps its place and shows its reload line, so nothing under it moves.
+    private func fillOff(_ off: [ExtensionAction]) {
+        let here = Dictionary(off.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        offOrder = offOrder.filter { here[$0] != nil || turnedOn.contains($0) } + off.map(\.id).filter { !offOrder.contains($0) }
+        let old = Dictionary(offRows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        offRows = offOrder.compactMap { id in
+            if let row = old[id] {
+                if let action = here[id] { row.show(action) }
+                return row
+            }
+            guard let action = here[id] else { return nil }
+            let row = OffRow()
+            row.show(action)
+            row.onTurnOn = { [weak self, weak row] id in
+                guard let self, let row, onPrivate?(id) == true else { return }
+                turnedOn.insert(id)
+                row.turnedOn = true
+                needsLayout = true
+            }
+            addSubview(row)
+            return row
+        }
+        old.values.filter { row in !offRows.contains { $0 === row } }.forEach { $0.removeFromSuperview() }
+        header.isHidden = offRows.isEmpty
+    }
+
     private var contentHeight: CGFloat {
-        Self.pad * 2 + CGFloat(rows.count) * Self.rowHeight + (rows.isEmpty ? 0 : Self.ruleSpace) + Self.fixedHeight * 2
+        var height = Self.pad * 2 + Self.fixedHeight * (canFind ? 2 : 1)
+        var groups = 1
+        if !rows.isEmpty {
+            height += CGFloat(rows.count) * Self.rowHeight
+            groups += 1
+        }
+        if !offRows.isEmpty {
+            height += Self.headerHeight + CGFloat(offRows.count) * Self.rowHeight
+            groups += 1
+        }
+        return height + CGFloat(groups - 1) * Self.ruleSpace
     }
 
     // The right edge sits on the button's, and the window keeps the list inside it.
@@ -118,16 +175,33 @@ final class ExtensionList: RaisedCard {
         let inner = bounds.width - Self.pad * 2
         let at = { (top: CGFloat, height: CGFloat) in NSRect(x: Self.pad, y: self.bounds.height - top - height, width: inner, height: height) }
         var top = Self.pad
+        var used = 0
+        rules.forEach { $0.isHidden = true }
+        let rule = {
+            let line = self.rules[used]
+            line.isHidden = false
+            line.frame = NSRect(x: Self.pad + Self.side, y: self.bounds.height - top - 6, width: inner - Self.side * 2, height: 1)
+            used += 1
+            top += Self.ruleSpace
+        }
         for row in rows {
             row.frame = at(top, Self.rowHeight)
             top += Self.rowHeight
         }
-        if !rows.isEmpty {
-            rule.frame = NSRect(x: Self.pad + Self.side, y: bounds.height - top - 6, width: inner - Self.side * 2, height: 1)
-            top += Self.ruleSpace
+        if !offRows.isEmpty {
+            if top > Self.pad { rule() }
+            let words = ceil(header.intrinsicContentSize.height)
+            header.frame = NSRect(x: Self.pad + Self.side, y: bounds.height - top - 4 - words, width: inner - Self.side * 2, height: words)
+            top += Self.headerHeight
+            for row in offRows {
+                row.frame = at(top, Self.rowHeight)
+                top += Self.rowHeight
+            }
         }
+        if top > Self.pad { rule() }
         manage.frame = at(top, Self.fixedHeight)
-        store.frame = at(top + Self.fixedHeight, Self.fixedHeight)
+        store.isHidden = !canFind
+        if canFind { store.frame = at(top + Self.fixedHeight, Self.fixedHeight) }
     }
 }
 
@@ -186,10 +260,10 @@ class ListRow: HoverView {
         label.frame = NSRect(x: left, y: (bounds.height - height) / 2, width: max(0, right - left), height: height)
     }
 
-    // A row takes every click but the ones on its switch, so its words and icon never swallow one.
+    // A row takes every click but the ones on its switch or button, so its words and icon never swallow one.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
-        return hit is NSSwitch ? hit : self
+        return hit is NSSwitch || hit is TurnOnButton ? hit : self
     }
 
     // Puts the controls at the right and returns where the words must stop.
@@ -257,6 +331,102 @@ final class ExtensionRow: ListRow {
         note.frame = NSRect(x: left, y: (bounds.height - height) / 2, width: words, height: height)
         return left - 10
     }
+}
+
+// An extension that is off in this private window: its Turn On button, then a line telling the page to reload.
+@MainActor
+final class OffRow: ListRow {
+    var onTurnOn: ((String) -> Void)?
+    private(set) var id = ""
+    let button = TurnOnButton()
+    let line = NSTextField(labelWithString: "Reload this page to use it here.")
+    var turnedOn = false {
+        didSet {
+            button.isHidden = turnedOn
+            line.isHidden = !turnedOn
+            needsLayout = true
+        }
+    }
+
+    init() {
+        super.init(icon: 22)
+        clickable = false
+        line.font = .systemFont(ofSize: 11.5)
+        line.textColor = .tertiaryLabelColor
+        line.lineBreakMode = .byTruncatingTail
+        line.isHidden = true
+        button.onClick = { [weak self] in
+            guard let self else { return }
+            onTurnOn?(id)
+        }
+        addSubview(line)
+        addSubview(button)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func show(_ action: ExtensionAction) {
+        id = action.id
+        label.stringValue = action.name
+        button.setAccessibilityLabel("Turn On \(action.name)")
+        let drawn = action.icon?.copy() as? NSImage
+        drawn?.size = NSSize(width: 22, height: 22)
+        icon.image = drawn ?? NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: nil)
+        icon.contentTintColor = drawn?.isTemplate == false ? nil : .secondaryLabelColor
+        needsLayout = true
+    }
+
+    override func arrange() -> CGFloat {
+        let size = button.intrinsicContentSize
+        button.frame = NSRect(x: bounds.width - ExtensionList.side - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+        return turnedOn ? bounds.width - ExtensionList.side : button.frame.minX - 10
+    }
+
+    override func layout() {
+        super.layout()
+        guard turnedOn else { return }
+        let height = ceil(line.intrinsicContentSize.height)
+        let name = ceil(label.intrinsicContentSize.height)
+        let top = (bounds.height - name - height) / 2
+        let left = label.frame.minX
+        label.frame.origin.y = top
+        line.frame = NSRect(x: left, y: top + name, width: max(0, bounds.width - ExtensionList.side - left), height: height)
+    }
+}
+
+// A small plain button that fills on hover and takes the first click.
+@MainActor
+final class TurnOnButton: HoverView {
+    var onClick: (() -> Void)?
+    private let words = NSTextField(labelWithString: "Turn On")
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 7
+        words.font = .systemFont(ofSize: 12, weight: .semibold)
+        addSubview(words)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var intrinsicContentSize: NSSize { NSSize(width: ceil(words.attributedStringValue.size().width) + 22, height: 24) }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(hovered ? 0.16 : 0.1).cgColor
+    }
+
+    override func layout() {
+        super.layout()
+        let size = words.cell?.cellSize ?? .zero
+        words.frame = NSRect(x: (bounds.width - ceil(size.width)) / 2, y: (bounds.height - ceil(size.height)) / 2, width: ceil(size.width), height: ceil(size.height))
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+    override func mouseDown(with event: NSEvent) { onClick?() }
 }
 
 @MainActor

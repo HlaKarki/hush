@@ -898,7 +898,7 @@ extension AppController {
                 "more": bar.more.isHidden || bar.isHidden ? .null : Self.frame(bar.more, in: content),
                 "popup": popup,
                 "note": subject.extensionNoteLater?.made.flatMap { $0.isHidden ? nil : $0 }
-                    .map { ["text": JSON($0.text), "frame": Self.frame($0, in: content)] as JSON } ?? .null]
+                    .map { ["text": JSON($0.text), "frame": Self.frame($0, in: content), "arrow": Self.frame($0.arrow, in: content)] as JSON } ?? .null]
     }
 
     func crashState() -> JSON {

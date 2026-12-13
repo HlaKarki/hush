@@ -4,7 +4,7 @@ import AppKit
 final class ExtensionNote: RaisedCard {
     static let seconds = 6.0
     private let label = NSTextField(labelWithString: "")
-    private let arrow = NSImageView(image: NSImage(systemSymbolName: "arrow.up", accessibilityDescription: nil) ?? NSImage())
+    let arrow = NSImageView(image: NSImage(systemSymbolName: "arrow.up", accessibilityDescription: nil) ?? NSImage())
     private var shows = 0
     private(set) var text = ""
 
@@ -26,13 +26,13 @@ final class ExtensionNote: RaisedCard {
         text = words
         label.stringValue = words
         label.sizeToFit()
-        let size = NSSize(width: 12 + 14 + 6 + label.frame.width + 12, height: 28)
+        let size = NSSize(width: 12 + label.frame.width + 6 + 14 + 12, height: 28)
         let box = anchor.convert(anchor.bounds, to: root)
-        let x = min(max(box.maxX - size.width, 8), max(root.bounds.width - size.width - 8, 8))
+        let x = min(max(box.midX + 19 - size.width, 8), max(root.bounds.width - size.width - 8, 8))
         let y = root.isFlipped ? box.maxY + 6 : box.minY - 6 - size.height
         frame = NSRect(origin: NSPoint(x: x, y: y), size: size)
-        arrow.frame = NSRect(x: 12, y: (size.height - 14) / 2, width: 14, height: 14)
-        label.frame.origin = NSPoint(x: 12 + 14 + 6, y: (size.height - label.frame.height) / 2)
+        arrow.frame = NSRect(x: min(max(box.midX - x - 7, 12 + label.frame.width + 6), size.width - 26), y: (size.height - 14) / 2, width: 14, height: 14)
+        label.frame.origin = NSPoint(x: 12, y: (size.height - label.frame.height) / 2)
         isHidden = false
         Motion.enter(self, name: "extensionNote", scale: 0.97, duration: 0.18)
         shows += 1

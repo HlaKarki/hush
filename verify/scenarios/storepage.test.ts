@@ -122,6 +122,12 @@ const open = async (name: string, id: string) => {
 const asked = (name: string) => hush.waitFor(`the ask for ${name}`, s => s.permission?.title === `Add “${name}”?`);
 const here = async (id: string) => (await hush.call("debug.extensions", { space: "general" })).list.some((e: any) => e.id === id);
 const widths: number[][] = [];
+const show = async (id: string, which: "first" | "last" = "last") => {
+  const tabs = (await hush.state()).tabs.general.open.filter((t: any) => t.url?.includes(id));
+  const tab = which === "first" ? tabs[0] : tabs.at(-1);
+  await hush.click(...center(row(await hush.state(), tab.id).frame));
+  await hush.waitFor("the tab in front", s => s.tabs.general.active === tab.id);
+};
 
 test("the page's button reads Add to Hush, the banner and the switch-to-Chrome bubble are gone, and the toolbar button reads the same", async () => {
   const alpha = stock(make("Hush Alpha", () => {}, true));
@@ -209,7 +215,11 @@ test("after the add both buttons read Added to Hush, the toolbar button is pinne
   expect(state.extensions.note).toMatchObject({ text: "Hush Alpha is in your toolbar" });
   const note = state.extensions.note.frame;
   expect(note.y).toBeGreaterThanOrEqual(action.frame.y + action.frame.h);
-  expect(note.x + note.w).toBeCloseTo(action.frame.x + action.frame.w, -1);
+  const arrow = state.extensions.note.arrow;
+  expect(arrow.x + arrow.w / 2).toBeGreaterThanOrEqual(action.frame.x);
+  expect(arrow.x + arrow.w / 2).toBeLessThanOrEqual(action.frame.x + action.frame.w);
+  expect(arrow.x).toBeGreaterThanOrEqual(note.x);
+  expect(arrow.x + arrow.w).toBeLessThanOrEqual(note.x + note.w);
   await hush.capture("note");
   const page = hush.pages().filter(p => p.url().includes("alpha")).at(-1)!;
   expect(await label(page)).toBe("Added to Hush");
@@ -238,12 +248,48 @@ test("a failed download says so under the page's button with Try Again in the to
   expect(await label(page)).toBe("Add to Hush");
   expect(offer(await hush.state())).toMatchObject({ title: "Add to Hush", enabled: true });
   await hush.capture("store-page-failed");
+  // The line belongs to the page whose add failed, so a new tab on the same item shows none and a reload of the failed tab clears it.
+  const other = await open("delta", delta.id);
+  await till("the new tab's words", async () => (await label(other)) === "Add to Hush");
+  await Bun.sleep(300);
+  expect(await noteUnder(other)).toBe("");
+  expect(await noteUnder(page)).toBe("The Chrome Web Store answered with error 503");
+  await page.reload();
+  await till("the failed tab's line gone", async () => (await label(page)) === "Add to Hush" && (await noteUnder(page)) === "");
   stock(delta);
+  await show(delta.id, "first");
   await hush.click(...center(failed.toast.button));
   await hush.click(...center((await asked("Hush Delta")).permission.allow));
   await till("it added", async () => (await label(page)) === "Added to Hush");
   expect(await noteUnder(page)).toBe("");
   expect(await here(delta.id)).toBe(true);
+});
+
+test("while one item's download waits, a second item's page button is disabled, and it acts again once the first add ends", async () => {
+  const theta = stock(make("Hush Theta", () => {}, true), "none");
+  const iota = stock(make("Hush Iota"));
+  const dead = (page: Page) => page.evaluate(() => (document.querySelector(".head button") as HTMLButtonElement).disabled);
+  const first = await open("theta", theta.id);
+  await till("theta's words", async () => (await label(first)) === "Add to Hush");
+  const hold = gate(theta.id);
+  await pressPage(first);
+  await till("megabytes", async () => /^Adding \d\.\d MB$/.test((await label(first)) ?? ""));
+  const second = await open("iota", iota.id);
+  await till("iota's words", async () => (await label(second)) === "Add to Hush");
+  await till("iota's button dead", async () => await dead(second));
+  const before = adds(iota.id);
+  await pressPage(second);
+  await Bun.sleep(150);
+  expect(adds(iota.id)).toBe(before);
+  await show(theta.id);
+  hold.open();
+  await hush.click(...center((await asked("Hush Theta")).permission.deny));
+  await hush.waitFor("the ask gone", s => s.permission === null);
+  await show(iota.id);
+  await till("iota's button alive", async () => !(await dead(second)));
+  await pressPage(second);
+  await hush.click(...center((await asked("Hush Iota")).permission.deny));
+  await hush.waitFor("the ask gone", s => s.permission === null);
 });
 
 test("a store page with no dead button stays as the fixture drew it, and the toolbar button still adds", async () => {

@@ -46,6 +46,8 @@ final class HushEngine: NSObject {
     private var popupsMade = 0
     var holdsQuit = false
     var tabHome: ((HushBrowser) -> HushBrowser?)?
+    // A private window's browser maps to the main window's browser of the same Space, so an extension's own page opens there.
+    var mainHome: (@MainActor (HushBrowser) async -> HushBrowser?)?
     var onDownload: ((HushDownload) -> Void)?
     let siteNotes = SiteNoteCenter.shared
     var onExtensionGrant: ((_ profile: HushProfile, ExtensionGrantAsk, _ window: NSWindow?, _ done: @escaping (Bool) -> Void) -> Void)?
@@ -311,6 +313,7 @@ final class HushEngine: NSObject {
     func dropPrivateProfile(_ folder: String) {
         guard let dropped = privateProfiles.removeValue(forKey: folder) else { return }
         dropped.cancelAll()
+        dropped.extensions.privateEnded()
         Log.line("private profile dropped for \(folder)")
     }
 

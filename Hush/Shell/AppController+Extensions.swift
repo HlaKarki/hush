@@ -125,7 +125,7 @@ extension AppController {
         }
         if let page = own?.page { return page.askAboutExtension(ask.name, kinds: ask.messages, verb: .grant) { yes, _ in done(yes) } }
         guard let asking, let shown = windows.first(where: { $0.shownBrowser?.window === asking }) else { return turnDown("not the user's window") }
-        guard let front = shown.front, front.tabs.browser.profile === profile else { return turnDown("its Space isn't showing") }
+        guard let front = shown.front, front.tabs.browser.profile.extensions === profile.extensions else { return turnDown("its Space isn't showing") }
         guard let page = front.tabs.pages[front.id] else { return turnDown("no tab is showing") }
         let shownURL = page.url
         let inExtension = shown.extensionPopups?.shown?.popup.id == ask.id

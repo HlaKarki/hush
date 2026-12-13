@@ -60,6 +60,7 @@ final class ProfileExtensions: NSObject {
     private var refreshQueued = false
     private var asked: (id: String, browser: Weak<HushBrowser>)?
     private var popup: ExtensionPopup?
+    private var popupBrowser: Weak<HushBrowser>?
     private var shownLast: [ObjectIdentifier: Weak<HushPage>] = [:]
     private var blockedNow: [ObjectIdentifier: (page: Weak<HushPage>, loads: BlockedLoads)] = [:]
     private let known = NSHashTable<HushPage>.weakObjects()
@@ -88,7 +89,7 @@ final class ProfileExtensions: NSObject {
     private lazy var face = ChromeFaceHost(owner: self, profile: profile?.folder ?? "", dir: file?.deletingLastPathComponent(), testing: testing)
     private lazy var grants = ExtensionGrantFile(dir: file?.deletingLastPathComponent()) { [weak self] in self?.id(of: $0) }
 
-    // A private profile has no folder, so its controller keeps nothing and loads no extension.
+    // A private profile shares its Space's host, so this runs once for each profile that has a folder.
     init(profile: HushProfile, dir: URL?, testing: Bool) {
         _ = Self.schemeReady
         self.profile = profile
@@ -268,7 +269,6 @@ final class ProfileExtensions: NSObject {
     func name(of id: String) -> String? { records.first { $0.id == id }?.name }
 
     func holds(_ id: String) -> Bool { records.contains { $0.id == id } || updating[id] != nil }
-    var keeps: Bool { file != nil }
 
     func install(folder path: String) async -> (id: String, ok: Bool) {
         await settled()
@@ -565,6 +565,13 @@ final class ProfileExtensions: NSObject {
     // The window the user looks at, which is the front Space's and never a pop-up or a task's.
     var front: HushBrowser? { browsers.first { $0.isFront && !$0.isPopup } }
 
+    // An extension's own page isn't a private page, so a private window that asks for one gets it in the Space's main window.
+    private func home(for url: URL, asked: HushBrowser?) async -> HushBrowser? {
+        let target = asked ?? front
+        guard url.scheme == Self.scheme, let target, target.profile.isPrivate else { return target }
+        return await engine?.mainHome?(target) ?? target
+    }
+
     // An extension's page and Hush's extension list each load only in a view made for them, so a configuration is marked with what it can show.
     private func kind(of url: URL?) -> String? {
         if ExtensionsPage.shows(url) { return ExtensionsPage.host }
@@ -755,9 +762,29 @@ final class ProfileExtensions: NSObject {
         guard let index = records.firstIndex(where: { $0.id == id }) else { return false }
         records[index].inPrivate = on
         contexts[id]?.hasAccessToPrivateData = on
+        if !on, popup?.id == id, popupBrowser?.value?.profile.isPrivate == true { closePopup() }
         save()
         changed()
         return true
+    }
+
+    // What a private window can't use, so its puzzle list can name it.
+    func offHere(in browser: HushBrowser) -> [ExtensionAction] {
+        guard browser.profile.isPrivate else { return [] }
+        return records.compactMap { record -> ExtensionAction? in
+            guard let context = contexts[record.id], record.inPrivate != true else { return nil }
+            return ExtensionAction(id: record.id, name: record.name, tooltip: record.name, icon: ExtensionIcon.draw(context.action(for: nil), name: record.name),
+                                   enabled: false, pinned: nil, badge: nil)
+        }
+    }
+
+    // The last private window's close ends what its tabs granted, since a grant made there is never saved.
+    func privateEnded() {
+        for (id, held) in grants.takePrivate() {
+            guard let context = contexts[id] else { continue }
+            context.grantedPermissions = context.grantedPermissions.filter { !held.permissions.contains($0.key.rawValue) }
+            context.grantedPermissionMatchPatterns = context.grantedPermissionMatchPatterns.filter { !held.sites.contains($0.key.string) }
+        }
     }
 
     func unpin(_ id: String) { setPinned(id, false) }
@@ -822,6 +849,17 @@ final class ProfileExtensions: NSObject {
         let window = asker?.isPopup == true ? asker?.window : front?.window
         forward(ExtensionGrantAsk(id: id, name: name, messages: messages), window, done)
     }
+
+    // A grant made on a private tab stays in memory, so it never reaches the file and the last private window takes it back.
+    private func noteGrant(_ context: WKWebExtensionContext, tab: (any WKWebExtensionTab)?, permissions: Set<String>, sites: Set<String>) {
+        guard let id = id(of: context) else { return }
+        let origin = (tab as? HushPage).map(\.profile) ?? (popup != nil ? popupBrowser?.value?.profile : nil) ?? front?.profile
+        if origin?.isPrivate == true {
+            grants.grantedPrivately(id, permissions: permissions, sites: sites)
+        } else {
+            grants.grantedPublicly(id, permissions: permissions, sites: sites)
+        }
+    }
 }
 
 extension ProfileExtensions: WKWebExtensionControllerDelegate {
@@ -840,9 +878,12 @@ extension ProfileExtensions: WKWebExtensionControllerDelegate {
             return completionHandler(nil, PageError("Hush opens no empty window"))
         }
         guard configuration.windowType == .popup else {
-            guard let front else { return completionHandler(nil, PageError("no Space is showing")) }
-            for (index, url) in configuration.tabURLs.enumerated() { open(url, in: front, foreground: index == 0) }
-            return completionHandler(front, nil)
+            Task { @MainActor [self] in
+                guard let target = await home(for: url, asked: nil) else { return completionHandler(nil, PageError("no Space is showing")) }
+                for (index, url) in configuration.tabURLs.enumerated() { open(url, in: target, foreground: index == 0) }
+                completionHandler(target, nil)
+            }
+            return
         }
         let frame = configuration.frame
         let size = frame.width.isFinite && frame.height.isFinite && frame.width > 0 && frame.height > 0 ? frame.size : nil
@@ -853,16 +894,22 @@ extension ProfileExtensions: WKWebExtensionControllerDelegate {
 
     func webExtensionController(_ controller: WKWebExtensionController, openNewTabUsing configuration: WKWebExtension.TabConfiguration,
                                 for context: WKWebExtensionContext, completionHandler: @escaping ((any WKWebExtensionTab)?, (any Error)?) -> Void) {
-        let target = (configuration.window as? HushBrowser).flatMap { $0.isPopup ? nil : $0 } ?? front
-        guard let target, let url = configuration.url else { return completionHandler(nil, PageError("Hush has no page for an empty tab")) }
-        completionHandler(open(url, in: target, foreground: configuration.shouldBeActive), nil)
+        let asked = (configuration.window as? HushBrowser).flatMap { $0.isPopup ? nil : $0 }
+        guard let url = configuration.url else { return completionHandler(nil, PageError("Hush has no page for an empty tab")) }
+        Task { @MainActor [self] in
+            guard let target = await home(for: url, asked: asked) else { return completionHandler(nil, PageError("Hush has no page for an empty tab")) }
+            completionHandler(open(url, in: target, foreground: configuration.shouldBeActive), nil)
+        }
     }
 
     func webExtensionController(_ controller: WKWebExtensionController, openOptionsPageFor context: WKWebExtensionContext,
                                 completionHandler: @escaping ((any Error)?) -> Void) {
-        guard let front, let options = context.optionsPageURL else { return completionHandler(PageError("the extension has no options page")) }
-        open(options, in: front, foreground: true)
-        completionHandler(nil)
+        guard let options = context.optionsPageURL else { return completionHandler(PageError("the extension has no options page")) }
+        Task { @MainActor [self] in
+            guard let target = await home(for: options, asked: nil) else { return completionHandler(PageError("no Space is showing")) }
+            open(options, in: target, foreground: true)
+            completionHandler(nil)
+        }
     }
 
     @discardableResult
@@ -876,15 +923,24 @@ extension ProfileExtensions: WKWebExtensionControllerDelegate {
     func webExtensionController(_ controller: WKWebExtensionController, promptForPermissions permissions: Set<WKWebExtension.Permission>,
                                 in tab: (any WKWebExtensionTab)?, for context: WKWebExtensionContext,
                                 completionHandler: @escaping (Set<WKWebExtension.Permission>, Date?) -> Void) {
-        guard let lines = Self.needsAsk(permissions.map(\.rawValue), from: context) else { return completionHandler(permissions, nil) }
-        ask(lines, in: tab, for: context) { completionHandler($0 ? permissions : [], nil) }
+        let fresh = Set(permissions.filter { context.grantedPermissions[$0] == nil }.map(\.rawValue))
+        let settle: (Bool) -> Void = { [weak self] yes in
+            if yes { self?.noteGrant(context, tab: tab, permissions: fresh, sites: []) }
+            completionHandler(yes ? permissions : [], nil)
+        }
+        guard let lines = Self.needsAsk(permissions.map(\.rawValue), from: context) else { return settle(true) }
+        ask(lines, in: tab, for: context, done: settle)
     }
 
     func webExtensionController(_ controller: WKWebExtensionController, promptForPermissionMatchPatterns patterns: Set<WKWebExtension.MatchPattern>,
                                 in tab: (any WKWebExtensionTab)?, for context: WKWebExtensionContext,
                                 completionHandler: @escaping (Set<WKWebExtension.MatchPattern>, Date?) -> Void) {
         let lines = StoreAsk.lines(hosts: patterns.compactMap(\.host), everywhere: patterns.contains { $0.matchesAllHosts }, permissions: [])
-        ask(lines, in: tab, for: context) { completionHandler($0 ? patterns : [], nil) }
+        let fresh = Set(patterns.filter { context.grantedPermissionMatchPatterns[$0] == nil }.map(\.string))
+        ask(lines, in: tab, for: context) { [weak self] yes in
+            if yes { self?.noteGrant(context, tab: tab, permissions: [], sites: fresh) }
+            completionHandler(yes ? patterns : [], nil)
+        }
     }
 
     func webExtensionController(_ controller: WKWebExtensionController, didUpdate action: WKWebExtension.Action,
@@ -912,6 +968,7 @@ extension ProfileExtensions: WKWebExtensionControllerDelegate {
             closedItself(made, in: browser)
         }
         popup = made
+        popupBrowser = Weak(browser)
         show(made)
         completionHandler(nil)
     }

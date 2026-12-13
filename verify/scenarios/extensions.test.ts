@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright";
 import { chromeID, crx2, crx3, packKey, zipFolder } from "../lib/crx";
@@ -1347,6 +1347,15 @@ test("Check for Updates takes a version that asks for nothing new in every Space
     await press(manager, keyed("check"));
   };
   const buttons = () => manager.evaluate(() => [...document.querySelectorAll(".card .acts button")].map(b => b.textContent));
+  // The line under the title reads the engine's last check, so a page that has just loaded says the state the engine is in.
+  const statusIs = async (want: RegExp) => {
+    let text = "";
+    await until(`the status ${want}`, async () => {
+      await manager.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+      text = await manager.evaluate(() => document.querySelector(".sub")?.firstElementChild?.textContent ?? "");
+      return want.test(text);
+    }).catch(error => { throw new Error(`${error.message}, the page says "${text}"`); });
+  };
   let marks = 0;
   const marked = async (want: string) => {
     const tag = `?mark=${++marks}`;
@@ -1403,6 +1412,7 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   expect(updateAsks[0].cookie).toBeNull();
   expect(updateAsks[0].agent).not.toMatch(/hush/i);
   expect(updateState()).toMatchObject({ failures: 0, waiting: {}, kept: { [upd]: "1.1" }, approved: {} });
+  await statusIs(/^\d+ in General\. All up to date, checked today at /);
   expect(hush.log()).toContain(`extension update check: ${linked} answered error-unknownApplication`);
   // The new version is the same extension: its id, its place in the row and what it stored.
   expect(actionOf(await hush.state(), upd)).toMatchObject({ pinned: place, shown: true, enabled: true });
@@ -1423,6 +1433,7 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   const waits = await hush.waitFor("the waiting toast", s => s.toast.shown && s.toast.text === "1 extension has an update that needs your OK");
   expect(waits.toast.icon).toBe("info.circle");
   expect(waits.permission).toBeNull();
+  await statusIs(/^\d+ in General\. 1 update waits for you\.$/);
   await hush.hover(...center(waits.toast.frame));
   await until("the waiting row", async () => (await rowOf())?.update === "1.2");
   expect(await rowOf()).toEqual({ name: "Hush Updated", version: "1.1", update: "1.2" });
@@ -1478,6 +1489,10 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   updateStatus = 200;
   expect(updateState()).toMatchObject({ failures: 1, kept: { [upd]: "1.2" } });
   expect(versionsOf(upd)).toEqual(["1.2", "1.2", "1.2", "1.2"]);
+  // The note belongs to the check that failed, so a page that draws again says the state instead.
+  await toDetail(upd);
+  await toList();
+  await statusIs(/^\d+ in General\. The last check for updates failed, so try again\.$/);
   // An update's line in the log names ids, versions, codes and byte counts, and never a name or an address.
   const lines = hush.log().match(/extension updat[^\n]*/g) ?? [];
   for (const line of lines) {
@@ -1487,6 +1502,31 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   expect(lines).toContain(`extension updated: ${upd} 1.1 to 1.2`);
   expect(lines).toContain(`extension update waits for the user: ${upd} 1.2 with 1 more`);
   expect(lines).toContain("extension update check failed: status500 after 0 bytes");
+
+  // Keep This Version declines the one that waits, so a check leaves it alone until a newer one comes.
+  const v51 = file("linked-5.1.crx", crx3(readFileSync(zipFolder(folder, work, "linked-5.1", { manifest: m => {
+    m.name = "Hush Linked";
+    m.version = "5.1";
+    m.action.default_title = "Hush Linked Action";
+    m.update_url = "https://clients2.google.com/service/update2/crx";
+    m.permissions = ["nativeMessaging", "tabs"];
+  } })), linkedKey));
+  storeVersions.set(linked, "5.1");
+  storeAnswers.set(linked, { file: v51 });
+  await check();
+  await until("the linked version waiting", () => updateState().waiting[linked] === "5.1");
+  await toDetail(linked);
+  expect(await buttons()).toEqual(["Keep This Version", "Update"]);
+  await press(manager, keyed("keep"));
+  await until("the version declined", () => updateState().declined?.[linked] === "5.1" && updateState().waiting[linked] === undefined);
+  await until("the card gone", async () => (await buttons()).length === 0);
+  expect(((await post({ verb: "list" })).rows.find((e: any) => e.id === linked)).update).toBeNull();
+  const [checks, downloads] = [updateAsks.length, storeAsks.length];
+  await check();
+  await until("the next check", () => updateAsks.length === checks + 1);
+  await statusIs(/^\d+ in General\. All up to date, checked today at /);
+  expect(storeAsks).toHaveLength(downloads);
+  expect(updateState()).toMatchObject({ waiting: {}, declined: { [linked]: "5.1" } });
 
   manager.evaluate(id => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "remove", id }), linked).catch(() => {});
   await hush.click(...center((await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Linked”?")).permission.allow));
@@ -1633,6 +1673,32 @@ const lookBoth = async (label: string) => {
   await hush.call("debug.appearance", process.env.HUSH_APPEARANCE ? { name: process.env.HUSH_APPEARANCE } : {});
 };
 
+test("the empty page offers two extensions and the Web Store, and an Add the store can't answer says why under its own list", async () => {
+  await developer(false);
+  const text = (selector: string) => manager.evaluate(selector => document.querySelector(selector)?.textContent ?? null, selector);
+  const shown = (keys: string[]) => manager.evaluate(keys => keys.filter(k => document.querySelector(`[data-key="${k}"]`) !== null), keys);
+  expect(await text(".empty h2")).toBe("Extensions add things Hush doesn't do itself");
+  expect(await text(".sub")).toBe("None yet.");
+  const [bitwarden, ublock] = ["nngceckbapebfimnlniiiahkandclblb", "ddkjiahejlhfcafbddmgiahcphecmpfh"];
+  expect(await shown([`add:${bitwarden}`, `add:${ublock}`, "find", "developer", "check", "load", "file", "link"])).toEqual([`add:${bitwarden}`, `add:${ublock}`, "find", "developer"]);
+  // The page links to the store's list at the stand-in's address, so a test never links to Google.
+  expect(await manager.evaluate(selector => document.querySelector(selector)!.getAttribute("href"), keyed("find"))).toBe(`http://127.0.0.1:${store.port}/store/category/extensions`);
+  expect(await switched("developer")).toBe(false);
+  const said = () => manager.evaluate(() => document.querySelector(".empty .said")?.textContent ?? "");
+  const asks = storeAsks.length;
+  await press(manager, keyed(`add:${ublock}`));
+  await until("the offer's note", async () => await said() === "No extension was installed. The Chrome Web Store has no extension with that ID.");
+  expect(storeAsks).toHaveLength(asks + 1);
+  expect(storeAsks[asks].query.get("x")).toBe(`id=${ublock}&uc`);
+  expect(await noteOf()).toBe("");
+  expect(await text(keyed(`add:${ublock}`))).toBe("Add");
+  await hush.capture("extension-empty");
+  await press(manager, keyed(`add:${bitwarden}`));
+  await until("the second offer's ask", () => storeAsks.length === asks + 2);
+  expect(storeAsks[asks + 1].query.get("x")).toBe(`id=${bitwarden}&uc`);
+  expect((await hush.state()).permission).toBeNull();
+});
+
 test("Load Unpacked asks for a folder and lists the new extension with no reload, and a folder with no manifest says so on the page", async () => {
   const bare = join(runDir, "bare");
   for (const dir of [bare, own]) mkdirSync(dir, { recursive: true });
@@ -1708,6 +1774,96 @@ test("Options on the list opens the extension's options page in a new tab", asyn
     await hush.waitFor("the tab closed", s => general(s).length === general(before).length + left);
   }
   await show(list);
+});
+
+// The page's controls are clicked the way a person clicks them, so a switch that only answered a posted message would fail here.
+test("a row's switch, a click on its row, each Space's line, Later and the toolbar switch act on the extension", async () => {
+  await developer(false);
+  const mine = async (space: string) => (await hush.call("debug.extensions", { space })).list.find((e: any) => e.id === loaded);
+  const rowClass = () => manager.evaluate(id => document.querySelector(`[data-extension="${id}"]`)?.className ?? null, loaded);
+  const said = () => manager.evaluate(id => document.querySelector(`[data-extension="${id}"] .nm small`)?.textContent ?? "", loaded);
+  expect(await rowClass()).toBe("row");
+  await press(manager, keyed(`toggle:${loaded}`));
+  await until("the extension off", async () => (await mine("general"))?.enabled === false);
+  expect((await mine("general")).running).toBeNull();
+  await until("the row dimmed", async () => await rowClass() === "row off");
+  expect(await said()).toBe("Off in General. Its settings are kept.");
+  await hush.capture("extension-list-off");
+  await press(manager, keyed(`toggle:${loaded}`));
+  await until("the extension on", async () => (await mine("general"))?.enabled === true);
+  await until("the row back", async () => await rowClass() === "row");
+
+  // A click on the row's name opens its own view at the extension's address.
+  await toDetail(loaded);
+  const detail = () => manager.evaluate(() => ({
+    title: document.querySelector("h1")?.textContent, version: document.querySelector(".top small")?.textContent, tab: document.title,
+    spaces: [...[...document.querySelectorAll(".sec")].find(sec => sec.querySelector("h2")?.textContent === "Spaces")!.querySelectorAll(".ln")]
+      .map(line => line.querySelector("span")!.textContent),
+  }));
+  expect(await detail()).toEqual({ title: "Loaded Here", version: "Version 1.0, loaded from a folder", tab: "Loaded Here",
+    spaces: ["General", "Campus", "Office", "Personal", "Add to Spaces you make later"] });
+  await hush.capture("extension-detail");
+
+  // Each Space's line adds the extension to that Space from the folder, and its switch again turns it off there.
+  expect(await mine("campus")).toBeUndefined();
+  await press(manager, keyed("group:campus"));
+  await until("Campus to get it", async () => (await mine("campus"))?.enabled === true);
+  await until("Campus's switch on", () => switched("group:campus"));
+  await press(manager, keyed("group:campus"));
+  await until("Campus to turn it off", async () => (await mine("campus"))?.enabled === false);
+  await until("Campus's switch off", async () => !(await switched("group:campus")));
+  expect((await mine("general")).enabled).toBe(true);
+
+  // Later is the line under the Spaces, and it writes the shared file's flag.
+  const later = () => JSON.parse(readFileSync(join(hush.dir, "extensions.json"), "utf8")).shared.find((e: any) => e.id === loaded)?.later ?? null;
+  expect(await switched("later")).toBe(false);
+  await press(manager, keyed("later"));
+  await until("Later on", async () => later() === true && await switched("later"));
+  await press(manager, keyed("later"));
+  await until("Later off", async () => later() === false && !(await switched("later")));
+
+  // The toolbar switch moves the icon into the puzzle menu and back.
+  const pinned = async () => actionOf(await hush.state(), loaded)?.pinned;
+  expect(await switched("pin")).toBe(true);
+  expect(await pinned()).not.toBeNull();
+  await press(manager, keyed("pin"));
+  await until("the icon in the puzzle menu", async () => (await pinned()) === null);
+  await until("the switch off", async () => !(await switched("pin")));
+  await press(manager, keyed("pin"));
+  await until("the icon back", async () => (await pinned()) !== null && (await switched("pin")));
+  await toList();
+});
+
+test("Developer options shows each id and Reload reads the folder again", async () => {
+  await developer(false);
+  const ids = () => manager.evaluate(() => [...document.querySelectorAll(".list .row .nm small")].map(small => small.textContent));
+  expect((await ids()).join()).not.toContain(loaded);
+  await developer(true);
+  expect(await ids()).toContain(`${loaded}  1.0`);
+  expect(JSON.parse(readFileSync(join(hush.dir, "extensions.json"), "utf8")).developer).toBe(true);
+  await hush.capture("extension-list-developer");
+
+  await toDetail(loaded);
+  const facts = () => manager.evaluate(() => {
+    const section = [...document.querySelectorAll(".sec")].find(sec => sec.querySelector("h2")?.textContent === "For developers")!;
+    return Object.fromEntries([...section.querySelectorAll(".ln")].map(line => [line.querySelector("span")!.textContent, [...line.querySelectorAll("code")].map(c => c.textContent).join()]));
+  });
+  expect(await facts()).toEqual({ ID: loaded, "Loaded from": realpathSync(own), Manifest: "version 3", "Calls Hush doesn't have": "none so far" });
+  await hush.capture("extension-detail-developer");
+
+  // Reload takes the folder's new manifest, which a change on disk gets with no relaunch.
+  const manifest = JSON.parse(readFileSync(join(own, "manifest.json"), "utf8"));
+  const turns = () => (hush.log().match(new RegExp(`extension (?:off|on): ${loaded}`, "g")) ?? []).length;
+  const before = turns();
+  writeFileSync(join(own, "manifest.json"), JSON.stringify({ ...manifest, name: "Loaded Again" }));
+  await press(manager, keyed("reload"));
+  await until("the folder read again", async () => await manager.evaluate(() => document.querySelector("h1")?.textContent) === "Loaded Again");
+  expect(turns()).toBe(before + 2);
+  writeFileSync(join(own, "manifest.json"), JSON.stringify(manifest));
+  await press(manager, keyed("reload"));
+  await until("the old name back", async () => await manager.evaluate(() => document.querySelector("h1")?.textContent) === "Loaded Here");
+  await hush.waitFor("its icon", s => actionOf(s, loaded)?.shown);
+  await developer(false);
 });
 
 test("a tab with history keeps it when an address needs another kind of page, which opens in a new tab, and a new tab takes it in place", async () => {
@@ -1980,3 +2136,56 @@ test("a worker that keeps calling the extension API stays past the 30 s idle, so
   expect(await ask()).toBe(kept);
   await hush.call("task.end", { name: "wake" });
 }, 90_000);
+
+test("the search field shows once past 8 extensions, and a verb that fails keeps its note on its own row", async () => {
+  const many = join(runDir, "many");
+  mkdirSync(many, { recursive: true });
+  const made: string[] = [];
+  for (let n = 1; n <= 9; n++) {
+    const copy = join(many, `copy-${n}`);
+    cpSync(folder, copy, { recursive: true });
+    const manifest = JSON.parse(readFileSync(join(copy, "manifest.json"), "utf8"));
+    writeFileSync(join(copy, "manifest.json"), JSON.stringify({ ...manifest, name: `Many Copy ${n}`, description: `Copy number ${n}` }));
+    const installed = await hush.call("debug.extension", { path: copy });
+    expect(installed.ok).toBe(true);
+    made.push(installed.id);
+  }
+  // The relaunches closed the list's page, so the list opens again.
+  await hush.newTab(listPage);
+  await hush.waitFor("the new list in front", s => s.page?.url === listPage && !s.page.loading);
+  manager = hush.pages().filter(p => p.url().includes("://extensions")).at(-1)!;
+  await toList();
+  const finds = () => manager.evaluate(() => document.querySelectorAll(".find").length);
+  const names = () => manager.evaluate(() => [...document.querySelectorAll(".list .row .nm a")].map(a => a.textContent));
+  await until("the search field", async () => await finds() === 1).catch(async error => {
+    throw new Error(`${error.message}: ${JSON.stringify(await names())}`);
+  });
+  const total = (await names()).length;
+  expect(total).toBeGreaterThan(8);
+  await hush.capture("extension-list-many");
+
+  await press(manager, ".find input");
+  await hush.type("copy 3");
+  await until("one match", async () => (await names()).join() === "Many Copy 3");
+  expect(await finds()).toBe(1);
+  await manager.evaluate(() => { (document.querySelector(".find input") as HTMLInputElement).select(); });
+  await hush.type("zzz");
+  await until("no match", () => manager.evaluate(() => document.querySelector(".list.none")?.textContent === "No extension matches that search."));
+  await manager.evaluate(() => { (document.querySelector(".find input") as HTMLInputElement).select(); });
+  await hush.key("delete");
+  await until("every row back", async () => (await names()).length === total);
+  expect(await finds()).toBe(1);
+
+  // An extension whose folder is gone can't turn on, and the page says so on that row alone.
+  const broken = made[0], other = made[1];
+  await press(manager, keyed(`toggle:${broken}`));
+  await until("it off", async () => (await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === broken)?.enabled === false);
+  rmSync(join(many, "copy-1"), { recursive: true, force: true });
+  await press(manager, keyed(`toggle:${broken}`));
+  const notes = () => manager.evaluate(() => [...document.querySelectorAll(".list .row")].map(row => [row.getAttribute("data-extension"), row.querySelector("small.err")?.textContent ?? null])
+    .filter(([, note]) => note !== null));
+  await until("the row's note", async () => (await notes()).length === 1);
+  expect(await notes()).toEqual([[broken, "Hush couldn't turn Many Copy 1 on."]]);
+  expect(other).not.toBe(broken);
+  await hush.capture("extension-row-note");
+});

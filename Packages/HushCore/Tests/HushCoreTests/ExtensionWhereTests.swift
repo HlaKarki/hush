@@ -17,7 +17,7 @@ import HushCore
 
     @Test func otherwiseItCountsSpaces() {
         #expect(ExtensionWhere.text([(["General", "Work"], true), (["Campus"], false), (["Office"], false)]) == "2 of 4 Spaces")
-        #expect(ExtensionWhere.text([(["General"], false), (["Campus"], false)]) == "0 of 2 Spaces")
+        #expect(ExtensionWhere.text([(["General"], false), (["Campus"], false)]) == nil)
     }
 
     @Test func aGroupWithTwoSpacesIsNotOneSpace() {

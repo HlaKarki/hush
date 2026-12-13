@@ -35,6 +35,14 @@ import HushCore
         #expect(bar.pill.maxX == 894)
     }
 
+    @Test func theSlotForTheLoneAddButtonStaysAtEveryWidthThatHasRoomForIt() {
+        for width in [1032, 424, 256] as [CGFloat] {
+            let bar = layout(width: width, extensions: 28)
+            #expect(bar.extensions?.width == 28)
+            #expect(bar.extensions?.maxX == bar.ask.minX - 6)
+        }
+    }
+
     @Test func askClaudeIsAnIconTheSizeOfReloadAtEveryWidth() {
         for width in [1032, 420, 300] as [CGFloat] {
             let bar = layout(width: width)

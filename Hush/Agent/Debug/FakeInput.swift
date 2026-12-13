@@ -144,6 +144,24 @@ struct FakeInput {
                 "dim": .array(menu.items.filter { Self.dim($0, in: menu) }.map { JSON($0.title) })]
     }
 
+    // Reads a main menu submenu by its title or a "View > Developer" path without opening it or picking anything.
+    func mainMenu(path title: String) throws -> JSON {
+        guard var menu = NSApp.mainMenu else { throw ControlFailure("no_menu", "there is no main menu") }
+        for name in title.components(separatedBy: " > ") {
+            menu.delegate?.menuNeedsUpdate?(menu)
+            menu.update()
+            guard let item = menu.items.first(where: { $0.title == name }), let submenu = item.submenu else {
+                throw ControlFailure("no_item", "the menu has \(menu.items.map(\.title)), not \(name)")
+            }
+            menu = submenu
+        }
+        menu.delegate?.menuNeedsUpdate?(menu)
+        menu.update()
+        return ["items": .array(menu.items.map { JSON($0.title) }),
+                "checked": .array(menu.items.filter { $0.state == .on }.map { JSON($0.title) }),
+                "dim": .array(menu.items.filter { !$0.isSeparatorItem && $0.submenu == nil && !$0.isEnabled }.map { JSON($0.title) })]
+    }
+
     // AppKit dims an item with no action in a menu that enables its own items, and nothing validates a menu a test never opens.
     static func dim(_ item: NSMenuItem, in menu: NSMenu) -> Bool {
         guard !item.isSeparatorItem, item.submenu == nil, item.view == nil else { return false }
@@ -291,7 +309,7 @@ struct FakeInput {
 
     // A mouse wheel's notches come as line scrolls with no phase, which is how the sidebar tells them from a trackpad.
     // Each notch hit-tests again, since a Space switch mid-spin swaps the row under the pointer as it does for a mouse.
-    func wheel(at point: NSPoint, dx: Double, dy: Double, count: Int) async throws -> JSON {
+    func wheel(at point: NSPoint, dx: Double, dy: Double, count: Int, option: Bool = false) async throws -> JSON {
         var hits: [String] = []
         for index in 0..<max(1, count) {
             if index > 0 { try await Task.sleep(for: .milliseconds(30)) }
@@ -309,6 +327,7 @@ struct FakeInput {
             }
             // An unposted CGEvent has time 0, so it gets the uptime in nanoseconds that NSEvent reads as event time.
             cg.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
+            if option { cg.flags = .maskAlternate }
             guard let made = NSEvent(cgEvent: cg) else {
                 throw ControlFailure("wheel_failed", "NSEvent refused a scroll event")
             }

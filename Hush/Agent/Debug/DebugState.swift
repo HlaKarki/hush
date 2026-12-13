@@ -188,6 +188,7 @@ extension AppController {
             } ?? .null,
             "devTools": devToolsState(),
             "devBar": devBarState(),
+            "screenBar": screenBarState(),
             "built": .array(builtOverlays.map { JSON($0) }),
             "webDialog": webDialogState(),
             "zap": zapState(),
@@ -475,7 +476,21 @@ extension AppController {
         return ["shown": JSON(!bar.isHidden), "url": JSON(bar.isHidden ? nil : bar.label.stringValue), "frame": shellFrame(bar),
                 "offTip": JSON(bar.off.toolTip),
                 "buttons": ["inspect": shellFrame(bar.inspect), "console": shellFrame(bar.console), "network": shellFrame(bar.network),
-                            "capture": shellFrame(bar.capture), "off": shellFrame(bar.off)]]
+                            "capture": shellFrame(bar.capture), "screen": shellFrame(bar.screen), "off": shellFrame(bar.off)]]
+    }
+
+    func screenBarState() -> JSON {
+        guard let bar = subject.page?.screenChrome as? ScreenBar, bar.window != nil else { return .null }
+        func field(_ view: NSTextField) -> JSON { ["frame": view.isHidden ? .null : shellFrame(view), "text": JSON(view.stringValue)] }
+        func handle(_ view: ScreenHandle) -> JSON { view.isHidden ? .null : shellFrame(view) }
+        return ["frame": shellFrame(bar.strip), "width": field(bar.width), "height": field(bar.height),
+                "list": ["frame": shellFrame(bar.list), "title": JSON(bar.list.title)],
+                "fit": ["frame": bar.fit.isHidden ? .null : shellFrame(bar.fit), "title": JSON(bar.fit.title)],
+                "rotate": bar.rotate.isHidden ? .null : shellFrame(bar.rotate),
+                "agent": ["frame": bar.agent.isHidden ? .null : shellFrame(bar.agent), "on": JSON(bar.agent.state == .on)],
+                "done": shellFrame(bar.done),
+                "items": .array(bar.listTitles.map { JSON($0) }),
+                "handles": ["right": handle(bar.right), "bottom": handle(bar.bottom), "corner": handle(bar.corner)]]
     }
 
     func devToolsState() -> JSON {

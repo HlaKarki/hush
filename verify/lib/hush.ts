@@ -365,8 +365,8 @@ export class Hush {
 
   // Mouse wheel notches 30 ms apart at a point as in click, in lines signed like AppKit's deltas, so dx below 0 scrolls
   // toward what's to the right.
-  wheel(x: number, y: number, dx: number, opts: { dy?: number; count?: number } = {}) {
-    return this.call("debug.wheel", { x, y, dx, dy: opts.dy ?? 0, count: opts.count ?? 1 });
+  wheel(x: number, y: number, dx: number, opts: { dy?: number; count?: number; option?: boolean } = {}) {
+    return this.call("debug.wheel", { x, y, dx, dy: opts.dy ?? 0, count: opts.count ?? 1, option: opts.option ?? false });
   }
 
   type(text: string) {
@@ -386,6 +386,11 @@ export class Hush {
   // Picks an item from the context menu of whatever is at the point, without the menu's own mouse tracking.
   menu(x: number, y: number, title: string) {
     return this.call("debug.menu", { x, y, title });
+  }
+
+  // Reads a main menu submenu, like "View" or "View > Developer", as items, checked and dim, without opening it.
+  mainMenu(title: string) {
+    return this.call("debug.mainMenu", { title });
   }
 
   // A test instance can't open a real menu, so this draws one item's view from the menu at the point into a PNG.

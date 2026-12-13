@@ -13,7 +13,7 @@ extension AppController {
             if let result = try await agents.handle(request, client: client) { return .ok(id: request.id, result: result) }
             let result: JSON
             if testing, ["debug.key", "debug.click", "debug.type", "debug.drag", "debug.swipe", "debug.wheel",
-                         "debug.menu", "debug.menuView"].contains(request.verb) {
+                         "debug.menu", "debug.menuView", "debug.mainMenu"].contains(request.verb) {
                 if request.args["window"]?.string != "pip" {
                     let target = try debugOwnWindow(request.args) ?? main.window as? HushWindow
                     if let target { standInKey(target) }
@@ -187,10 +187,12 @@ extension AppController {
                 }
                 let count = Int(request.args["count"]?.number ?? 1)
                 let dy = request.args["dy"]?.number ?? 0
-                result = try await input.wheel(at: NSPoint(x: x, y: y), dx: dx, dy: dy, count: count)
+                result = try await input.wheel(at: NSPoint(x: x, y: y), dx: dx, dy: dy, count: count, option: request.args["option"]?.bool ?? false)
             case "debug.menu":
                 result = try input.chooseMenuItem(at: try request.args.point(), title: try request.args.required("title"),
                                             in: try debugOwnWindow(request.args))
+            case "debug.mainMenu":
+                result = try input.mainMenu(path: try request.args.required("title"))
             case "debug.menuView":
                 result = try captureMenuView(at: try request.args.point(), title: try request.args.required("title"),
                                              to: try request.args.required("path"), in: try debugOwnWindow(request.args))

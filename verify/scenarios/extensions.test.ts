@@ -292,6 +292,39 @@ test("a tab's load reaches an extension's tabs.onUpdated as loading and then com
   }
 });
 
+test("an extension's tabs.setZoom and getZoom go through the site zoom, so the badge and a second tab on the host follow", async () => {
+  const started = await hush.call("task.start", { name: "zoomer", space: "general", allow: ["*"] });
+  const agent = await hush.pageFor(started.targetIDs[0]);
+  await agent.goto(`chrome-extension://${id}/popup.html`);
+  const tabOf = (tail: string) => agent.evaluate(tail => new Promise<number>(done => (globalThis as any).chrome.tabs.query({}, (all: any[]) => done(all.find(t => t.url?.endsWith(tail))?.id)))
+    , tail);
+  const zoomOf = (tab: number) => agent.evaluate(tab => new Promise<number>(done => (globalThis as any).chrome.tabs.getZoom(tab, done)), tab);
+  try {
+    await hush.newTab(fixtures.url("/second") + "?zoomA");
+    await hush.waitFor("the first tab", s => s.page?.url?.endsWith("?zoomA") && !s.page.loading);
+    await hush.newTab(fixtures.url("/second") + "?zoomB");
+    await hush.waitFor("the second tab", s => s.page?.url?.endsWith("?zoomB") && !s.page.loading);
+    const [a, b] = [await tabOf("?zoomA"), await tabOf("?zoomB")];
+    expect(typeof a).toBe("number");
+    await agent.evaluate(tab => new Promise<void>(done => (globalThis as any).chrome.tabs.setZoom(tab, 1.25, done)), a);
+    const zoomed = await hush.waitFor("125% in the shown tab with its badge", s => Math.abs(s.page.zoom - 1.25) < 0.001 && s.toolbar.zoom.text === "125%");
+    expect(zoomed.toolbar.zoom.shown).toBe(true);
+    expect(Math.abs((await zoomOf(a)) - 1.25)).toBeLessThan(0.001);
+    expect(Math.abs((await zoomOf(b)) - 1.25)).toBeLessThan(0.001);
+    await agent.evaluate(tab => new Promise<void>(done => (globalThis as any).chrome.tabs.setZoom(tab, 99, done)), b);
+    await hush.waitFor("the largest step", s => Math.abs(s.page.zoom - 5) < 0.001);
+  } finally {
+    const a = await tabOf("?zoomA").catch(() => undefined);
+    if (a !== undefined) await agent.evaluate(tab => new Promise<void>(done => (globalThis as any).chrome.tabs.setZoom(tab, 1, done)), a);
+    await hush.waitFor("zoom back at 100%", s => Math.abs(s.page.zoom - 1) < 0.001 && !s.toolbar.zoom.shown);
+    await hush.call("task.end", { name: "zoomer" });
+    for (const tail of ["?zoomB", "?zoomA"]) {
+      await hush.key("w", "cmd");
+      await hush.waitFor("the tab closed", s => !s.tabs.general.open.some((t: any) => t.url?.endsWith(tail)));
+    }
+  }
+});
+
 test("an optional permission asks on the shown tab, and Allow grants it after the click closes the popup", async () => {
   const request = `new Promise(done => chrome.permissions.request({ permissions: ['${optional.popup}'] }, done))`;
   const state = await hush.state();

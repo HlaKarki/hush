@@ -1,4 +1,5 @@
 import AppKit
+import HushCore
 import WebKit
 
 extension HushBrowser: WKWebExtensionWindow {
@@ -59,6 +60,14 @@ extension HushPage: WKWebExtensionTab {
 
     func size(for context: WKWebExtensionContext) -> CGSize {
         screen.map { CGSize(width: $0.size.width, height: $0.size.height) } ?? hostView.bounds.size
+    }
+
+    func zoomFactor(for context: WKWebExtensionContext) -> Double { zoom }
+
+    // Without this WebKit sets the web view's pageZoom itself, so the badge, the profile's per-host zoom and the other tabs would stop following it.
+    func setZoomFactor(_ zoomFactor: Double, for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        setZoom(min(max(zoomFactor, ZoomSteps.all[0]), ZoomSteps.all[ZoomSteps.all.count - 1]))
+        completionHandler(nil)
     }
 
     func close(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {

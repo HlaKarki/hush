@@ -663,6 +663,7 @@ final class HushPage: NSObject {
         guard abs(Double(zoomFactor) - factor) > 0.0001 else { return }
         zoomFactor = CGFloat(factor)
         applyZoom()
+        profile.extensions.tabChanged(self, .zoomFactor)
         onChange?(self)
     }
     func resetZoom() { setZoom(1) }

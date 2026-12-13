@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { copyFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { center, row } from "../lib/sidebar";
@@ -29,11 +31,37 @@ const active = async () => {
 const sees = (): Promise<[number, number]> => hush.page().evaluate(() => [innerWidth, innerHeight]);
 const inside = (inner: any, outer: any) => inner.x >= outer.x - 0.5 && inner.y >= outer.y - 0.5 && inner.x + inner.w <= outer.x + outer.w + 0.5 && inner.y + inner.h <= outer.y + outer.h + 0.5;
 
+// HUSH_SIZE_SHOTS names a folder that gets a copy of each capture a scenario keeps, since the run folder is deleted.
+const keep = async (label: string, name: string) => {
+  const path = await hush.capture(label);
+  const folder = process.env.HUSH_SIZE_SHOTS;
+  if (folder) {
+    mkdirSync(folder, { recursive: true });
+    copyFileSync(path, join(folder, `${name}.png`));
+  }
+};
+
+let density = 2;
+
+// Capture's area drag across the whole shown frame, and the image it copies.
+async function captureWhole() {
+  await hush.key("2", "cmd", "shift");
+  let s = await hush.waitFor("the capture bar", s => s.capture?.label === "Click a part or drag an area to capture" && s.capture.focused);
+  const layer = s.capture.frame;
+  const from: [number, number] = [layer.x + 1, layer.y + 1];
+  const to: [number, number] = [layer.x + layer.w, layer.y + layer.h];
+  await hush.drag(from, to, { release: false });
+  await hush.drag(to, to, { press: false });
+  s = await hush.waitFor("the copied toast", s => s.capture === null && s.toast?.text === "Copied capture");
+  return { image: s.clipboardImage, layer };
+}
+
 let loadId: number;
 const sameLoad = async () => expect(await hush.page().evaluate(() => (window as any).loadId)).toBe(loadId);
 
 test("Ctrl+Cmd+R opens the Phone size, the page sees 390 wide, and the frame sits centred in the page's card", async () => {
   const before = await hush.state();
+  density = await hush.page().evaluate(() => devicePixelRatio);
   loadId = await hush.page().evaluate(() => (window as any).loadId);
   await hush.key("r", "ctrl", "cmd");
   const s = await hush.waitFor("the size bar", s => s.screenBar && s.screenBar.width.text === "390");
@@ -51,7 +79,14 @@ test("Ctrl+Cmd+R opens the Phone size, the page sees 390 wide, and the frame sit
   await sameLoad();
   expect(s.screenBar.frame.y).toBeGreaterThanOrEqual(host.y - 0.5);
   expect(view.y).toBeGreaterThanOrEqual(s.screenBar.frame.y + s.screenBar.frame.h - 0.5);
-  await hush.capture("screen-phone");
+  await keep("screen-phone", "phone");
+});
+
+test("Capture in Phone gives the picked width times the screen's density, not the width it shows", async () => {
+  const { image, layer } = await captureWhole();
+  expect(layer.w).toBeLessThan(390);
+  expect(Math.abs(image.width - 390 * density)).toBeLessThanOrEqual(density);
+  expect(Math.abs(image.height - 844 * density)).toBeLessThanOrEqual(density * 2);
 });
 
 test("the list, the fields, Rotate and the handles change the size, and 100% shows the page at zoom 1", async () => {
@@ -172,26 +207,36 @@ test("zooming the same site in another tab changes its site zoom but not the fra
 });
 
 // At 100% a Desktop frame runs past the room both ways, so a wheel the page doesn't use is the frame's to scroll.
-async function pastRoom() {
+async function pastRoom(shot = false) {
   let s = await hush.state();
   const list = center(s.screenBar.list.frame);
   await hush.menu(list[0], list[1], "Desktop");
   await hush.waitFor("the desktop size", s => s.screenBar?.width.text === "1440");
+  if (shot) await keep("screen-desktop", "desktop");
   s = await hush.state();
   const fit = center(s.screenBar.fit.frame);
   await hush.menu(fit[0], fit[1], "100%");
   await hush.waitFor("100%", s => s.screenBar?.fit.title === "100%");
 }
+// A check that something stayed put can only wait, so it waits this long for a late event to move it.
+const settle = 400;
+async function until<T>(what: string, read: () => Promise<T>, done: (value: T) => boolean, ms = 10000): Promise<T> {
+  const end = performance.now() + ms;
+  for (;;) {
+    const value = await read();
+    if (done(value)) return value;
+    if (performance.now() > end) throw new Error(`timed out waiting for ${what}, last ${JSON.stringify(value)}`);
+    await Bun.sleep(50);
+  }
+}
 const shown = async () => (await active()).entry.screen.view;
 const scrollY = () => hush.page().evaluate(() => scrollY);
 
 test("at 100% a wheel over a page that can't scroll moves the frame", async () => {
-  await pastRoom();
+  await pastRoom(true);
   const view = await shown();
   await hush.wheel(view.x + 40, view.y + 200, 0, { dy: -3 });
-  await Bun.sleep(400);
-  const after = await shown();
-  expect(after.y).not.toBe(view.y);
+  const after = await until("the frame to move", shown, v => v.y !== view.y);
   expect(Math.abs(after.y - view.y)).toBeLessThanOrEqual(900 - 692 + 1);
   expect(after.x).toBe(view.x);
 });
@@ -202,22 +247,21 @@ test("on a tall page the wheel scrolls the page and the frame stays, and at the 
   await pastRoom();
   const view = await shown();
   await hush.wheel(view.x + 400, view.y + 400, 0, { dy: -3 });
-  await Bun.sleep(400);
-  expect(await scrollY()).not.toBe(0);
+  await until("the page to scroll", scrollY, y => y !== 0);
+  await Bun.sleep(settle);
   expect(await shown()).toEqual(view);
   for (let i = 0; i < 40 && (await scrollY()) < 2100 - 1; i++) await hush.wheel(view.x + 400, view.y + 400, 0, { dy: -30, count: 4 });
   expect(await scrollY()).toBeGreaterThanOrEqual(2100 - 1);
   await hush.wheel(view.x + 400, view.y + 400, 0, { dy: -30, count: 4 });
-  await Bun.sleep(400);
-  expect((await shown()).y).not.toBe(view.y);
+  await until("the frame to move at the page's end", shown, v => v.y !== view.y);
 });
 
 test("a wheel over an inner pane scrolls the pane and the frame stays", async () => {
   await hush.page().evaluate(() => { scrollTo(0, 0); document.getElementById("pane")!.scrollTop = 0; });
   const view = await shown();
   await hush.wheel(view.x + 100, view.y + 450, 0, { dy: -3 });
-  await Bun.sleep(400);
-  expect(await hush.page().evaluate(() => document.getElementById("pane")!.scrollTop)).not.toBe(0);
+  await until("the pane to scroll", () => hush.page().evaluate(() => document.getElementById("pane")!.scrollTop), top => top !== 0);
+  await Bun.sleep(settle);
   expect(await scrollY()).toBe(0);
   expect(await shown()).toEqual(view);
 });
@@ -226,20 +270,31 @@ test("a sideways two finger scroll moves the frame and never goes Back", async (
   const before = await active();
   const view = before.entry.screen.view;
   await hush.swipe(view.x + 400, view.y + 400, -300);
-  await Bun.sleep(600);
-  const after = await active();
-  expect(after.entry.screen.view.x).not.toBe(view.x);
+  const after = await until("the frame to move sideways", active, a => a.entry.screen.view.x !== view.x);
   expect(after.entry.url).toBe(before.entry.url);
   expect(after.entry.commits).toBe(before.entry.commits);
   await hush.swipe(view.x + 400, view.y + 400, 300);
-  await Bun.sleep(600);
+  await Bun.sleep(settle);
   expect((await active()).entry.url).toBe(before.entry.url);
+});
+
+test("Capture with the frame scrolled at 100% still gives the picked width", async () => {
+  const before = await shown();
+  const { image, layer } = await captureWhole();
+  expect(layer.w).toBeLessThan(1440);
+  const { entry } = await active();
+  expect(entry.screen.zoom).toBe(1);
+  expect(Math.abs(image.width - layer.w * density)).toBeLessThanOrEqual(density);
+  expect(Math.abs(image.height - layer.h * density)).toBeLessThanOrEqual(density);
+  expect(await shown()).toEqual(before);
+  await keep("screen-scrolled-100", "scrolled-100");
 });
 
 test("the find bar opens below the size bar", async () => {
   await hush.key("f", "cmd");
   const s = await hush.waitFor("the find bar", s => s.find?.shown);
   expect(s.find.frame.y).toBeGreaterThanOrEqual(s.screenBar.frame.y + s.screenBar.frame.h - 0.5);
+  await keep("screen-find", "find-under-bar");
   await hush.key("escape");
 });
 
@@ -271,7 +326,8 @@ test("in the narrowest split pane every shown control sits inside the pane, and 
   if (bar.rotate == null) expect(bar.items).toContain("Rotate");
   if (bar.fit.frame == null) expect(bar.items).toEqual(expect.arrayContaining(["Fit", "100%"]));
   if (bar.agent.frame == null) expect(bar.items).toContain("Phone User Agent");
-  await hush.capture("screen-narrow-split");
+  expect(inside((await active()).entry.screen.shown, pane)).toBe(true);
+  await keep("screen-narrow-split", "narrow-split");
   await hush.key("escape");
 });
 

@@ -1126,8 +1126,20 @@ test("a chat acts in the tab the user asked from behind a glow and a pill, the u
   await hush.type("drive stay");
   await hush.key("return");
   await hush.waitFor("Claude working in the tab a third time", s => s.drives.length === 1 && s.lends[0]?.drive === "driving");
+  // The size bar's strip and the margin around its frame are the user's tool, so a click there leaves Claude working.
+  await hush.key("r", "ctrl", "cmd");
+  s = await hush.waitFor("the size bar over the driven tab", s => s.screenBar != null);
+  const shown = (await hush.listPages()).find((p: any) => p.tab === s.tabs.general.active).screen.shown;
+  await hush.click(s.screenBar.frame.x + 6, s.screenBar.frame.y + s.screenBar.frame.h / 2);
+  await hush.click(shown.x - 30, shown.y + 100);
+  await Bun.sleep(400);
+  s = await hush.state();
+  expect(s.lends[0].drive).toBe("driving");
+  expect(s.toast?.text).not.toBe("Claude stopped working in this tab");
   await hush.click(page.x + page.w / 2, page.y + page.h * 0.3);
   s = await hush.waitFor("the tab taken back by a click", s => s.lends[0]?.drive === "taken" && s.drives.length === 0 && s.answerCard.send.stop);
+  await hush.key("r", "ctrl", "cmd");
+  await hush.waitFor("the size bar gone", s => s.screenBar == null);
   await hush.click(...center(s.answerCard.send.frame));
   await hush.waitFor("the chat stopped after the take back", s => run(s, chat)?.state === "stopped" && s.lends.length === 0);
 

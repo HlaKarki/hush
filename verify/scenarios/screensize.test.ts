@@ -171,7 +171,8 @@ test("zooming the same site in another tab changes its site zoom but not the fra
   expect((await sees())[0]).toBe(w);
 });
 
-test("at 100% a frame past its room scrolls with Option and the wheel, and a plain wheel over a page that can't scroll leaves it", async () => {
+// At 100% a Desktop frame runs past the room both ways, so a wheel the page doesn't use is the frame's to scroll.
+async function pastRoom() {
   let s = await hush.state();
   const list = center(s.screenBar.list.frame);
   await hush.menu(list[0], list[1], "Desktop");
@@ -179,20 +180,60 @@ test("at 100% a frame past its room scrolls with Option and the wheel, and a pla
   s = await hush.state();
   const fit = center(s.screenBar.fit.frame);
   await hush.menu(fit[0], fit[1], "100%");
-  s = await hush.waitFor("the frame bigger than the room", async s => s.screenBar != null);
-  const { entry } = await active();
-  const view = entry.screen.view;
-  const before = view;
+  await hush.waitFor("100%", s => s.screenBar?.fit.title === "100%");
+}
+const shown = async () => (await active()).entry.screen.view;
+const scrollY = () => hush.page().evaluate(() => scrollY);
+
+test("at 100% a wheel over a page that can't scroll moves the frame", async () => {
+  await pastRoom();
+  const view = await shown();
   await hush.wheel(view.x + 40, view.y + 200, 0, { dy: -3 });
-  await Bun.sleep(300);
-  const after = (await active()).entry.screen.view;
-  expect(after.y).toBe(before.y);
-  await hush.wheel(view.x + 40, view.y + 200, 0, { dy: -3, option: true });
-  await Bun.sleep(300);
-  const moved = (await active()).entry.screen.view;
-  expect(moved.y).not.toBe(before.y);
-  expect(Math.abs(moved.y - before.y)).toBeLessThanOrEqual(900 - 692 + 1);
-  expect(moved.x).toBe(before.x);
+  await Bun.sleep(400);
+  const after = await shown();
+  expect(after.y).not.toBe(view.y);
+  expect(Math.abs(after.y - view.y)).toBeLessThanOrEqual(900 - 692 + 1);
+  expect(after.x).toBe(view.x);
+});
+
+test("on a tall page the wheel scrolls the page and the frame stays, and at the page's end the frame moves", async () => {
+  await hush.open(fixtures.url("/screen-scroll"));
+  await hush.waitFor("the scroll page", s => s.page?.title === "Scroll" && !s.page.loading && s.screenBar != null);
+  await pastRoom();
+  const view = await shown();
+  await hush.wheel(view.x + 400, view.y + 400, 0, { dy: -3 });
+  await Bun.sleep(400);
+  expect(await scrollY()).not.toBe(0);
+  expect(await shown()).toEqual(view);
+  for (let i = 0; i < 40 && (await scrollY()) < 2100 - 1; i++) await hush.wheel(view.x + 400, view.y + 400, 0, { dy: -30, count: 4 });
+  expect(await scrollY()).toBeGreaterThanOrEqual(2100 - 1);
+  await hush.wheel(view.x + 400, view.y + 400, 0, { dy: -30, count: 4 });
+  await Bun.sleep(400);
+  expect((await shown()).y).not.toBe(view.y);
+});
+
+test("a wheel over an inner pane scrolls the pane and the frame stays", async () => {
+  await hush.page().evaluate(() => { scrollTo(0, 0); document.getElementById("pane")!.scrollTop = 0; });
+  const view = await shown();
+  await hush.wheel(view.x + 100, view.y + 450, 0, { dy: -3 });
+  await Bun.sleep(400);
+  expect(await hush.page().evaluate(() => document.getElementById("pane")!.scrollTop)).not.toBe(0);
+  expect(await scrollY()).toBe(0);
+  expect(await shown()).toEqual(view);
+});
+
+test("a sideways two finger scroll moves the frame and never goes Back", async () => {
+  const before = await active();
+  const view = before.entry.screen.view;
+  await hush.swipe(view.x + 400, view.y + 400, -300);
+  await Bun.sleep(600);
+  const after = await active();
+  expect(after.entry.screen.view.x).not.toBe(view.x);
+  expect(after.entry.url).toBe(before.entry.url);
+  expect(after.entry.commits).toBe(before.entry.commits);
+  await hush.swipe(view.x + 400, view.y + 400, 300);
+  await Bun.sleep(600);
+  expect((await active()).entry.url).toBe(before.entry.url);
 });
 
 test("the find bar opens below the size bar", async () => {
@@ -202,16 +243,48 @@ test("the find bar opens below the size bar", async () => {
   await hush.key("escape");
 });
 
+test("in the narrowest split pane every shown control sits inside the pane, and the dropped ones move into the list", async () => {
+  for (const [path, title] of [["/third", "Third"], ["/hello", "Hello"]]) {
+    await hush.newTab(fixtures.url(path));
+    await hush.waitFor(title, s => s.page?.title === title);
+  }
+  let s = await hush.waitFor("four tabs listed", s => s.tabs.general.open.length >= 4 && s.tabs.general.open.every((t: any) => t.title));
+  const id = (title: string) => s.tabs.general.open.find((t: any) => t.title === title).id;
+  let panes = 1;
+  for (const title of ["Scroll", "Second", "Third"]) {
+    await hush.click(...center(row(s, id(title)).frame), "left", 1, ["opt"]);
+    panes++;
+    s = await hush.waitFor(`${title} in the split`, x => x.panes.length === panes);
+  }
+  const mine = s.panes.find((p: any) => p.tab === id("Scroll"));
+  await hush.click(...center(mine.frame));
+  s = await hush.waitFor("the screen pane focused", s => s.panes.find((p: any) => p.focused)?.tab === id("Scroll") && s.screenBar != null);
+  const pane = s.panes.find((p: any) => p.focused).frame;
+  expect(pane.w).toBeLessThan(300);
+  const bar = s.screenBar;
+  const pieces = [bar.width.frame, bar.height.frame, bar.list.frame, bar.fit.frame, bar.rotate, bar.agent.frame, bar.done];
+  const shownPieces = pieces.filter(f => f != null);
+  expect(shownPieces.length).toBeGreaterThan(0);
+  for (const f of shownPieces) expect(inside(f, pane)).toBe(true);
+  const dropped = pieces.length - shownPieces.length;
+  expect(dropped).toBeGreaterThan(0);
+  if (bar.rotate == null) expect(bar.items).toContain("Rotate");
+  if (bar.fit.frame == null) expect(bar.items).toEqual(expect.arrayContaining(["Fit", "100%"]));
+  if (bar.agent.frame == null) expect(bar.items).toContain("Phone User Agent");
+  await hush.capture("screen-narrow-split");
+  await hush.key("escape");
+});
+
 test("Done restores the full frame and the site's zoom, and a relaunch brings the tab back with no mode", async () => {
   const s = await hush.state();
-  const host = s.panes[0].frame;
+  const host = s.panes.find((p: any) => p.focused).frame;
   await hush.click(...center(s.screenBar.done));
   const done = await hush.waitFor("the bar gone", s => s.screenBar == null);
   const { entry } = await active();
   expect(entry.screen).toBeNull();
   expect(entry.zoom).toBeCloseTo(1.1, 5);
   expect(entry.frame).toEqual(host);
-  expect((await sees())[0]).toBeGreaterThan(900);
+  expect(Math.abs((await sees())[0] - host.w / 1.1)).toBeLessThan(2);
   expect((await hush.mainMenu("View")).dim).not.toContain("Zoom In");
   expect((await hush.mainMenu("View > Developer")).checked).not.toContain("Screen Size");
 
@@ -220,7 +293,7 @@ test("Done restores the full frame and the site's zoom, and a relaunch brings th
   const dir = hush.dir;
   expectQuit(await hush.quit());
   hush = await Hush.launch("screensize", { dir, args: ["--hush-sleep-after", "1", "--hush-restored-awake"] });
-  const back = await hush.waitFor("the tab back", s => s.page?.title === "Hello" && !s.page.loading);
+  const back = await hush.waitFor("the tab back", s => s.page?.title === "Scroll" && !s.page.loading);
   expect(back.screenBar).toBeNull();
   expect((await active()).entry.screen).toBeNull();
 });

@@ -365,8 +365,8 @@ export class Hush {
 
   // Mouse wheel notches 30 ms apart at a point as in click, in lines signed like AppKit's deltas, so dx below 0 scrolls
   // toward what's to the right.
-  wheel(x: number, y: number, dx: number, opts: { dy?: number; count?: number; option?: boolean } = {}) {
-    return this.call("debug.wheel", { x, y, dx, dy: opts.dy ?? 0, count: opts.count ?? 1, option: opts.option ?? false });
+  wheel(x: number, y: number, dx: number, opts: { dy?: number; count?: number } = {}) {
+    return this.call("debug.wheel", { x, y, dx, dy: opts.dy ?? 0, count: opts.count ?? 1 });
   }
 
   type(text: string) {

@@ -76,6 +76,8 @@ enum WebKitSPI {
     static let simulateMouseMove = SPI("_simulateMouseMove:", on: WKWebView.self, loses: "hover and mouse moves do nothing")
     static let setShouldSuppressFirstResponderChanges = SPI("_setShouldSuppressFirstResponderChanges:", on: WKWebView.self,
                                                             loses: "a page's own focus() takes the window's focus from the command bar")
+    static let rubberBanding = SPI("_rubberBandingEnabled", on: WKWebView.self, loses: "a trackpad gesture at a pinned edge of a frame past its room bounces instead of moving the frame")
+    static let setRubberBanding = SPI("_setRubberBandingEnabled:", on: WKWebView.self, loses: "a trackpad gesture at a pinned edge of a frame past its room bounces instead of moving the frame")
     static let pinnedState = SPI("_pinnedState", on: WKWebView.self, loses: "a swipe back works from any scroll position")
     static let sessionState = SPI("_sessionState", on: WKWebView.self, loses: "a busy page that leaves its content process loses its back list")
     static let restoreSessionState = SPI("_restoreSessionState:andNavigate:", on: WKWebView.self, loses: "a busy page that leaves its content process loses its back list")
@@ -138,6 +140,14 @@ enum WebKitSPI {
             afterMouseEvents(web) { done(()) }
         })
     }
+
+    static let unusedWheel: Bool = {
+        let selector = NSSelectorFromString("_webView:didNotHandleWheelEvent:")
+        let declared = objc_getProtocol("WKUIDelegatePrivate").map {
+            protocol_getMethodDescription($0, selector, false, true).name != nil
+        } ?? false
+        return check(declared, "WKUIDelegatePrivate's wheel event the page didn't use", "a frame past its room doesn't scroll with the wheel")
+    }()
 
     static let beforeUnloadPanel: Bool = {
         let selector = NSSelectorFromString("_webView:runBeforeUnloadConfirmPanelWithMessage:initiatedByFrame:completionHandler:")

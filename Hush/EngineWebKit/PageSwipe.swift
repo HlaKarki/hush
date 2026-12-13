@@ -81,7 +81,7 @@ extension PageWebView {
     }
 
     func swipeCan(_ way: HistorySwipe.Direction) -> Bool {
-        guard NSEvent.isSwipeTrackingFromScrollEventsEnabled, let owner, pinned(for: way) else { return false }
+        guard NSEvent.isSwipeTrackingFromScrollEventsEnabled, let owner, !owner.screenPastRoomSideways, pinned(for: way) else { return false }
         return way == .back ? canGoBack || owner.back?.canLeaveBack(owner) == true : canGoForward
     }
 

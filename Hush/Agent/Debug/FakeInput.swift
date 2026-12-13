@@ -309,14 +309,15 @@ struct FakeInput {
 
     // A mouse wheel's notches come as line scrolls with no phase, which is how the sidebar tells them from a trackpad.
     // Each notch hit-tests again, since a Space switch mid-spin swaps the row under the pointer as it does for a mouse.
-    func wheel(at point: NSPoint, dx: Double, dy: Double, count: Int, option: Bool = false) async throws -> JSON {
+    func wheel(at point: NSPoint, dx: Double, dy: Double, count: Int) async throws -> JSON {
         var hits: [String] = []
         for index in 0..<max(1, count) {
             if index > 0 { try await Task.sleep(for: .milliseconds(30)) }
             guard let content = window?.contentView else {
                 throw ControlFailure("no_window", "there is no window to scroll in")
             }
-            guard let hit = content.hitTest(NSPoint(x: point.x, y: content.bounds.height - point.y)) else {
+            let location = NSPoint(x: point.x, y: content.bounds.height - point.y)
+            guard let hit = content.hitTest(location) else {
                 throw ControlFailure("wheel_failed", "nothing at \(point) takes a scroll")
             }
             hits.append(String(describing: type(of: hit)))
@@ -326,8 +327,9 @@ struct FakeInput {
                 throw ControlFailure("wheel_failed", "CGEvent refused a scroll event")
             }
             // An unposted CGEvent has time 0, so it gets the uptime in nanoseconds that NSEvent reads as event time.
+            // An event with no window reads its CGEvent point flipped on the primary screen as its location, which WebKit takes the wheel's target from.
+            cg.location = CGPoint(x: location.x, y: (NSScreen.screens.first?.frame.height ?? 0) - location.y)
             cg.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
-            if option { cg.flags = .maskAlternate }
             guard let made = NSEvent(cgEvent: cg) else {
                 throw ControlFailure("wheel_failed", "NSEvent refused a scroll event")
             }

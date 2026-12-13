@@ -54,6 +54,7 @@ final class HushPage: NSObject {
     var screenChrome: PageScreenChrome?
     var screenArea: ScreenArea?
     var screenOffset = CGPoint.zero
+    var screenRubber: UInt?
     private static var sessions = 0
     let sessionID: Int
     var onChange: ((HushPage) -> Void)?

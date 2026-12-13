@@ -187,7 +187,7 @@ extension AppController {
                 }
                 let count = Int(request.args["count"]?.number ?? 1)
                 let dy = request.args["dy"]?.number ?? 0
-                result = try await input.wheel(at: NSPoint(x: x, y: y), dx: dx, dy: dy, count: count, option: request.args["option"]?.bool ?? false)
+                result = try await input.wheel(at: NSPoint(x: x, y: y), dx: dx, dy: dy, count: count)
             case "debug.menu":
                 result = try input.chooseMenuItem(at: try request.args.point(), title: try request.args.required("title"),
                                             in: try debugOwnWindow(request.args))

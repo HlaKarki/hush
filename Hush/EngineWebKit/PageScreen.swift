@@ -59,6 +59,7 @@ extension HushPage {
         let was = screen
         screen = mode
         if mode != nil {
+            _ = WebKitSPI.unusedWheel
             let area = screenArea ?? makeScreenArea()
             if let chrome, chrome !== screenChrome {
                 screenChrome?.removeFromSuperview()
@@ -79,6 +80,7 @@ extension HushPage {
             screenChrome = nil
             screenArea = nil
             screenLayout = nil
+            syncRubberBanding()
             if let web {
                 web.autoresizingMask = [.width, .height]
                 web.frame = hostView.bounds
@@ -103,6 +105,7 @@ extension HushPage {
         let area = screenArea ?? makeScreenArea()
         view.autoresizingMask = []
         area.addSubview(view)
+        screenRubber = nil
         layoutScreen()
         applyZoom()
     }
@@ -126,8 +129,34 @@ extension HushPage {
         clampOffset(in: area)
         place(layout, in: area)
         applyZoom()
+        syncRubberBanding()
         tellChrome()
         return layout
+    }
+
+    var screenPastRoomSideways: Bool {
+        guard let layout = screenLayout, let area = screenArea else { return false }
+        return layout.frame.width > area.bounds.width + 0.001
+    }
+
+    // The bounce at a pinned edge would use up the gesture the frame needs, so it is off while the frame scrolls and back as it was after.
+    private func syncRubberBanding() {
+        guard let web else { return }
+        if screenLayout?.scrolls == true {
+            guard screenRubber == nil, let was = WebKitSPI.rubberBanding.uint(web) else { return }
+            screenRubber = was
+            WebKitSPI.setRubberBanding.set(web, 0)
+        } else if let was = screenRubber {
+            WebKitSPI.setRubberBanding.set(web, was)
+            screenRubber = nil
+        }
+    }
+
+    // WebKit hands a wheel the page left unused to its UI delegate, never up to the view's superview.
+    @objc(_webView:didNotHandleWheelEvent:)
+    func unusedWheel(_ webView: WKWebView, event: NSEvent) {
+        guard screenLayout?.scrolls == true else { return }
+        screenArea?.scrollWheel(with: event)
     }
 
     // The edge follows the pointer at the zoom the frame had, and a refit at the end of the drag picks the zoom again.

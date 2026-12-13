@@ -191,9 +191,9 @@ extension AppController {
         let had = profile?.installedExtensions().contains { $0.id == id } == true
         if storeFailure?.page === page { storeFailure = nil }
         storeAdding = StoreAdding(id: id, page: page)
-        Task {
-            let failure = await addFromStore(id, on: page, in: space, under: under) { [weak self] step in
-                guard let self, storeAdding?.id == id, storeAdding?.downloaded == false else { return }
+        Task { [self, page] in
+            let failure = await addFromStore(id, on: page, in: space, under: under) { [self] step in
+                guard storeAdding?.id == id, storeAdding?.downloaded == false else { return }
                 storeAdding?.progress = step
                 storeAdding?.downloaded = step == nil
                 showStoreOffer()

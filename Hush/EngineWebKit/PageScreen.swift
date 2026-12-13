@@ -112,6 +112,7 @@ extension HushPage {
             }
             applyZoom()
         }
+        attachInspector()
         applyAgent(reload: true)
         if hadFocus, let web { web.window?.makeFirstResponder(web) }
         onChange?(self)
@@ -124,6 +125,7 @@ extension HushPage {
             view.autoresizingMask = [.width, .height]
             hostView.addSubview(view)
             applyZoom()
+            attachInspector()
             return
         }
         let area = screenArea ?? makeScreenArea()
@@ -132,6 +134,7 @@ extension HushPage {
         screenRubber = nil
         layoutScreen()
         applyZoom()
+        attachInspector()
     }
 
     private func makeScreenArea() -> ScreenArea {
@@ -165,6 +168,12 @@ extension HushPage {
     }
 
     // The bounce at a pinned edge would use up the gesture the frame needs, so it is off while the frame scrolls and back as it was after.
+    // WebKit docks the inspector by shrinking the attachment view, so in the mode that is the area and not the host the chrome shares.
+    func attachInspector() {
+        guard let web else { return }
+        WebKitSPI.setInspectorAttachmentView.send(web, screen == nil ? nil : screenArea)
+    }
+
     private func syncRubberBanding() {
         guard let web else { return }
         if screenLayout?.scrolls == true {

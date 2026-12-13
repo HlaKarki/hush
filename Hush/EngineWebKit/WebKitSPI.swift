@@ -78,6 +78,7 @@ enum WebKitSPI {
                                                             loses: "a page's own focus() takes the window's focus from the command bar")
     static let rubberBanding = SPI("_rubberBandingEnabled", on: WKWebView.self, loses: "a trackpad gesture at a pinned edge of a frame past its room bounces instead of moving the frame")
     static let setRubberBanding = SPI("_setRubberBandingEnabled:", on: WKWebView.self, loses: "a trackpad gesture at a pinned edge of a frame past its room bounces instead of moving the frame")
+    static let setInspectorAttachmentView = SPI("_setInspectorAttachmentView:", on: WKWebView.self, loses: "Web Inspector opens in its own window beside a screen size frame")
     static let pinnedState = SPI("_pinnedState", on: WKWebView.self, loses: "a swipe back works from any scroll position")
     static let sessionState = SPI("_sessionState", on: WKWebView.self, loses: "a busy page that leaves its content process loses its back list")
     static let restoreSessionState = SPI("_restoreSessionState:andNavigate:", on: WKWebView.self, loses: "a busy page that leaves its content process loses its back list")

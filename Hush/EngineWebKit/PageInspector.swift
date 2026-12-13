@@ -50,6 +50,7 @@ extension HushPage {
     private func showInspector(_ panel: DevToolsPanel) {
         guard onRefused == nil, !closing, let web else { return Log.line("no Web Inspector for this page") }
         arm(web)
+        attachInspector()
         inspected = panel
         Log.line("Web Inspector asked for, \(panel)\(profile.testing ? ", recorded with nothing opened" : "")")
         // A test instance still looks the private calls up, so a WebKit that lost one says so in the log.

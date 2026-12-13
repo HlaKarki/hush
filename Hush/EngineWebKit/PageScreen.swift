@@ -121,7 +121,7 @@ extension HushPage {
     func layoutScreen() -> ScreenLayout? {
         guard let mode = screen, let area = screenArea else { return nil }
         guard var layout = ScreenFit.layout(mode, room: area.bounds.size) else { return screenLayout }
-        layout = ScreenFit.snapped(layout, size: mode.size, scale: 1)
+        layout = ScreenFit.snapped(layout, size: mode.size)
         screenLayout = layout
         clampOffset(in: area)
         place(layout, in: area)

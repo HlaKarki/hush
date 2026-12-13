@@ -34,11 +34,11 @@ import HushCore
     @Test func snappedFrameLaysTheWidthOutExactly() throws {
         let size = ScreenSize(width: 820, height: 1180)
         let fitted = try #require(layout(820, 1180))
-        let snapped = ScreenFit.snapped(fitted, size: size, scale: 1)
+        let snapped = ScreenFit.snapped(fitted, size: size)
         #expect(Int((snapped.frame.width / snapped.zoom).rounded(.down)) == 820)
         #expect(Int((snapped.frame.height / snapped.zoom).rounded(.down)) >= 1180)
         #expect(snapped.frame.width == snapped.frame.width.rounded())
-        #expect(ScreenFit.snapped(try #require(layout(375, 667)), size: ScreenSize(width: 375, height: 667), scale: 1).zoom == 1)
+        #expect(ScreenFit.snapped(try #require(layout(375, 667)), size: ScreenSize(width: 375, height: 667)).zoom == 1)
     }
 
     @Test func smallPhoneShowsAt100() throws {

@@ -75,12 +75,12 @@ public enum ScreenFit {
     }
 
     // WebKit floors the view to whole points before it lays out, so a shrunk frame takes whole points and a zoom a hair under, and the page sees the picked width.
-    public static func snapped(_ layout: ScreenLayout, size: ScreenSize, scale: Double) -> ScreenLayout {
-        guard scale > 0, layout.zoom < 1 else { return layout }
-        let wide = (Double(size.width) * layout.zoom * scale).rounded(.down) / scale
+    public static func snapped(_ layout: ScreenLayout, size: ScreenSize) -> ScreenLayout {
+        guard layout.zoom < 1 else { return layout }
+        let wide = (Double(size.width) * layout.zoom).rounded(.down)
         let zoom = wide / (Double(size.width) + 0.001)
-        let high = (Double(size.height) * zoom * scale).rounded(.up) / scale
-        let frame = CGRect(x: (layout.frame.minX * scale).rounded() / scale, y: (layout.frame.minY * scale).rounded() / scale, width: wide, height: high)
+        let high = (Double(size.height) * zoom).rounded(.up)
+        let frame = CGRect(x: layout.frame.minX.rounded(), y: layout.frame.minY.rounded(), width: wide, height: high)
         return ScreenLayout(frame: frame, zoom: zoom, percent: Int((zoom * 100).rounded()), scrolls: layout.scrolls)
     }
 

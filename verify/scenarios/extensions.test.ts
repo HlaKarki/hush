@@ -124,10 +124,10 @@ const optional = {
   window: "webNavigation", windowLine: "Read your browsing history",
 };
 const askToAdd = () => hush.call("debug.extensionAsk", { path: folder, name: "Hush Verify" });
-// The file always carries `developer` and each extension's `later`, so the checks read only the ones off their defaults.
+// The file always carries `developer` and each extension's `later`, so the checks read only `later` when it is off, and Developer options has its own check.
 const shares = () => {
   const file = JSON.parse(readFileSync(join(hush.dir, "extensions.json"), "utf8"));
-  if (file.developer === false) delete file.developer;
+  delete file.developer;
   for (const one of file.shared) if (one.later === true) delete one.later;
   return file;
 };
@@ -622,8 +622,10 @@ test("removing it asks first, Cancel keeps it and Remove takes the row away", as
   expect(action(await hush.state())).toBeTruthy();
 
   // The user's own click on the page's Remove button asks the same way, and that prompt shows right under the click.
+  await toDetail(id);
+  await manager.evaluate(() => document.querySelector('[data-key="remove"]')!.scrollIntoView({ block: "center" }));
   const box = await manager.evaluate(() => {
-    const at = document.querySelector("[data-remove]")!.getBoundingClientRect();
+    const at = document.querySelector('[data-key="remove"]')!.getBoundingClientRect();
     return { x: at.x, y: at.y, width: at.width, height: at.height };
   });
   const click = [card.x + box.x + box.width / 2, card.y + box.y + box.height / 2] as const;
@@ -637,6 +639,7 @@ test("removing it asks first, Cancel keeps it and Remove takes the row away", as
   await hush.capture("extension-remove");
   await hush.click(...center(again.permission.allow));
   const gone = await hush.waitFor("the row gone", s => s.extensions.actions.length === 0 && s.extensions.bar === null);
+  await until("the list back", () => manager.evaluate(() => !new URLSearchParams(location.search).has("id")));
   expect(gone.permission).toBeNull();
   expect(hush.log()).toContain("extension not removed: Hush Verify");
   expect(hush.log()).toContain("extension removed: Hush Verify");
@@ -996,10 +999,11 @@ test("a cut file, an old CRX2, a link and a missing manifest each fail with thei
 });
 
 test("Install From File on the list asks for a file and installs it with a toast, and a refused file says why on the page", async () => {
-  const note = () => manager.evaluate(() => document.getElementById("note")!.textContent);
+  const note = noteOf;
+  await developer(true);
   const pick = async (path: string) => {
     await hush.call("debug.openPanel", { paths: [path] });
-    await press(manager, "#file");
+    await press(manager, keyed("file"));
   };
   const told = async (said: string, path: string) => {
     const s = await hush.waitFor(`the toast ${said}`, s => s.toast.shown && s.toast.text === said);
@@ -1034,28 +1038,29 @@ test("Add From Web Store takes a link or an id, asks before anything installs, a
   const link = `https://chromewebstore.google.com/detail/hush-stored/${stored}?hl=en`;
   const downloads = join(hush.dir, "store-downloads");
   const before = copies();
-  const note = () => manager.evaluate(() => document.getElementById("note")!.textContent);
+  const note = noteOf;
+  await developer(true);
   const field = () => manager.evaluate(() => {
-    const link = document.getElementById("link") as HTMLInputElement;
-    return { shown: !document.getElementById("store")!.hidden, focused: document.activeElement === link, text: link.value, off: link.disabled };
+    const link = document.querySelector("form.link input") as HTMLInputElement | null;
+    return { shown: link !== null, focused: link !== null && document.activeElement === link, text: link?.value ?? "", off: link?.disabled ?? false };
   });
   const open = async () => {
-    if (!(await field()).shown) await press(manager, "#web");
+    if (!(await field()).shown) await press(manager, keyed("link"));
     await until("the field", async () => (await field()).shown && (await field()).focused);
   };
   const send = async (text: string) => {
     await open();
-    await manager.evaluate(text => { (document.getElementById("link") as HTMLInputElement).value = text; }, text);
+    await manager.evaluate(text => { (document.querySelector("form.link input") as HTMLInputElement).value = text; }, text);
     await hush.key("return");
   };
   const asked = () => hush.waitFor("the add prompt", s => s.permission?.title === "Add “Hush Stored”?");
   const here = async () => (await hush.call("debug.extensions", { space: "general" })).list.some((e: any) => e.id === stored);
 
-  expect(await manager.evaluate(() => [...document.querySelectorAll("#add button")].map(b => b.textContent)))
-    .toEqual(["Check for Updates", "Add From Web Store", "Install From File", "Load Unpacked"]);
+  expect(await manager.evaluate(() => [...document.querySelectorAll(".hd button, .hd a")].map(b => b.textContent)))
+    .toEqual(["Load Unpacked", "Install From File", "Add by Link or ID", "Find Extensions"]);
   expect((await field()).shown).toBe(false);
   await open();
-  expect(await manager.evaluate(() => (document.getElementById("link") as HTMLInputElement).placeholder)).toBe("Web Store link or extension ID");
+  expect(await manager.evaluate(() => (document.querySelector("form.link input") as HTMLInputElement).placeholder)).toBe("Web Store link or extension ID");
   await lookBoth("extension-store-field");
   // Return on an empty field asks for nothing, and Escape puts the field away.
   await hush.key("return");
@@ -1107,7 +1112,7 @@ test("Add From Web Store takes a link or an id, asks before anything installs, a
   await copiesAre([...before, `${stored}/3.0`]);
   expect(readFileSync(keptFile(stored)).equals(readFileSync(crx))).toBe(true);
   await until("the row and the field gone", async () => !(await field()).shown
-    && await manager.evaluate(() => [...document.querySelectorAll(".item .name")].some(n => n.textContent === "Hush Stored")));
+    && await manager.evaluate(() => [...document.querySelectorAll(".row .nm a")].some(n => n.textContent === "Hush Stored")));
   expect(await note()).toBe("");
   expect(existsSync(downloads)).toBe(false);
   expect(shares()).toEqual({ removals: {}, shared: [] });
@@ -1330,16 +1335,18 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   const upd = updateKey.id;
   const [v10, v11, v12] = [updatedFile("1.0"), updatedFile("1.1"), updatedFile("1.2", ["tabs"])];
   beforeUpdates = copies();
-  const note = () => manager.evaluate(() => document.getElementById("note")!.textContent);
-  const rowOf = () => manager.evaluate(id => {
-    const row = [...document.querySelectorAll(".item")].find(row => [...row.querySelectorAll(".more")].some(line => line.textContent === id));
-    return row ? {
-      name: row.querySelector(".name")!.textContent, mark: row.querySelector(".mark")?.textContent ?? null,
-      lines: [...row.querySelectorAll(".more")].map(line => line.textContent), buttons: [...row.querySelectorAll("button")].map(b => b.textContent),
-    } : null;
-  }, upd);
-  const granted = async () => (await manager.evaluate(() => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage({ verb: "list" })))
-    .rows.find((e: any) => e.id === upd).permissions;
+  const note = noteOf;
+  // The list verb is what the page draws from, so the row's facts are read from it and the page's own controls are clicked.
+  const rowOf = async () => {
+    const found = (await post({ verb: "list" })).rows.find((e: any) => e.id === upd);
+    return found ? { name: found.name, version: found.version, update: found.update } : null;
+  };
+  const granted = async () => (await post({ verb: "list" })).rows.find((e: any) => e.id === upd).permissions;
+  const check = async () => {
+    await toList();
+    await press(manager, keyed("check"));
+  };
+  const buttons = () => manager.evaluate(() => [...document.querySelectorAll(".card .acts button")].map(b => b.textContent));
   let marks = 0;
   const marked = async (want: string) => {
     const tag = `?mark=${++marks}`;
@@ -1377,15 +1384,13 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   expect(await install(file("linked.crx", crx3(readFileSync(linkedZip), linkedKey)))).toMatchObject({ ok: true, id: linked, version: "5.0", outcome: "installed" });
   // A new extension pins before the others, so the place an update has to keep is read after it.
   const place = actionOf(await hush.waitFor("the linked icon", s => actionOf(s, linked)?.shown), upd).pinned;
-  await manager.evaluate(() => { window.dispatchEvent(new Event("focus")); });
-  await until("the row", async () => (await rowOf())?.lines.includes("Version 1.0") === true);
-  expect(await rowOf()).toEqual({ name: "Hush Updated", mark: null, lines: [upd, "Version 1.0", expect.stringMatching(/^Can use /)], buttons: ["Remove"] });
+  expect(await rowOf()).toEqual({ name: "Hush Updated", version: "1.0", update: null });
 
   // A version that asks for nothing new goes into every Space that holds the extension, with no question.
   storeVersions.set(upd, "1.1");
   storeAnswers.set(upd, { file: v11 });
   let fetched = storeAsks.length;
-  await press(manager, "#check");
+  await check();
   const done = await hush.waitFor("the update's toast", s => s.toast.shown && s.toast.text === "Updated Hush Updated to 1.1");
   expect(done.toast.icon).toBe("checkmark.circle");
   expect(done.permission).toBeNull();
@@ -1401,7 +1406,7 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   expect(hush.log()).toContain(`extension update check: ${linked} answered error-unknownApplication`);
   // The new version is the same extension: its id, its place in the row and what it stored.
   expect(actionOf(await hush.state(), upd)).toMatchObject({ pinned: place, shown: true, enabled: true });
-  await until("the new version in the row", async () => (await rowOf())?.lines.includes("Version 1.1") === true);
+  await until("the new version in the row", async () => (await rowOf())?.version === "1.1");
   expect(await note()).toBe("");
   await marked("1.1, set by 1.0");
   for (const dir of holders()) {
@@ -1414,41 +1419,41 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   storeAnswers.set(upd, { file: v12 });
   await toastGone();
   fetched = storeAsks.length;
-  await press(manager, "#check");
+  await check();
   const waits = await hush.waitFor("the waiting toast", s => s.toast.shown && s.toast.text === "1 extension has an update that needs your OK");
   expect(waits.toast.icon).toBe("info.circle");
   expect(waits.permission).toBeNull();
   await hush.hover(...center(waits.toast.frame));
-  await until("the waiting row", async () => (await rowOf())?.mark === "Update Available");
-  expect(await rowOf()).toEqual({
-    name: "Hush Updated", mark: "Update Available", lines: [upd, "Version 1.1, and 1.2 needs your OK", expect.stringMatching(/^Can use /)],
-    buttons: ["Update", "Remove"],
-  });
+  await until("the waiting row", async () => (await rowOf())?.update === "1.2");
+  expect(await rowOf()).toEqual({ name: "Hush Updated", version: "1.1", update: "1.2" });
+
   expect(versionsOf(upd)).toEqual(["1.1", "1.1", "1.1", "1.1"]);
   expect(readFileSync(keptFile(upd)).equals(readFileSync(v11))).toBe(true);
   expect(updateState()).toMatchObject({ waiting: { [upd]: "1.2" }, kept: { [upd]: "1.1" }, approved: {} });
   expect(await granted()).not.toContain("tabs");
   // A toast at the top of the page ends above the header's buttons.
-  const held = await hush.state(), header = await box(manager, "#add");
+  const held = await hush.state(), header = await box(manager, ".hd");
   expect(held.toast).toMatchObject({ shown: true, held: true });
   expect(held.toast.frame.y + held.toast.frame.h).toBeLessThanOrEqual(held.sidebar.card.y + header.y);
   await lookBoth("extension-update-waiting");
   await hush.hover(held.toast.frame.x, held.toast.frame.y + 300);
   await toastGone();
   // The next check finds the same version waiting, so it downloads nothing again.
-  await press(manager, "#check");
+  await check();
   await hush.waitFor("the waiting toast again", s => s.toast.shown && s.toast.text === "1 extension has an update that needs your OK");
   expect(updateAsks).toHaveLength(3);
   expect(storeAsks).toHaveLength(fetched + 1);
 
   // Update asks with only the line the new version adds, and Cancel installs nothing.
+  await toDetail(upd);
+  await until("the update card", async () => (await buttons()).join() === "Keep This Version,Update");
   await press(manager, `[data-update="${upd}"]`);
   const ask = await hush.waitFor("the update prompt", s => s.permission?.title === "Update “Hush Updated”?");
   expect(ask.permission).toMatchObject({ lines: ["Read your browsing history"], buttons: ["Cancel", "Update"], everywhere: null });
   await lookBoth("extension-update-ask");
   await hush.click(...center(ask.permission.deny));
   await hush.waitFor("the prompt gone", s => s.permission === null);
-  await until("the Update button back", async () => (await rowOf())?.buttons.join() === "Update,Remove");
+  await until("the Update button back", async () => (await buttons()).join() === "Keep This Version,Update");
   expect(versionsOf(upd)).toEqual(["1.1", "1.1", "1.1", "1.1"]);
   expect(hush.log()).toContain(`extension update turned down: ${upd} 1.2`);
   expect(await note()).toBe("");
@@ -1460,15 +1465,15 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   expect(versionsOf(upd)).toEqual(["1.2", "1.2", "1.2", "1.2"]);
   expect(readFileSync(keptFile(upd)).equals(readFileSync(v12))).toBe(true);
   expect(updateState()).toMatchObject({ waiting: {}, kept: { [upd]: "1.2" }, approved: { [upd]: "1.2" } });
-  await until("the row with no update", async () => (await rowOf())?.buttons.join() === "Remove");
-  expect(await rowOf()).toMatchObject({ mark: null, lines: [upd, "Version 1.2", expect.stringMatching(/^Can use /)] });
+  await until("the row with no update", async () => (await buttons()).length === 0);
+  expect(await rowOf()).toEqual({ name: "Hush Updated", version: "1.2", update: null });
   expect(await granted()).toContain("tabs");
   expect(actionOf(await hush.state(), upd)).toMatchObject({ pinned: place, shown: true });
   await marked("1.2, set by 1.0");
 
   // A check the store fails says why on the page and counts the failure, so the next one waits longer.
   updateStatus = 500;
-  await press(manager, "#check");
+  await check();
   await until("the failed check's note", async () => await note() === "Hush couldn't check for updates. The Chrome Web Store answered with error 500.");
   updateStatus = 200;
   expect(updateState()).toMatchObject({ failures: 1, kept: { [upd]: "1.2" } });
@@ -1589,8 +1594,31 @@ const box = (page: Page, selector: string) => page.evaluate(selector => {
   return { x: at.x, y: at.y, w: at.width, h: at.height };
 }, selector);
 const press = async (page: Page, selector: string) => {
+  await page.evaluate(selector => document.querySelector(selector)!.scrollIntoView({ block: "center" }), selector);
   const [at, { sidebar: { card } }] = [await box(page, selector), await hush.state()];
   await hush.click(card.x + at.x + at.w / 2, card.y + at.y + at.h / 2);
+};
+const keyed = (name: string) => `[data-key="${name}"]`;
+const noteOf = () => manager.evaluate(() => document.querySelector(".sub .err")?.textContent ?? "");
+const onDetail = () => manager.evaluate(() => new URLSearchParams(location.search).has("id"));
+const toList = async () => {
+  if (await onDetail()) await press(manager, keyed("back"));
+  await until("the list", () => manager.evaluate(() => !new URLSearchParams(location.search).has("id") && document.querySelector(".hd") !== null));
+};
+const toDetail = async (of: string) => {
+  await toList();
+  await manager.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+  await until("its row", () => manager.evaluate(selector => document.querySelector(selector) !== null, keyed(`open:${of}`)));
+  await press(manager, keyed(`open:${of}`));
+  await until("its detail", () => manager.evaluate(of => new URLSearchParams(location.search).get("id") === of && document.querySelector(".top") !== null, of));
+};
+const switched = (name: string) => manager.evaluate(selector => document.querySelector(selector)?.getAttribute("aria-checked") === "true", keyed(name));
+// Developer options is a real switch on the list, and the buttons that load or install from a file show only with it on.
+const developer = async (want: boolean) => {
+  await toList();
+  if (await switched("developer") !== want) await press(manager, keyed("developer"));
+  await until("the developer switch", async () => await switched("developer") === want
+    && await manager.evaluate(() => document.querySelector('[data-key="load"]') !== null) === want);
 };
 const show = async (tab: string) => {
   await hush.click(...center(row(await hush.state(), tab).frame));
@@ -1617,24 +1645,25 @@ test("Load Unpacked asks for a folder and lists the new extension with no reload
   writeFileSync(join(own, "options.html"), "<!doctype html><title>Loaded Options</title><p>Options</p>\n");
   writeFileSync(join(own, "page.html"), `<!doctype html><title>Loaded Page</title><a id="out" href="${fixtures.url("/hello")}">Out</a>\n`);
 
-  const names = () => manager.evaluate(() => [...document.querySelectorAll(".item .name")].map(n => n.textContent));
-  const note = () => manager.evaluate(() => document.getElementById("note")!.textContent);
+  const names = () => manager.evaluate(() => [...document.querySelectorAll(".list .row .nm a")].map(n => n.textContent));
+  const note = noteOf;
   const panels = async () => (await hush.state()).savePanels;
   const asked = (await panels()).length;
   // The packed tests removed their extensions with a message of their own, so the list draws again as it does on focus.
   await manager.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+  await developer(true);
   await until("the empty list", async () => (await names()).length === 0);
 
   // With no folder armed the gate cancels, the way the user's Cancel does.
-  await press(manager, "#load");
+  await press(manager, keyed("load"));
   await until("the panel's answer", async () => (await panels()).length === asked + 1);
   expect((await panels()).at(-1)).toEqual({ kind: "open", name: null, path: null, multiple: false, folders: true });
-  await until("the button back", () => manager.evaluate(() => !(document.getElementById("load") as HTMLButtonElement).disabled));
+  await until("the button back", () => manager.evaluate(() => !(document.querySelector('[data-key="load"]') as HTMLButtonElement).disabled));
   expect(await note()).toBe("");
   expect(await names()).toEqual([]);
 
   await hush.call("debug.openPanel", { paths: [bare] });
-  await press(manager, "#load");
+  await press(manager, keyed("load"));
   await until("the note", async () => await note() !== "");
   expect(await note()).toBe("No extension was loaded. That folder has no manifest.json that Hush can read.");
   const refused = await hush.state();
@@ -1645,7 +1674,7 @@ test("Load Unpacked asks for a folder and lists the new extension with no reload
   await lookBoth("extension-list-note");
 
   await hush.call("debug.openPanel", { paths: [own] });
-  await press(manager, "#load");
+  await press(manager, keyed("load"));
   await until("the new row", async () => (await names()).join() === "Loaded Here");
   expect(await note()).toBe("");
   const made = (await hush.call("debug.extensions", { space: "general" })).list;
@@ -1663,6 +1692,7 @@ test("Load Unpacked asks for a folder and lists the new extension with no reload
 test("Options on the list opens the extension's options page in a new tab", async () => {
   const before = await hush.state();
   const list = before.tabs.general.active;
+  await toDetail(loaded);
   await press(manager, `[data-options="${loaded}"]`);
   const s = await hush.waitFor("the options page", s => s.page?.title === "Loaded Options" && !s.page.loading);
   expect(general(s)).toHaveLength(general(before).length + 1);
@@ -1736,7 +1766,7 @@ test("a tab with history keeps it when an address needs another kind of page, wh
   await show(web);
   const icon = center((await hush.state()).extensions.actions.find((a: any) => a.id === loaded).frame);
   await hush.menu(...icon, "Manage Extension");
-  const managed = await beside("Manage Extension's tab", web, fixtures.url("/second"), "Extensions");
+  const managed = await beside("Manage Extension's tab", web, fixtures.url("/second"), "Loaded Here");
   expect(tabOf(await hush.state(), managed).url).toBe(`${listPage}/?id=${loaded}`);
   await show(web);
   await hush.menu(...icon, "Unpin");

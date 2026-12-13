@@ -138,6 +138,22 @@ const press = async (on: Page, selector: string) => {
   const [at, { sidebar: { card } }] = [await box(on, selector), await hush.state()];
   await hush.click(card.x + at.x + at.w / 2, card.y + at.y + at.h / 2);
 };
+const key = (name: string) => `[data-key="${name}"]`;
+const toList = async () => {
+  if (await manager.evaluate(() => new URLSearchParams(location.search).has("id"))) await press(manager, key("back"));
+  await until("the list", () => manager.evaluate(() => !new URLSearchParams(location.search).has("id") && document.querySelector(".hd") !== null));
+};
+const toDetail = async (of: string) => {
+  await toList();
+  await manager.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+  await until("its row", () => manager.evaluate(selector => document.querySelector(selector) !== null, key(`open:${of}`)));
+  await press(manager, key(`open:${of}`));
+  await until("its detail", () => manager.evaluate(of => new URLSearchParams(location.search).get("id") === of && document.querySelector(".top") !== null, of));
+};
+const check = async () => {
+  await toList();
+  await press(manager, key("check"));
+};
 // The scenario drives the extension from its own page in a task's window, which asks the worker for each command.
 const openPage = async (name: string, extension = id, space = "general") => {
   const started = await hush.call("task.start", { name, space, allow: ["*"] });
@@ -169,7 +185,7 @@ const faceUpdated = async () => {
   if (existsSync(join(holder(), id, "1.1"))) return;
   storeVersions.set(id, "1.1");
   storeAnswers.set(id, pack("face11", key, m => { m.version = "1.1"; }));
-  await press(manager, "#check");
+  await check();
   await hush.waitFor("the update's toast", s => s.toast.shown && s.toast.text === "Updated Hush Face to 1.1");
 };
 
@@ -1048,7 +1064,7 @@ test("an update closes the extension's open page and its hidden ones, gets the f
   const v11 = pack("face11", key, m => { m.version = "1.1"; });
   storeVersions.set(id, "1.1");
   storeAnswers.set(id, v11);
-  await press(manager, "#check");
+  await check();
   await hush.waitFor("the update's toast", s => s.toast.shown && s.toast.text === "Updated Hush Face to 1.1");
   // A page left open through the update kept the new worker on the old version's scripts, so Hush closes it the way Chromium does.
   await old.waitForEvent("close", { timeout: 5000 });
@@ -1256,10 +1272,8 @@ test("a Remove click while an update loads the new version still asks, by the na
   const keep = packKey();
   expect(await hush.call("debug.extension", { file: storeBuild("keep", keep, "Hush Face Keep") })).toMatchObject({ ok: true, id: keep.id, outcome: "installed" });
   await hush.waitFor("the list in front", s => s.page?.url?.includes("://extensions"));
-  const button = `[data-remove="${keep.id}"]`;
-  await manager.evaluate(() => (globalThis as any).draw());
-  await until("the Remove button", () => manager.evaluate(selector => document.querySelector(selector) !== null, button));
-  await manager.evaluate(selector => document.querySelector(selector)!.scrollIntoView({ block: "center" }), button);
+  const button = key("remove");
+  await toDetail(keep.id);
   const driver = await openPage("keep");
   const from = hush.log().length;
   expect(await say(driver, "test.holdLoads", { at: "load" })).toBe(true);
@@ -1283,10 +1297,9 @@ test("a Remove click on a row an uninstall already took asks nothing", async () 
   const gone = packKey();
   expect(await hush.call("debug.extension", { file: storeBuild("gone", gone, "Hush Face Gone") })).toMatchObject({ ok: true, id: gone.id, outcome: "installed" });
   await hush.waitFor("the list in front", s => s.page?.url?.includes("://extensions"));
-  const button = `[data-remove="${gone.id}"]`;
+  const button = key("remove");
   const row = () => manager.evaluate(selector => document.querySelector(selector) !== null, button);
-  await manager.evaluate(() => (globalThis as any).draw());
-  await until("the Remove button", row);
+  await toDetail(gone.id);
   const driver = await openPage("gone");
   const from = hush.log().length;
   expect(await say(driver, "test.uninstall", { extension: gone.id })).toBe(true);

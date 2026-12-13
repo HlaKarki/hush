@@ -120,7 +120,8 @@ extension HushPage {
     @discardableResult
     func layoutScreen() -> ScreenLayout? {
         guard let mode = screen, let area = screenArea else { return nil }
-        guard let layout = ScreenFit.layout(mode, room: area.bounds.size) else { return screenLayout }
+        guard var layout = ScreenFit.layout(mode, room: area.bounds.size) else { return screenLayout }
+        layout = ScreenFit.snapped(layout, size: mode.size, scale: 1)
         screenLayout = layout
         clampOffset(in: area)
         place(layout, in: area)
@@ -187,7 +188,7 @@ extension HushPage {
     func applyAgent(reload: Bool) {
         guard let web else { return }
         let agent = screen?.phoneAgent == true ? ScreenSizes.phoneAgent : nil
-        guard web.customUserAgent != agent else { return }
+        guard (web.customUserAgent ?? "") != (agent ?? "") else { return }
         web.customUserAgent = agent
         if reload, commits > 0 { self.reload() }
     }

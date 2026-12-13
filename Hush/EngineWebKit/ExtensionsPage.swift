@@ -201,7 +201,7 @@ extension ProfileExtensions {
         panel.message = "Choose the folder that holds the extension's manifest.json"
         panel.prompt = "Load"
         panel.beginSheetModal(for: window) { [weak self, weak page] response in
-            guard response == .OK, let folder = panel.urls.first?.standardizedFileURL.path, let self else { return done(nil) }
+            guard response == .OK, let folder = panel.urls.first?.standardizedFileURL.path, let self else { return done(["ok": true]) }
             Task {
                 let made = await self.install(folder: folder)
                 guard made.ok else {
@@ -224,7 +224,7 @@ extension ProfileExtensions {
         panel.message = "Choose an extension's .crx or .zip file"
         panel.prompt = "Install"
         panel.beginSheetModal(for: window) { [weak page] response in
-            guard response == .OK, let file = panel.urls.first?.path, let page else { return done(nil) }
+            guard response == .OK, let file = panel.urls.first?.path, let page else { return done(["ok": true]) }
             HushPage.extensionFilePicked(page, file) { failure in
                 done(failure.map { ["ok": false, "note": "No extension was installed. \($0.said)."] } ?? ["ok": true])
             }

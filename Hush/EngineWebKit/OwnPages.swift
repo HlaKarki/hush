@@ -54,6 +54,8 @@ extension HushPage {
     func opensOwnPage(_ action: WKNavigationAction) -> Bool {
         guard allows == nil, action.targetFrame?.isMainFrame ?? true else { return false }
         if action.navigationType == .backForward || action.navigationType == .reload { return true }
+        // The list's own links and redirects move between its list and an extension's view, and no other page can start those.
+        if let from = action.sourceFrame.request.url, let to = action.request.url, ExtensionsPage.shows(from), ExtensionsPage.shows(to), from.scheme == OwnPages.scheme { return true }
         defer { ownPageAsked = nil }
         return ownPageAsked == action.request.url
     }

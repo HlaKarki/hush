@@ -36,7 +36,7 @@ final class PopupWindow: NSObject, NSWindowDelegate, PageWebDialogPresenter {
             prompt.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 10),
             prompt.widthAnchor.constraint(equalToConstant: 300),
         ])
-        prompt.onPlace = { [weak self] _ in self?.fitPrompt() }
+        prompt.onPlace = { [weak self] _, _ in self?.fitPrompt() }
         dialogs.view.frame = container.bounds
         dialogs.view.autoresizingMask = [.width, .height]
         container.addSubview(dialogs.view)

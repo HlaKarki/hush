@@ -41,7 +41,7 @@ final class PermissionPrompt: RaisedCard, PagePermissionPresenter {
     private(set) var claudeAsk: ClaudeAsk?
     var onClaudeAnswer: ((Bool) -> Void)?
     // The owner places the prompt, beside the page's last click when a page comes with the call.
-    var onPlace: ((HushPage?) -> Void)?
+    var onPlace: ((HushPage?, CGRect?) -> Void)?
     var onShown: (() -> Void)?
     private var placed: ObjectIdentifier?
     private var switched: ObjectIdentifier?
@@ -175,6 +175,7 @@ final class PermissionPrompt: RaisedCard, PagePermissionPresenter {
         lines.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if ask.extensionName != nil {
             for message in ask.kinds { lines.addArrangedSubview(Self.line("puzzlepiece.extension", message, wraps: true)) }
+            for limit in ask.limits { lines.addArrangedSubview(Self.line("exclamationmark.triangle", limit, wraps: true)) }
         } else if let app = ask.app {
             lines.addArrangedSubview(Self.line("arrow.up.forward.app", "Open \(app)"))
         } else {
@@ -201,7 +202,7 @@ final class PermissionPrompt: RaisedCard, PagePermissionPresenter {
         default: ask.app == nil && !ask.popups ? "Allow" : "Open"
         }
         // Add and Remove answer a button the user just clicked in the page, so only those two follow the click.
-        grow(beside: ask.extensionName != nil && ask.verb != .grant ? shownPage : nil)
+        grow(beside: ask.extensionName != nil && ask.verb != .grant ? shownPage : nil, under: ask.under)
     }
 
     private func present(_ ask: ClaudeAsk) {
@@ -215,17 +216,17 @@ final class PermissionPrompt: RaisedCard, PagePermissionPresenter {
         lines.isHidden = ask.lines.isEmpty
         deny.title = ClaudeAsk.deny
         allow.title = ask.button
-        grow(beside: nil)
+        grow(beside: nil, under: nil)
     }
 
     // A second ask takes the shown one's place, so only a prompt that was hidden grows in.
-    private func grow(beside page: HushPage?) {
+    private func grow(beside page: HushPage?, under: CGRect?) {
         let entering = isHidden
         let key = claudeAsk != nil ? ObjectIdentifier(self) : shownPage.map(ObjectIdentifier.init)
         // A prompt the user is reading stays put, so it moves only when it enters or changes whose ask it shows.
         if entering || key != placed {
             placed = key
-            onPlace?(page)
+            onPlace?(page, under)
         }
         isHidden = false
         onShown?()

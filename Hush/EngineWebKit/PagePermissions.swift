@@ -16,6 +16,8 @@ struct PermissionAsk {
     var verb: ExtensionVerb = .add
     // An add or remove ask with a value shows the All Spaces switch, set the way the value says.
     var everywhere: Bool? = nil
+    var limits: [String] = []
+    var under: CGRect? = nil
 }
 
 // Grant is an installed extension asking for one of its optional permissions, and update is a new version that asks for more than the old one.

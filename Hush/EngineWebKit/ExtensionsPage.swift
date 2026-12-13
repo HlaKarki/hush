@@ -281,7 +281,7 @@ extension HushPage {
 
     // Only the user adds, removes or grants an extension, so a page with no prompt (an agent page) is always turned down.
     func askAboutExtension(_ name: String, kinds: [String], verb: ExtensionVerb, allSpaces: Bool = false,
-                           completion: @escaping (_ yes: Bool, _ everywhere: Bool) -> Void) {
+                           limits: [String] = [], under: CGRect? = nil, completion: @escaping (_ yes: Bool, _ everywhere: Bool) -> Void) {
         // An update's own lines name its id and version, so the ask's lines leave its name out.
         let what = verb == .update ? verb.rawValue : "\(verb.rawValue) \(name)"
         guard let permissions else {
@@ -297,7 +297,8 @@ extension HushPage {
         Log.line("extension ask: \(what)")
         Self.extensionAsks.add(self)
         let site = url?.site ?? ""
-        let question = PermissionAsk(site: site, kinds: kinds, extensionName: name, verb: verb, everywhere: allSpaces ? false : nil)
+        let question = PermissionAsk(site: site, kinds: kinds, extensionName: name, verb: verb, everywhere: allSpaces ? verb == .add : nil,
+                                     limits: limits, under: under)
         permissions.ask(question, from: self) { [weak self] answer in
             guard let self, Self.extensionAsks.contains(self) else { return }
             Self.extensionAsks.remove(self)

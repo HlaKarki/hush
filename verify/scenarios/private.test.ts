@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hush, expectQuit, macprobe } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
@@ -473,5 +473,20 @@ test("a pin the main window moves into a Space only a private window has open re
   await hush.waitFor("the pin a favorite in private", s => s.windows[win].tabs[target].favorites.some((t: any) => t.id === moving));
   for (let i = 0; i < 40 && !JSON.parse(savedTabs().toString()).spaces[target]?.favorites?.includes(moving); i++) await Bun.sleep(50);
   expect(JSON.parse(savedTabs().toString()).spaces[target].favorites).toContain(moving);
+  await closeWindow(win);
+});
+
+test("a private window's Extensions page says it can't add an extension, and every verb that adds one is refused", async () => {
+  const win = await newPrivate();
+  await load(win, "hush://extensions", "Extensions");
+  const page = hush.pages().find(p => p.url().includes("://extensions"))!;
+  const send = (body: Record<string, unknown>) => page.evaluate(body => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage(body), body);
+  for (const verb of ["load", "file", "store", "developer", "reload"]) {
+    expect(await send({ verb, id: "a".repeat(32), text: "a".repeat(32), on: true })).toEqual({ ok: false, note: "A private window can't add an extension." });
+  }
+  expect(await send({ verb: "list" })).toMatchObject({ private: true, rows: [] });
+  expect(existsSync(join(hush.dir, "extensions.json"))).toBe(false);
+  expect(await page.evaluate(() => document.querySelector(".empty h2")?.textContent)).toBe("No extensions in this Space");
+  await hush.window(win).capture("private-extensions");
   await closeWindow(win);
 });

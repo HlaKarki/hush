@@ -100,7 +100,7 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
     private var dragZoom = 1.0
     private var picks: [(item: NSMenuItem, size: ScreenSize)] = []
     private var custom: NSMenuItem?
-    private var listKey: (saved: [ScreenSize], size: ScreenSize?, dropped: Set<Piece>)?
+    private var listKey: (saved: [ScreenSize], size: ScreenSize?, dropped: Set<ScreenBarFit.Piece>)?
 
     var saved: () -> [ScreenSize] = { [] }
     var onPick: ((ScreenSizeItem) -> Void)?
@@ -111,8 +111,6 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
     var onDone: (() -> Void)?
     var onResize: ((ScreenSize, _ ended: Bool) -> Void)?
     var onCommitted: (() -> Void)?
-
-    private enum Piece { case agent, fit, rotate, fields }
 
     init() {
         super.init(frame: .zero)
@@ -276,6 +274,7 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
 
     private func syncSelection() {
         let match = picks.first { $0.size == mode?.size }?.item
+        custom?.title = droppedPieces().contains(.fields) ? mode.map { Self.text($0.size) } ?? "Custom" : "Custom"
         list.select(match ?? custom)
         list.synchronizeTitleAndSelectedItem()
     }
@@ -369,70 +368,42 @@ final class ScreenBar: NSView, PageScreenChrome, NSTextFieldDelegate {
         if listKey?.dropped != droppedPieces() { reloadList() }
     }
 
-    private let gap: CGFloat = 8
-    private let listWidth: CGFloat = 124
-    private let fieldWidth: CGFloat = 54
-    private let fitWidth: CGFloat = 74
-
     private var agentWidth: CGFloat { ceil(agentLabel.intrinsicContentSize.width) + 6 + 38 }
 
-    private func needed(_ pieces: Set<Piece>) -> CGFloat {
-        var total = listWidth + gap + 56
-        if pieces.contains(.fields) { total += gap + fieldWidth + 14 + fieldWidth }
-        if pieces.contains(.rotate) { total += gap + 24 }
-        if pieces.contains(.fit) { total += gap + fitWidth }
-        if pieces.contains(.agent) { total += gap * 2 + agentWidth }
-        return total
-    }
+    private var placement: ScreenBarFit.Layout { ScreenBarFit.place(width: bounds.width, agent: agentWidth) }
 
-    // A pane too narrow for the whole bar gives up the controls on the right first, and the size list holds them.
-    private func droppedPieces() -> Set<Piece> {
-        var shown: Set<Piece> = [.agent, .fit, .rotate, .fields]
-        for piece in [Piece.agent, .fit, .rotate, .fields] where needed(shown) > bounds.width - 16 { shown.remove(piece) }
-        return Set([Piece.agent, .fit, .rotate, .fields]).subtracting(shown)
-    }
+    private func droppedPieces() -> Set<ScreenBarFit.Piece> { Set(ScreenBarFit.Piece.allCases).subtracting(placement.shown) }
 
     private func placeControls() {
-        let dropped = droppedPieces()
-        let shown = Set([Piece.agent, .fit, .rotate, .fields]).subtracting(dropped)
-        width.isHidden = dropped.contains(.fields)
+        let fit = placement
+        let shown = fit.shown
+        width.isHidden = !shown.contains(.fields)
         height.isHidden = width.isHidden
         times.isHidden = width.isHidden
-        rotate.isHidden = dropped.contains(.rotate)
-        fit.isHidden = dropped.contains(.fit)
-        agent.isHidden = dropped.contains(.agent)
+        rotate.isHidden = !shown.contains(.rotate)
+        self.fit.isHidden = !shown.contains(.fit)
+        agent.isHidden = !shown.contains(.agent)
         agentLabel.isHidden = agent.isHidden
-        var x = max((bounds.width - needed(shown)) / 2, 8)
+        done.isHidden = !shown.contains(.done)
         let mid = ScreenFit.barHeight / 2
-        func put(_ view: NSView, _ w: CGFloat, _ h: CGFloat) {
+        func put(_ view: NSView, _ x: CGFloat, _ w: CGFloat, _ h: CGFloat) {
             view.frame = NSRect(x: x.rounded(), y: (mid - h / 2).rounded(), width: w, height: h)
-            x += w
         }
-        put(list, listWidth, 22)
-        x += gap
-        if shown.contains(.fields) {
-            put(width, fieldWidth, 22)
-            put(times, 14, 16)
-            put(height, fieldWidth, 22)
-            x += gap
+        put(list, fit.listX, fit.listWidth, 22)
+        if let span = fit.spans[.fields] {
+            put(width, span.lowerBound, 54, 22)
+            put(times, span.lowerBound + 54, 14, 16)
+            put(height, span.lowerBound + 68, 54, 22)
         }
-        if shown.contains(.rotate) {
-            put(rotate, 24, 22)
-            x += gap
-        }
-        if shown.contains(.fit) {
-            put(fit, fitWidth, 22)
-            x += gap
-        }
-        if shown.contains(.agent) {
-            x += gap
+        if let span = fit.spans[.rotate] { put(rotate, span.lowerBound, 24, 22) }
+        if let span = fit.spans[.fit] { put(self.fit, span.lowerBound, ScreenBarFit.fitWidth, 22) }
+        if let span = fit.spans[.agent] {
             agentLabel.sizeToFit()
-            put(agentLabel, ceil(agentLabel.frame.width), 16)
-            x += 6
-            put(agent, 38, 20)
-            x += gap
+            let label = ceil(agentLabel.frame.width)
+            put(agentLabel, span.lowerBound, label, 16)
+            put(agent, span.lowerBound + label + 6, 38, 20)
         }
-        put(done, 56, 22)
+        if let span = fit.spans[.done] { put(done, span.lowerBound, ScreenBarFit.doneWidth, 22) }
     }
 
     // The grips sit just outside the frame, in the margin, and only at an edge the room still shows.

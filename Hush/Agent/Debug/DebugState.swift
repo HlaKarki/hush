@@ -489,7 +489,7 @@ extension AppController {
                 "fit": ["frame": bar.fit.isHidden ? .null : shellFrame(bar.fit), "title": JSON(bar.fit.title)],
                 "rotate": bar.rotate.isHidden ? .null : shellFrame(bar.rotate),
                 "agent": ["frame": bar.agent.isHidden ? .null : shellFrame(bar.agent), "on": JSON(bar.agent.state == .on)],
-                "done": shellFrame(bar.done),
+                "done": bar.done.isHidden ? .null : shellFrame(bar.done),
                 "items": .array(bar.listTitles.map { JSON($0) }),
                 "handles": ["right": handle(bar.right), "bottom": handle(bar.bottom), "corner": handle(bar.corner)]]
     }

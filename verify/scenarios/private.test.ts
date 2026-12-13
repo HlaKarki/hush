@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Hush, expectQuit, macprobe } from "../lib/hush";
+import { Hush, expectQuit, macprobe, runDir } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { Mcp } from "../lib/mcp";
 import { center } from "../lib/sidebar";
@@ -488,5 +488,79 @@ test("a private window's Extensions page says it can't add an extension, and eve
   expect(existsSync(join(hush.dir, "extensions.json"))).toBe(false);
   expect(await page.evaluate(() => document.querySelector(".empty h2")?.textContent)).toBe("No extensions in this Space");
   await hush.window(win).capture("private-extensions");
+  await closeWindow(win);
+});
+
+test("an extension with private access runs on a main page and a private page at once with their own cookies and storage, its popup opens from the private toolbar and sees the private tab, and one without access has no button there", async () => {
+  const make = (name: string, files: Record<string, string>, manifest: Record<string, unknown>) => {
+    const dir = join(runDir, name.replace(/\W/g, "-"));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ manifest_version: 3, name, version: "1.0", ...manifest }));
+    for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
+    return dir;
+  };
+  const yes = make("Probe Yes", {
+    "cs.js": `document.documentElement.dataset.probeYes = "ran";`,
+    "popup.html": `<!doctype html><title>Popup</title><body style="width:220px;height:80px;margin:0"><script src="popup.js"></script>`,
+    "popup.js": `chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => { document.title = "tabs " + tabs.map(tab => tab.url).join(" "); });`,
+  }, { permissions: ["tabs"], action: { default_popup: "popup.html", default_title: "Probe Yes" }, content_scripts: [{ matches: ["http://*/*"], js: ["cs.js"], run_at: "document_end" }] });
+  const no = make("Probe No", { "cs.js": `document.documentElement.dataset.probeNo = "ran";` },
+    { action: { default_title: "Probe No" }, content_scripts: [{ matches: ["http://*/*"], js: ["cs.js"], run_at: "document_end" }] });
+  for (const [path, name] of [[yes, "Probe Yes"], [no, "Probe No"]]) {
+    await hush.call("debug.extensionAsk", { path, name });
+    let ask = await hush.waitFor(`the add ask for ${name}`, s => s.permission?.title === `Add “${name}”?`);
+    if (ask.permission.everywhere?.on) {
+      await hush.click(...center(ask.permission.everywhere.frame));
+      ask = await hush.waitFor("the switch off", s => s.permission?.everywhere?.on === false);
+    }
+    await hush.click(...center(ask.permission.allow));
+    await hush.waitFor(`${name} added`, s => s.permission === null && s.extensions.actions.some((a: any) => a.name === name));
+  }
+  const held = (await hush.call("debug.extensions", { space: "general" })).list as any[];
+  const [yesID, noID] = ["Probe Yes", "Probe No"].map(name => held.find(e => e.name === name).id as string);
+
+  await hush.newTab("hush://extensions");
+  const manager = await hush.waitForPage("Hush's extension list", p => p.url().includes("://extensions"), 8000);
+  await manager.waitForLoadState();
+  const send = (body: Record<string, unknown>) => manager.evaluate(body => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage(body), body);
+  expect(await send({ verb: "private", id: yesID, on: true })).toEqual({ ok: true });
+  expect((await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === yesID).inPrivate).toBe(true);
+  await hush.key("w", "cmd");
+
+  const timed = () => hush.log().split("\n").filter(l => /^\d{4}-\d\d-\d\d \S+ page loaded (?!a private page)/.test(l)).length;
+  const marks = (page: any) => page.evaluate(() => ({ yes: document.documentElement.dataset.probeYes ?? null, no: document.documentElement.dataset.probeNo ?? null }));
+  await hush.newTab(fixtures.url("/second?probe=main"));
+  const mainPage = await hush.waitForPage("the main probe page", p => p.url().includes("probe=main"));
+  await mainPage.waitForFunction(() => document.documentElement.dataset.probeYes === "ran" && document.documentElement.dataset.probeNo === "ran", undefined, { timeout: 8000 });
+  const before = timed();
+
+  const win = await newPrivate();
+  await load(win, fixtures.url("/second?probe=private"), "Second");
+  const privatePage = hush.pages().find(p => p.url().includes("probe=private"))!;
+  await privatePage.waitForFunction(() => document.documentElement.dataset.probeYes === "ran", undefined, { timeout: 8000 });
+  expect(await marks(privatePage)).toEqual({ yes: "ran", no: null });
+  expect(await marks(mainPage)).toEqual({ yes: "ran", no: "ran" });
+  expect(timed()).toBe(before);
+
+  await mainPage.evaluate(() => { document.cookie = "cm=1; path=/"; localStorage.setItem("cm", "1"); });
+  await privatePage.evaluate(() => { document.cookie = "cp=1; path=/"; localStorage.setItem("cp", "1"); });
+  const jar = (page: any) => page.evaluate(() => ({ cookie: document.cookie, keys: Object.keys(localStorage) }));
+  expect(await jar(mainPage)).toEqual({ cookie: "cm=1", keys: ["cm"] });
+  expect(await jar(privatePage)).toEqual({ cookie: "cp=1", keys: ["cp"] });
+
+  let s = await hush.state();
+  expect(s.windows[win].extensions.actions.filter((a: any) => a.shown).map((a: any) => a.id)).toEqual([yesID]);
+  expect(s.windows[0].extensions.actions.filter((a: any) => a.shown).map((a: any) => a.id).sort()).toEqual([yesID, noID].sort());
+  await hush.window(win).capture("private-extension-button");
+
+  const button = s.windows[win].extensions.actions.find((a: any) => a.id === yesID).frame;
+  await hush.window(win).click(...center(button));
+  s = await hush.waitFor("the popup in the private window", s => s.windows[win].extensions.popup?.id === yesID && s.windows[win].extensions.popup.title.startsWith("tabs"));
+  expect(s.windows[win].extensions.popup.title).toBe(`tabs ${fixtures.url("/second?probe=private")}`);
+  expect(s.windows[0].extensions.popup).toBeNull();
+  await hush.window(win).capture("private-extension-popup");
+  await hush.window(win).key("escape");
+  await hush.waitFor("the popup closed", s => s.windows[win].extensions.popup === null);
+  expect(hush.log()).not.toContain("probe=private");
   await closeWindow(win);
 });

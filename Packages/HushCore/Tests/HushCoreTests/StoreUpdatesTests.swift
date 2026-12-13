@@ -137,9 +137,29 @@ import Testing
         #expect(UpdatePlan.step(installed: "3.1", found: "3.1", more: more, approved: "3.1") == .current)
     }
 
+    @Test func aDeclinedVersionStaysCurrentUntilANewerOneArrives() {
+        let more = ["Read your browsing history"]
+        #expect(UpdatePlan.step(installed: "3.0", found: "3.1", more: more, declined: "3.1") == .current)
+        #expect(UpdatePlan.step(installed: "3.0", found: "3.1", more: [], declined: "3.1.0") == .current)
+        #expect(UpdatePlan.step(installed: "3.0", found: "3.2", more: more, declined: "3.1") == .ask)
+        #expect(UpdatePlan.step(installed: "3.0", found: "3.2", more: [], declined: "3.1") == .apply)
+        #expect(UpdatePlan.step(installed: "3.0", found: "3.1", more: more, declined: "soon") == .ask)
+        #expect(UpdatePlan.step(installed: "3.0", found: "3.1", more: more, approved: "3.1", declined: "3.1") == .apply)
+    }
+
+    @Test func theLineUnderTheTitleFollowsWhatWaitsThenWhatFailed() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(UpdateLine(UpdateState()) == .never)
+        #expect(UpdateLine(UpdateState(checked: now)) == .current(now))
+        #expect(UpdateLine(UpdateState(checked: now, failures: 2)) == .failed)
+        #expect(UpdateLine(UpdateState(failures: 1)) == .failed)
+        #expect(UpdateLine(UpdateState(checked: now, failures: 2, waiting: [a: "3.1", b: "2"])) == .waiting(2))
+        #expect(UpdateLine(UpdateState(waiting: [a: "3.1"])) == .waiting(1))
+    }
+
     @Test func theStateFileKeepsItsTimesAndReadsAnOlderShape() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let state = UpdateState(checked: now, failures: 2, waiting: [a: "3.1"], kept: [b: "2.0"], approved: [a: "3.0"])
+        let state = UpdateState(checked: now, failures: 2, waiting: [a: "3.1"], kept: [b: "2.0"], approved: [a: "3.0"], declined: [c: "4.0"])
         #expect(try UpdateState.read(state.written()) == state)
         #expect(try UpdateState.read(Data("{}".utf8)) == UpdateState())
         #expect(try UpdateState.read(Data("{\"checked\": 1800000000}".utf8)) == UpdateState(checked: now))
@@ -147,8 +167,8 @@ import Testing
     }
 
     @Test func aCheckForgetsTheExtensionsThatLeft() {
-        let state = UpdateState(waiting: [a: "3.1", b: "2"], kept: [b: "2.0", c: "1"], approved: [a: "3.0", c: "9"])
-        #expect(state.only([a, b]) == UpdateState(waiting: [a: "3.1", b: "2"], kept: [b: "2.0"], approved: [a: "3.0"]))
+        let state = UpdateState(waiting: [a: "3.1", b: "2"], kept: [b: "2.0", c: "1"], approved: [a: "3.0", c: "9"], declined: [a: "3.1", c: "5"])
+        #expect(state.only([a, b]) == UpdateState(waiting: [a: "3.1", b: "2"], kept: [b: "2.0"], approved: [a: "3.0"], declined: [a: "3.1"]))
         #expect(state.only([]) == UpdateState())
     }
 

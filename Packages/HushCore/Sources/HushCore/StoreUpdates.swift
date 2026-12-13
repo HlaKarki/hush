@@ -123,17 +123,20 @@ public struct UpdateState: Codable, Equatable, Sendable {
     public var kept: [String: String]
     // The newest version the user said yes to, which every Space that holds the extension may take.
     public var approved: [String: String]
+    // The version the user chose to stay below, which holds until a newer one arrives.
+    public var declined: [String: String]
 
     public init(checked: Date? = nil, failures: Int = 0, waiting: [String: String] = [:], kept: [String: String] = [:],
-                approved: [String: String] = [:]) {
+                approved: [String: String] = [:], declined: [String: String] = [:]) {
         self.checked = checked
         self.failures = failures
         self.waiting = waiting
         self.kept = kept
         self.approved = approved
+        self.declined = declined
     }
 
-    private enum Keys: String, CodingKey { case checked, failures, waiting, kept, approved }
+    private enum Keys: String, CodingKey { case checked, failures, waiting, kept, approved, declined }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: Keys.self)
@@ -142,6 +145,7 @@ public struct UpdateState: Codable, Equatable, Sendable {
         waiting = try values.decodeIfPresent([String: String].self, forKey: .waiting) ?? [:]
         kept = try values.decodeIfPresent([String: String].self, forKey: .kept) ?? [:]
         approved = try values.decodeIfPresent([String: String].self, forKey: .approved) ?? [:]
+        declined = try values.decodeIfPresent([String: String].self, forKey: .declined) ?? [:]
     }
 
     public func only(_ ids: Set<String>) -> UpdateState {
@@ -149,6 +153,7 @@ public struct UpdateState: Codable, Equatable, Sendable {
         next.waiting = waiting.filter { ids.contains($0.key) }
         next.kept = kept.filter { ids.contains($0.key) }
         next.approved = approved.filter { ids.contains($0.key) }
+        next.declined = declined.filter { ids.contains($0.key) }
         return next
     }
 
@@ -194,10 +199,28 @@ public enum UpdatePlan {
     }
 
     // A load grants everything a manifest asks for, so a version that asks for more waits for the user.
-    public static func step(installed: String, found: String, more: [String], approved: String? = nil) -> Step {
+    public static func step(installed: String, found: String, more: [String], approved: String? = nil, declined: String? = nil) -> Step {
         guard ChromeVersion.newer(found, than: installed), let found = ChromeVersion(found) else { return .current }
         if let approved = approved.flatMap(ChromeVersion.init), found <= approved { return .apply }
+        if let declined = declined.flatMap(ChromeVersion.init), found <= declined { return .current }
         return more.isEmpty ? .apply : .ask
+    }
+}
+
+// The line the Extensions page shows under its title.
+public enum UpdateLine: Equatable, Sendable {
+    case never, current(Date), waiting(Int), failed
+
+    public init(_ state: UpdateState) {
+        if !state.waiting.isEmpty {
+            self = .waiting(state.waiting.count)
+        } else if state.failures > 0 {
+            self = .failed
+        } else if let checked = state.checked {
+            self = .current(checked)
+        } else {
+            self = .never
+        }
     }
 }
 

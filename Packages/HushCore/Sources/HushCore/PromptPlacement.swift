@@ -14,4 +14,14 @@ public enum PromptPlacement {
         let above = click.y - gap - prompt.height
         return above >= margin ? CGPoint(x: x, y: above) : corner
     }
+
+    // An ask a button opened sits under that button, with its right edge on the button's, and goes above when there is no room below.
+    public static func origin(card: CGSize, prompt: CGSize, under box: CGRect) -> CGPoint {
+        let corner = CGPoint(x: margin, y: margin)
+        let x = min(max(box.maxX - prompt.width, margin), max(card.width - margin - prompt.width, margin))
+        let below = box.maxY + gap / 2
+        if below + prompt.height <= card.height - margin { return CGPoint(x: x, y: below) }
+        let above = box.minY - gap / 2 - prompt.height
+        return above >= margin ? CGPoint(x: x, y: above) : corner
+    }
 }

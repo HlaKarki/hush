@@ -36,4 +36,20 @@ import HushCore
         let short = CGSize(width: 1000, height: 150)
         #expect(PromptPlacement.origin(card: short, prompt: prompt, click: CGPoint(x: 600, y: 80)) == CGPoint(x: 10, y: 10))
     }
+
+    @Test func anAskFromAButtonSitsUnderItWithItsRightEdgeOnTheButtons() {
+        let button = CGRect(x: 700, y: 120, width: 140, height: 40)
+        #expect(PromptPlacement.origin(card: card, prompt: prompt, under: button) == CGPoint(x: 540, y: 166))
+    }
+
+    @Test func anAskFromAButtonNearASideOrTheBottomStaysInsideTheCard() {
+        #expect(PromptPlacement.origin(card: card, prompt: prompt, under: CGRect(x: 20, y: 120, width: 60, height: 40)) == CGPoint(x: 10, y: 166))
+        #expect(PromptPlacement.origin(card: card, prompt: prompt, under: CGRect(x: 960, y: 120, width: 60, height: 40)) == CGPoint(x: 690, y: 166))
+        #expect(PromptPlacement.origin(card: card, prompt: prompt, under: CGRect(x: 700, y: 600, width: 140, height: 40)) == CGPoint(x: 540, y: 504))
+    }
+
+    @Test func anAskFromAButtonInACardTooShortKeepsTheTopLeft() {
+        let short = CGSize(width: 1000, height: 150)
+        #expect(PromptPlacement.origin(card: short, prompt: prompt, under: CGRect(x: 700, y: 50, width: 140, height: 40)) == CGPoint(x: 10, y: 10))
+    }
 }

@@ -474,6 +474,51 @@ test("each chrome name nothing builds logs once for the extension", async () => 
   await hush.call("task.end", { name: "face" });
 });
 
+test("Developer options lists the chrome names a build reached that Hush lacks on that build's page, and another build's page says none so far", async () => {
+  await faceAdded();
+  page = await openPage("missed");
+  expect(await ask("unbuilt")).toEqual(["undefined", "undefined", "undefined"]);
+  const post = (body: Record<string, unknown>) => manager.evaluate(body => (globalThis as any).webkit.messageHandlers.hushExtensions.postMessage(body), body);
+  const quiet = packKey();
+  storeAnswers.set(quiet.id, pack("quiet", quiet, m => {
+    m.name = "Hush Face Quiet";
+    m.action.default_title = "Hush Face Quiet Action";
+    delete m.side_panel;
+  }));
+  await addFromStore(quiet.id, "Hush Face Quiet");
+  const missed = ((await post({ verb: "detail", id })) as any).missed as string[];
+  expect(missed).toEqual([...missed].sort());
+  expect(missed).toContain("readingList");
+  expect(missed).toContain("runtime.getPackageDirectoryEntry");
+  expect(((await post({ verb: "detail", id: quiet.id })) as any).missed).toEqual([]);
+
+  const rows = () => manager.evaluate(() => {
+    const section = [...document.querySelectorAll(".sec")].find(sec => sec.querySelector("h2")?.textContent === "For developers");
+    return section ? Object.fromEntries([...section.querySelectorAll(".ln")].map(line => [line.querySelector("span")!.textContent, line.querySelector("code")?.textContent ?? ""])) : null;
+  });
+  const reread = () => manager.evaluate(() => { window.dispatchEvent(new Event("focus")); });
+  expect(await post({ verb: "developer", on: false })).toEqual({ ok: true });
+  await toDetail(id);
+  expect(await rows()).toBeNull();
+  expect(await post({ verb: "developer", on: true })).toEqual({ ok: true });
+  await reread();
+  await until("the developer section", async () => (await rows()) !== null);
+  const calls = (await rows())!["Calls Hush doesn't have"];
+  expect(calls).toContain("chrome.readingList");
+  expect(calls).toContain("chrome.runtime.getPackageDirectoryEntry");
+  await hush.capture("extension-detail-missed");
+  await toDetail(quiet.id);
+  await reread();
+  await until("the quiet build's section", async () => (await rows()) !== null);
+  expect((await rows())!["Calls Hush doesn't have"]).toBe("none so far");
+  expect(await post({ verb: "developer", on: false })).toEqual({ ok: true });
+  await toList();
+  void post({ verb: "remove", id: quiet.id });
+  await hush.click(...center((await hush.waitFor("the remove prompt", s => s.permission?.title === "Remove “Hush Face Quiet”?")).permission.allow));
+  await hush.waitFor("the build gone", s => s.permission === null);
+  await hush.call("task.end", { name: "missed" });
+});
+
 test("a wake the worker never hears is tried again, so the queued click still reaches it", async () => {
   await faceAdded();
   page = await openPage("drop");

@@ -63,10 +63,12 @@ final class StorePage: NSObject, WKScriptMessageHandlerWithReply {
 extension HushPage {
     static var storePage: (URL?) -> Bool = { _ in false }
     static var storeState: (HushPage, _ id: String) -> StoreView? = { _, _ in nil }
+    static var storeLoaded: (HushPage) -> Void = { _ in }
     static var storeAddClicked: (HushPage, _ id: String, _ under: CGRect?) -> Void = { _, _, _ in }
 
     func storeCommitted() {
         guard let web, Self.storePage(web.url), let script = StorePage.start else { return }
+        Self.storeLoaded(self)
         web.runQuietly(script, in: nil, in: StorePage.world)
     }
 

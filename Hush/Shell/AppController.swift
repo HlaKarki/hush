@@ -54,7 +54,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private(set) var main: BrowserWindow!
     var windows: [BrowserWindow] = []
     var storeAdding: StoreAdding?
-    var storeNotes: [String: String] = [:]
+    var storeFailure: StoreNote?
     var privateCount = 0
     // The window a debug state read describes while it runs, so one set of readers serves every window.
     var stateWindow: BrowserWindow?
@@ -357,6 +357,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         HushPage.storeState = { [weak self] page, id in
             self?.storeLine(id, on: page).map { StoreView(title: $0.title, acts: $0.state.acts, note: $0.note) }
         }
+        HushPage.storeLoaded = { [weak self] page in if self?.storeFailure?.page === page { self?.storeFailure = nil } }
         HushPage.storeAddClicked = { [weak self] page, id, under in self?.addFromStorePage(id, on: page, under: under) }
         HushPage.storeHome = { [weak self] in (self?.storeFetch.endpoint ?? StoreEndpoint()).home }
         HushPage.extensionSpaces = { [weak self] page, id in self?.extensionSpaces(id, for: page) ?? ([], false) }

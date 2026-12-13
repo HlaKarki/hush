@@ -129,6 +129,12 @@ struct StoreAdding {
     var downloaded = false
 }
 
+struct StoreNote {
+    let id: String
+    let said: String
+    weak var page: HushPage?
+}
+
 struct StoreLine {
     let id: String
     let state: StoreOffer.State
@@ -149,7 +155,7 @@ extension AppController {
         }
         let counting = state == .busy && storeAdding?.id == id && storeAdding?.downloaded == false
         let title = counting ? storeAdding?.progress?.title ?? "Adding" : state.title
-        return StoreLine(id: id, state: state, title: title, note: state == .add ? storeNotes[id] : nil)
+        return StoreLine(id: id, state: state, title: title, note: state == .add && storeFailure?.id == id && storeFailure?.page === page ? storeFailure?.said : nil)
     }
 
     func storeLine(on page: HushPage?) -> StoreLine? {
@@ -164,9 +170,12 @@ extension AppController {
         var shown = [main!]
         for window in windows where window !== main { shown.append(window) }
         for window in shown { window.shell?.toolbar.showStore(storeLine(on: window.page)) }
-        for page in [main.page, storeAdding?.page].compactMap({ $0 }) {
-            guard let url = page.url, HushPage.storePage(url), let id = storeAdding?.id ?? storeFetch.endpoint?.item(on: url),
-                  let line = storeLine(id, on: page) else { continue }
+        var pages = shown.compactMap { $0.page }
+        if let adding = storeAdding?.page, !pages.contains(where: { $0 === adding }) { pages.append(adding) }
+        for page in pages {
+            guard let url = page.url, HushPage.storePage(url) else { continue }
+            let id = page === storeAdding?.page ? storeAdding?.id : storeFetch.endpoint?.item(on: url)
+            guard let id, let line = storeLine(id, on: page) else { continue }
             page.showStore(id, StoreView(title: line.title, acts: line.state.acts, note: line.note))
         }
     }
@@ -181,7 +190,7 @@ extension AppController {
         let space = space(of: page)
         let profile = space?.profile.flatMap { engine.profiles[$0] }
         let had = profile?.installedExtensions().contains { $0.id == id } == true
-        storeNotes[id] = nil
+        if storeFailure?.page === page { storeFailure = nil }
         storeAdding = StoreAdding(id: id, page: page)
         Task {
             let failure = await addFromStore(id, on: page, in: space, under: under) { [weak self] step in
@@ -192,14 +201,14 @@ extension AppController {
             }
             storeAdding = nil
             if let failure {
-                storeNotes[id] = failure.said
+                storeFailure = StoreNote(id: id, said: failure.said, page: page)
                 toast?.show("\(failure.said). Nothing was added.", .problem, action: "Try Again", seconds: 10) { [weak self, weak page] in
                     guard let self, let page else { return }
                     addFromStorePage(id, on: page, under: under)
                 }
             } else if !had, let profile, let made = profile.installedExtensions().first(where: { $0.id == id }) {
                 profile.pinExtension(id, true)
-                main.noteExtension(id, made.name)
+                (windows.first { $0.page === page } ?? windows.first { $0.shownBrowser?.pages.contains { $0 === page } == true } ?? main).noteExtension(id, made.name)
             }
             showStoreOffer()
         }

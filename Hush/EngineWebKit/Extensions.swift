@@ -562,6 +562,10 @@ final class ProfileExtensions: NSObject {
     // The window the user looks at, which is the front Space's and never a pop-up or a task's.
     var front: HushBrowser? { browsers.first { $0.isFront && !$0.isPopup } }
 
+    private func hasPrivateAccess(_ id: String?) -> Bool { records.first { $0.id == id }?.inPrivate == true }
+
+    private func allows(_ id: String, in browser: HushBrowser) -> Bool { !browser.profile.isPrivate || hasPrivateAccess(id) }
+
     // An extension's own page isn't a private page, so a private window that asks for one gets it in the Space's main window.
     private func home(for url: URL, asked: HushBrowser?) async -> HushBrowser? {
         let target = asked ?? front
@@ -798,7 +802,7 @@ final class ProfileExtensions: NSObject {
     // Hush opens an extension's popup from its key and runs no named command, so WebKit's match runs only the action, as a click would.
     func performCommand(for event: NSEvent, in browser: HushBrowser) -> Bool {
         for record in records {
-            guard let context = contexts[record.id], let command = context.command(for: event) else { continue }
+            guard let context = contexts[record.id], allows(record.id, in: browser), let command = context.command(for: event) else { continue }
             guard command.id == "_execute_action" else { continue }
             run(record.id, in: browser)
             return true
@@ -807,7 +811,7 @@ final class ProfileExtensions: NSObject {
     }
 
     func run(_ id: String, in browser: HushBrowser) {
-        guard let context = contexts[id] else { return }
+        guard let context = contexts[id], allows(id, in: browser) else { return }
         asked = (id, Weak(browser))
         context.performAction(for: active(in: browser))
     }

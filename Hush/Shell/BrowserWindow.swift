@@ -561,8 +561,6 @@ final class BrowserWindow: NSObject, SidebarSource {
         }
         extensions.onUnpin = { [weak self] id in self?.shownBrowser?.unpin(id) }
         extensions.onManage = { [weak self] id in self?.openInNewTab(id.map { "\(HushEngine.extensionsPage)/?id=\($0)" } ?? HushEngine.extensionsPage) }
-        extensions.isShared = { [weak self] id in self?.app.shareable(id)?.shared }
-        extensions.onShare = { [weak self] id in self?.app.toggleShare(id) }
     }
 
     func showAtLaunch(_ win: HushWindow, focus sidebar: SidebarView) {

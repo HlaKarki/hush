@@ -11,7 +11,7 @@ extension AppController {
         extensionAdded(made.id, made.name, everywhere: false, in: space.id)
         // A shared extension is one extension to the user, so the Spaces that already hold it take the new version too.
         if made.outcome == .updated, sharedExtensions.shares.isShared(made.id), let kept = sharedExtensions.folder(of: made.id) {
-            for (folder, other) in engine.profiles where folder != profile.folder && other.installedExtensions().contains(where: { $0.id == made.id }) {
+            for (folder, other) in engine.profiles where folder != profile.folder && other.installedExtensions().contains(where: { $0.id == made.id && $0.enabled }) {
                 _ = await other.installPacked(kept)
             }
         }

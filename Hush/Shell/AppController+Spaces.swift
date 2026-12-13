@@ -66,6 +66,7 @@ extension AppController {
             throw error
         }
         let space = try spaces.add(text, color: color, profile: folder).get()
+        if source == nil { sharedExtensions.change { $0.made(space.id) } }
         if let source {
             sharedExtensions.change { $0.joined(space.id, like: source.id) }
             if pinned, var list = main.tabList(of: source.id)?.pinnedCopy() {

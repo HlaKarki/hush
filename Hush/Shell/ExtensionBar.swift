@@ -10,9 +10,6 @@ final class ExtensionBar: NSView {
     var onRun: ((String, NSView) -> Void)?
     var onUnpin: ((String) -> Void)?
     var onManage: ((String?) -> Void)?
-    // Whether every Space has the extension, or nil for one Hush can't add to the other Spaces.
-    var isShared: ((String) -> Bool?)?
-    var onShare: ((String) -> Void)?
 
     private(set) var actions: [ExtensionAction] = []
     private(set) var buttons: [String: ExtensionButton] = [:]
@@ -115,18 +112,6 @@ final class ExtensionBar: NSView {
             menu.addItem(item)
         }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        // A row here runs its extension, so sharing the ones that don't show gets a submenu of its own.
-        let shares = NSMenu()
-        for action in leftOut {
-            guard let shared = isShared?(action.id) else { continue }
-            let title = shared ? "Remove “\(action.name)” from Other Spaces" : "Add “\(action.name)” to All Spaces"
-            shares.addItem(ClosureItem(title) { [weak self] in self?.onShare?(action.id) })
-        }
-        if !shares.items.isEmpty {
-            let item = NSMenuItem(title: "All Spaces", action: nil, keyEquivalent: "")
-            item.submenu = shares
-            menu.addItem(item)
-        }
         menu.addItem(ClosureItem("Manage Extensions") { [weak self] in self?.onManage?(nil) })
         return menu
     }
@@ -134,9 +119,6 @@ final class ExtensionBar: NSView {
     private func menu(for id: String) -> NSMenu {
         let menu = NSMenu()
         menu.addItem(ClosureItem("Unpin") { [weak self] in self?.onUnpin?(id) })
-        if let shared = isShared?(id) {
-            menu.addItem(ClosureItem(shared ? "Remove from Other Spaces" : "Add to All Spaces") { [weak self] in self?.onShare?(id) })
-        }
         menu.addItem(ClosureItem("Manage Extension") { [weak self] in self?.onManage?(id) })
         return menu
     }

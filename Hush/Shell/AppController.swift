@@ -315,20 +315,20 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         HushPage.siteJS = { [weak self] host in self?.boosts.js(for: host) }
         HushPage.openPrivately = { [weak self] url, _ in self?.openPrivately(url) }
-        // A switch for all Spaces means something only while Spaces sit on more than one profile.
-        HushPage.offersAllSpaces = { [weak self] page, verb, id in
+        // A switch for all Spaces means something only while Spaces sit on more than one profile, and a Remove always leaves every Space.
+        HushPage.offersAllSpaces = { [weak self] page, verb, _ in
             guard let self, spaces.profileCount > 1, space(of: page) != nil else { return false }
-            return verb == .add || sharedExtensions.shares.isShared(id)
+            return verb == .add || verb == .remove
         }
         HushPage.sharingSpaces = { [weak self] page in
             guard let self, let space = space(of: page) else { return [] }
             return spaces.sharing(space.id).map(\.name)
         }
         HushPage.extensionAnswered = { [weak self] page, verb, id, name, everywhere in
-            guard let self, let space = space(of: page) else { return }
+            guard let self, let space = extensionSpace(of: page) else { return }
             switch verb {
             case .add: extensionAdded(id, name, everywhere: everywhere, in: space.id)
-            case .remove: extensionRemoved(id, name, everywhere: everywhere, from: space.id)
+            case .remove: extensionRemoved(id, name, from: space.id)
             case .grant, .update: break
             }
         }
@@ -345,6 +345,15 @@ final class AppController: NSObject, NSApplicationDelegate {
             Task { done(await self.addFromStore(text, on: page, in: self.space(of: page))) }
         }
         HushPage.waitingUpdates = { [weak self] in self?.extensionUpdates.state.waiting ?? [:] }
+        HushPage.waitingAdds = { [weak self] in self?.extensionUpdates.state.added ?? [:] }
+        HushPage.updateLine = { [weak self] in self.map { UpdateLine($0.extensionUpdates.state) } ?? .never }
+        HushPage.extensionsDeveloper = { [weak self] in self?.sharedExtensions.shares.developer ?? false }
+        HushPage.extensionSpaces = { [weak self] page, id in self?.extensionSpaces(id, for: page) ?? ([], false) }
+        HushPage.extensionSwitched = { [weak self] page, id, space, on, done in
+            guard let self, let target = spaces.list.first(where: { $0.id == space }) else { return done("That Space isn't there.") }
+            Task { done(await self.setExtension(id, on: on, in: target)) }
+        }
+        HushPage.extensionLaterSet = { [weak self] _, id, on in self?.setExtensionLater(id, on: on) }
         HushPage.printFailed = { [weak self] page, reason in
             guard let self else { return }
             (littles.first { $0.page === page }?.toast ?? toast)?.show("Couldn't save the PDF: \(reason)", .problem)

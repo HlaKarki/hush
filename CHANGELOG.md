@@ -1,0 +1,41 @@
+# Changelog
+
+Notable changes to Hush, newest first. Hush has no version numbers yet, so each entry carries the date it reached `main`.
+
+## 2026-12-13
+
+### Added
+
+Screen size mode:
+
+- View > Developer > Screen Size (⌃⌘R) shows the page at a device size without changing the page. The list holds Phone (390 × 844), Small phone (375 × 667), Tablet (820 × 1180), Laptop (1280 × 800) and Desktop (1440 × 900), and you can type any width and height.
+- The page sees the size you picked: `innerWidth` and media queries match it. The frame fits the window at a zoom the bar shows, or shows at 100% and scrolls.
+- You can drag the frame's edges, rotate it, save a size for later and switch on a phone user agent, which reloads the page once.
+- Developer Tools dock beside the frame, and Capture takes the shot at the width you picked.
+- The mode stays with its tab through tab switches, a sleeping tab and navigation. Turn Off Screen Size, or ⌃⌘R again, ends it.
+
+Extensions:
+
+- An Extensions menu between Spaces and Window holds Manage Extensions, Find Extensions, Add Extension to Hush and a submenu per extension. Each submenu opens the extension, opens its options, shows its toolbar button or turns it off. The command bar finds every item.
+- The puzzle button always shows. It opens a list of your extensions, each with a switch that shows or hides its toolbar button.
+- The Extensions page (`hush://extensions`) has a list with search, a status line for updates and a page for each extension. That page shows what the extension can do, where it runs, its toolbar button, its shortcut and its options. With no extensions, the page offers Bitwarden and uBlock Origin Lite to add with one click each.
+- You can turn an extension off without removing it. Its data and permissions stay.
+- On a Chrome Web Store item page, the store's own button reads Add to Hush, counts the download and ends on Added to Hush. A failed add says why and offers Try Again.
+- The add question opens under the button you clicked, says which parts of the extension won't work in Hush, and starts with All Spaces on. An extension with such parts reads Limited in Hush.
+- After an add, a note points once at the new toolbar button.
+- Keep This Version holds an update back until a newer version arrives, and a waiting update lists what it adds.
+- Developer options show ids, versions, an unpacked extension's folder with Reload, and the Chrome calls an extension made that Hush lacks.
+- Extensions can run in private windows. Run in private windows is a switch on each extension's page, and a private window's puzzle list offers Turn On for the extensions that are off there. A private window uses the same running extension and data as its Space's main window. A permission granted on a private tab is kept in memory only and ends when the last private window closes. An extension's own pages open in the main window, and a private window can't add an extension.
+
+### Changed
+
+- Remove takes an extension out of every Space.
+- The Extensions page turns an extension on or off for each group of Spaces, and Add to Spaces you make later decides whether new Spaces get it. The All Spaces items left the toolbar button's menu.
+- An extension that is off gets no update until it is on again.
+
+### Fixed
+
+- Claude's clicks, pointer moves and screenshots land in the right place on a zoomed page.
+- An extension whose background worker is a module, such as uBlock Origin Lite, no longer stops on a stack overflow.
+- An extension's `chrome.tabs.setZoom` changes the site's zoom, so the zoom badge and the site's other tabs follow it, and `chrome.tabs.getZoom` reads that zoom.
+- The puzzle button draws at the same size and in the same gray as the toolbar's other icons. It drew larger, darker in light mode and dimmer in dark mode.

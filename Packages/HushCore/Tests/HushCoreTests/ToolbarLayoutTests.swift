@@ -35,7 +35,7 @@ import HushCore
         #expect(bar.pill.maxX == 894)
     }
 
-    @Test func theSlotForTheLoneAddButtonStaysAtEveryWidthThatHasRoomForIt() {
+    @Test func theSlotForThePuzzleButtonStaysAtEveryWidthThatHasRoomForIt() {
         for width in [1032, 424, 256] as [CGFloat] {
             let bar = layout(width: width, extensions: 28)
             #expect(bar.extensions?.width == 28)

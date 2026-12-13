@@ -1376,7 +1376,7 @@ test("a Remove click on a row an uninstall already took asks nothing", async () 
   await hush.call("task.end", { name: "gone" });
 });
 
-test("a removal from other Spaces while another profile updates the extension takes it from that profile too, and a settle's install an uninstall beat logs no add", async () => {
+test("a Remove everywhere while another profile updates the extension takes it from that profile too, and a settle's install an uninstall beat logs no add", async () => {
   await faceAdded();
   if (!(await hush.state()).spaces.some((space: any) => space.id === "apart")) await hush.call("space.create", { name: "Apart", from: "new" });
   const helper = packKey(), beaten = packKey(), shared = packKey();

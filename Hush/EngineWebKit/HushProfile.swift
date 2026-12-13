@@ -182,6 +182,7 @@ final class HushProfile: NSObject {
         OwnPages.add(to: conf, profile: self)
         HushPage.addMedia(to: conf)
         HushPage.addIcons(to: conf)
+        StorePage.add(to: conf)
         PageSource.add(to: conf)
         FindMark.add(to: conf)
         if let visitedLinks { WebKitSPI.setVisitedLinkStore.send(conf, visitedLinks) }

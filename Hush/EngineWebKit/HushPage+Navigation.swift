@@ -116,6 +116,7 @@ extension HushPage: WKNavigationDelegate {
         }
         if url?.host() != nil { zoomFactor = CGFloat(profile.zoom(for: url)); applyZoom() }
         iconsCommitted()
+        storeCommitted()
         applySiteCSS()
         securityChanged()
         profile.extensions.committed(self)

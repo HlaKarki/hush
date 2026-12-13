@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stand-in store item</title>
+<style>
+  body { margin: 0; font: 14px system-ui; }
+  main { max-width: 1072px; margin: 0 auto; padding: 16px 104px; }
+  .banner { display: flex; justify-content: space-between; align-items: center; height: 56px; padding: 0 16px; background: #e8f0fe; border-radius: 8px; }
+  .head { display: flex; align-items: center; gap: 16px; padding: 24px 0; }
+  .head h1 { flex: 1; margin: 0; font-size: 28px; }
+  .head button { height: 40px; padding: 0 24px; border: 0; border-radius: 20px; background: #0b57d0; color: white; font: inherit; }
+  .head button[disabled] { background: #e3e3e3; color: #8a8a8a; }
+  .bubble { position: absolute; top: 70px; right: 11px; width: 370px; height: 186px; z-index: 991; }
+  .bubble iframe { width: 100%; height: 100%; border: 1px solid #ccc; border-radius: 12px; background: white; }
+</style>
+</head>
+<body>
+<div class="bubble"><iframe name="callout" srcdoc="<p style='font:14px system-ui;margin:16px'>Switch to Chrome?</p>"></iframe></div>
+<main>
+  <section class="outer">
+    <div class="banner"><span>Switch to Chrome to install extensions and themes</span><div><button type="button">Install Chrome</button></div></div>
+    <section class="head">
+      <h1>Stand-in Extension</h1>
+      <div><div><button type="button" disabled><span class="ripple"></span><span jsname="V67aGc">Add to Chrome</span></button></div></div>
+    </section>
+  </section>
+  <section><h2>Overview</h2><p>What it does.</p></section>
+</main>
+<script>
+  window.pageClicks = 0;
+  const first = document.querySelector("main");
+  const blank = first.cloneNode(true);
+  // Google's store changes the address, then about 100 ms later hides the last item's view and adds the new one.
+  window.openItem = (path, name, addressFirst, gap) => {
+    const next = blank.cloneNode(true);
+    next.querySelector("h1").textContent = name;
+    const draw = () => { document.querySelectorAll("main").forEach(each => { each.style.display = "none"; }); document.body.append(next); };
+    if (gap) { history.pushState(null, "", path); setTimeout(draw, gap); }
+    else if (addressFirst) { history.pushState(null, "", path); draw(); } else { draw(); history.pushState(null, "", path); }
+  };
+  window.showItem = (path, index) => {
+    document.querySelectorAll("main").forEach((each, at) => { each.style.display = at === index ? "" : "none"; });
+    history.pushState(null, "", path);
+  };
+  document.addEventListener("click", event => { if (event.target.closest(".head button")) window.pageClicks++; }, true);
+</script>
+</body>
+</html>

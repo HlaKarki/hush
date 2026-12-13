@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import type { Page } from "playwright";
 import { crx3, packKey, zipFolder } from "../lib/crx";
 import { Hush, expectQuit, runDir } from "../lib/hush";
-import { center } from "../lib/sidebar";
+import { center, row } from "../lib/sidebar";
 
 // S33's store page: on a store item page the page's own Add button reads Add to Hush and asks under itself, counts the
 // download, ends on Added to Hush and says a failure under itself, while the toolbar button keeps the same states. A
@@ -213,6 +213,9 @@ test("after the add both buttons read Added to Hush, the toolbar button is pinne
   await hush.capture("note");
   const page = hush.pages().filter(p => p.url().includes("alpha")).at(-1)!;
   expect(await label(page)).toBe("Added to Hush");
+  const alphaTab = (await hush.state()).tabs.general.open.filter((t: any) => t.url?.includes("alpha")).at(-1);
+  await hush.click(...center(row(await hush.state(), alphaTab.id).frame));
+  await hush.waitFor("alpha in front", s => s.page?.url?.includes("alpha") && s.toolbar.store.title === "Added to Hush");
   await hush.capture("store-page-added");
   await till("the note to go", async () => (await hush.state()).extensions.note === null, 160);
   await hush.key("1", "ctrl");

@@ -104,6 +104,10 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
             guard let page = (view as? PageWebView)?.owner, let options = host.context(id)?.optionsPageURL else { return replyHandler(false, nil) }
             page.openSeparately(options, foreground: true, opening: .tab)
             replyHandler(true, nil)
+        case "private":
+            guard let on = body["on"] as? Bool, host.holds(id) else { return replyHandler(Self.failed("This extension isn't in this Space."), nil) }
+            guard Self.user(view) != nil else { return replyHandler(Self.failed("Only you can change where an extension runs."), nil) }
+            replyHandler(host.setPrivate(id, on) ? ["ok": true] : Self.failed("This extension isn't in this Space."), nil)
         case "toggle":
             guard let on = body["on"] as? Bool, host.holds(id) else { return replyHandler(Self.failed("This extension isn't in this Space."), nil) }
             guard Self.user(view) != nil else { return replyHandler(Self.failed("Only you can turn an extension on or off."), nil) }

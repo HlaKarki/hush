@@ -309,7 +309,7 @@ extension BrowserWindow {
     }
 
     func refreshExtensions() {
-        let actions = isPrivate ? [] : shownBrowser?.actions ?? []
+        let actions = shownBrowser?.actions ?? []
         shell?.toolbar.showExtensions(actions)
         if !isPrivate { app.showStoreOffer() }
         showPendingNote()

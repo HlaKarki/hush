@@ -168,7 +168,7 @@ extension BrowserWindow {
             return
         }
         guard let pane = shownPanes.first(where: { view.isDescendant(of: $0.hostView) }) else { return }
-        // A click never ends a lend, it only stops Claude working in the tab, and the size bar and the margin around the frame are the user's own.
+        // The size bar and the margin around the frame are the user's own, so a click or a key there leaves Claude working in the tab.
         if event.type == .keyDown {
             if let chrome = pane.screenChrome, view.isDescendant(of: chrome) { return }
         } else if !pane.shownFrame.contains(pane.hostView.convert(event.locationInWindow, from: nil)) {

@@ -477,15 +477,16 @@ test("in a pane under 196 points Done drops out for the list, and the list takes
 });
 
 // At 100% a Desktop frame runs past the room both ways, so a wheel the page doesn't use is the frame's to scroll.
-async function pastRoom() {
+async function pastRoom(shot = false) {
   await pickSize("Desktop", "1440");
+  if (shot) await keep("screen-desktop", "desktop");
   await pickFit("100%");
 }
 
 test("at 100% Claude's hover on a part of the frame outside the room still reaches the page", async () => {
   await hush.open(fixtures.url("/screen"));
   await hush.waitFor("the screen page", s => s.page?.title === "Screen" && !s.page.loading && s.screenBar != null);
-  await pastRoom();
+  await pastRoom(true);
   const { entry } = await active();
   const button = await hush.page().evaluate(() => document.getElementById("count")!.getBoundingClientRect().bottom);
   expect(button).toBeGreaterThan(entry.screen.shown.h);

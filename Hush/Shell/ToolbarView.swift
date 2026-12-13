@@ -28,7 +28,8 @@ final class ToolbarView: NSView {
     let field: AddressField
     let zoomBadge = FirstClickButton(title: "", target: nil, action: #selector(AppController.actualSize(_:)))
     let store = FirstClickButton(title: "", target: nil, action: #selector(AppController.addStoreExtension(_:)))
-    private(set) var storeShown: StoreOffer.State?
+    private(set) var storeShown: StoreLine?
+    private var storeWidth: CGFloat = 0
     let insecure = InsecureBadge()
     let title = PassLabel(labelWithString: "")
     private(set) var titleShown: String?
@@ -162,19 +163,33 @@ final class ToolbarView: NSView {
     // Only the dots inside this bubble take the variable color effect, since text.bubble has no layers for it.
     private static let askWorking = NSImage(systemSymbolName: "ellipsis.bubble", accessibilityDescription: "Claude is working")
 
-    // An offer that can't act stays in place and dims, so the address keeps its width while an extension is added.
-    func showStore(_ next: StoreOffer.State?) {
-        guard next != storeShown else { return }
+    // An offer that can't act stays in place and dims, and the button keeps the width of its widest title, so the address keeps its width while an extension is added.
+    func showStore(_ next: StoreLine?) {
+        guard next?.state != storeShown?.state || next?.title != storeShown?.title else { return }
+        let wasPrivate = storeShown?.state == .privateWindow
         storeShown = next
         store.isHidden = next == nil
         if let next {
-            store.title = next.title
             store.image = NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: next.title)?
                 .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
-            store.isEnabled = next.acts
-            store.toolTip = next.acts ? MenuCommands.tip(next.tip, #selector(AppController.addStoreExtension(_:))) : next.tip
+            if storeWidth == 0 || wasPrivate != (next.state == .privateWindow) { measureStore(for: next.state) }
+            store.title = next.title
+            store.isEnabled = next.state.acts
+            store.toolTip = next.state.acts ? MenuCommands.tip(next.state.tip, #selector(AppController.addStoreExtension(_:))) : next.state.tip
         }
         needsLayout = true
+    }
+
+    private func measureStore(for state: StoreOffer.State) {
+        let titles = state == .privateWindow ? [state.title]
+            : StoreOffer.State.allCases.filter { $0 != .privateWindow }.map(\.title) + ["Adding 100%", "Adding 99.9 MB"]
+        let kept = store.title
+        store.imagePosition = .imageLeading
+        storeWidth = titles.map { title in
+            store.title = title
+            return ceil(store.intrinsicContentSize.width)
+        }.max() ?? 0
+        store.title = kept
     }
 
     func showInsecure(_ shown: Bool) {
@@ -210,7 +225,7 @@ final class ToolbarView: NSView {
             : ToolbarLayout.Marker(full: insecure.fullWidth, compact: InsecureBadge.lockWidth, height: InsecureBadge.height)
         store.imagePosition = .imageLeading
         let offer = store.isHidden ? nil
-            : ToolbarLayout.Marker(full: ceil(store.intrinsicContentSize.width) + 12, compact: Self.storeHeight + 2, height: Self.storeHeight)
+            : ToolbarLayout.Marker(full: max(storeWidth, ceil(store.intrinsicContentSize.width)) + 12, compact: Self.storeHeight + 2, height: Self.storeHeight)
         let after = editing || field.stringValue.isEmpty ? nil : pageTitle
         let host = after.map { _ in
             ceil((field.stringValue as NSString).size(withAttributes: [.font: field.font ?? .systemFont(ofSize: 13)]).width)

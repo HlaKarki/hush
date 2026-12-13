@@ -53,6 +53,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     let options: Options
     private(set) var main: BrowserWindow!
     var windows: [BrowserWindow] = []
+    var storeAdding: StoreAdding?
+    var storeNotes: [String: String] = [:]
     var privateCount = 0
     // The window a debug state read describes while it runs, so one set of readers serves every window.
     var stateWindow: BrowserWindow?
@@ -351,6 +353,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         HushPage.extensionDeveloperSet = { [weak self] on in self?.sharedExtensions.change { $0.developer = on } }
         HushPage.extensionUpdateKept = { [weak self] id in self?.extensionUpdates.keepVersion(id) }
         HushPage.extensionSpaceName = { [weak self] page in self?.extensionSpace(of: page)?.name ?? "" }
+        HushPage.storePage = { [weak self] url in url.map { (self?.storeFetch.endpoint ?? StoreEndpoint()).isStore($0) } ?? false }
+        HushPage.storeState = { [weak self] page, id in
+            self?.storeLine(id, on: page).map { StoreView(title: $0.title, acts: $0.state.acts, note: $0.note) }
+        }
+        HushPage.storeAddClicked = { [weak self] page, id, under in self?.addFromStorePage(id, on: page, under: under) }
         HushPage.storeHome = { [weak self] in (self?.storeFetch.endpoint ?? StoreEndpoint()).home }
         HushPage.extensionSpaces = { [weak self] page, id in self?.extensionSpaces(id, for: page) ?? ([], false) }
         HushPage.extensionSwitched = { [weak self] page, id, space, on, done in

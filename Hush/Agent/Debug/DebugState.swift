@@ -871,7 +871,8 @@ extension AppController {
         guard claude || prompt.shown != nil else { return .null }
         func frame(_ view: NSView) -> JSON { Self.frame(view, in: content) }
         return ["site": claude ? .null : JSON(prompt.shown?.site), "claude": JSON(claude), "title": JSON(prompt.title.stringValue),
-                "lines": .array(prompt.lineTexts.map { JSON($0) }),
+                "lines": .array(prompt.lineTexts.map { JSON($0) }), "limits": .array((prompt.shown?.limits ?? []).map { JSON($0) }),
+                "under": prompt.shown?.under.map { ["x": JSON(Double($0.minX)), "y": JSON(Double($0.minY)), "w": JSON(Double($0.width)), "h": JSON(Double($0.height))] as JSON } ?? .null,
                 "buttons": [JSON(prompt.deny.title), JSON(prompt.allow.title)],
                 "roles": [JSON(prompt.deny.role.rawValue), JSON(prompt.allow.role.rawValue)],
                 "everywhere": claude || prompt.shown?.everywhere == nil ? .null
@@ -895,7 +896,9 @@ extension AppController {
                             "lit": JSON(button?.lit ?? false), "frame": button.map { Self.frame($0, in: content) } ?? .null]
                 }),
                 "more": bar.more.isHidden || bar.isHidden ? .null : Self.frame(bar.more, in: content),
-                "popup": popup]
+                "popup": popup,
+                "note": subject.extensionNoteLater?.made.flatMap { $0.isHidden ? nil : $0 }
+                    .map { ["text": JSON($0.text), "frame": Self.frame($0, in: content)] as JSON } ?? .null]
     }
 
     func crashState() -> JSON {

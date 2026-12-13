@@ -1579,6 +1579,22 @@ test("Check for Updates takes a version that asks for nothing new in every Space
   expect(updateState()).toMatchObject({ waiting: {}, declined: { [linked]: "5.1" } });
   expect(updateState().added ?? {}).not.toHaveProperty(linked);
 
+  // A check while the extension is off asks the store nothing about it, so what it kept must survive for the turn on.
+  await post({ verb: "toggle", id: linked, on: false });
+  await until("the extension off", async () => (await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === linked)?.enabled === false);
+  const [offAsks, offChecked] = [updateAsks.length, updateState().checked];
+  await check();
+  await until("the check while off", () => updateAsks.length === offAsks + 1 && updateState().checked !== offChecked);
+  expect(updateState()).toMatchObject({ waiting: {}, declined: { [linked]: "5.1" } });
+  await post({ verb: "toggle", id: linked, on: true });
+  await until("the extension on", async () => (await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === linked)?.enabled === true);
+  const onChecked = updateState().checked;
+  await check();
+  await until("the check after the turn on", () => updateAsks.length === offAsks + 2 && updateState().checked !== onChecked);
+  expect(storeAsks).toHaveLength(downloads);
+  expect(updateState()).toMatchObject({ waiting: {}, declined: { [linked]: "5.1" } });
+  expect(updateState().added ?? {}).not.toHaveProperty(linked);
+
   // A newer version that asks for more waits again, and the page says what it adds above Keep This Version and Update.
   const v52 = file("linked-5.2.crx", crx3(readFileSync(zipFolder(folder, work, "linked-5.2", { manifest: m => {
     m.name = "Hush Linked";

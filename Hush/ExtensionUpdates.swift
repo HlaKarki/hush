@@ -87,9 +87,13 @@ final class ExtensionUpdates {
     private func checkNow() async -> Result<UpdateReport, StoreFailure> {
         guard fetch.endpoint != nil else { return .failure(.testing) }
         let asks = UpdatePlan.asks(copies())
-        let ids = Set(asks.map(\.id))
+        let held = Set(copies(includingOff: true).map(\.id))
         guard !asks.isEmpty else {
-            change { $0 = UpdateState(checked: Date()) }
+            change {
+                $0 = $0.only(held)
+                $0.checked = Date()
+                $0.failures = 0
+            }
             return .success(UpdateReport())
         }
         let answers: [String: UpdateAnswer]
@@ -97,7 +101,7 @@ final class ExtensionUpdates {
         case .success(let found):
             answers = found
             change {
-                $0 = $0.only(ids)
+                $0 = $0.only(held)
                 $0.checked = Date()
                 $0.failures = 0
             }

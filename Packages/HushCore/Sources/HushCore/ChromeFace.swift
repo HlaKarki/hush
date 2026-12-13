@@ -17,7 +17,7 @@ public enum ChromeFace {
     // An extension's page reads its config from the manifest WebKit loaded, under this key, so no page reads a file the build could ship.
     public static let pageField = "hush_face"
     // A face from an older Hush is made again at the next load, so a change to the stand-ins reaches every extension.
-    public static let version = 2
+    public static let version = 3
     // Chrome 157's own agent on a Mac, so a build that reads its platform from the agent takes its Chrome path.
     public static let agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
     static let native = "nativeMessaging"

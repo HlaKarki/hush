@@ -333,7 +333,7 @@
           }
           const add = ids(options.addRules), remove = new Set(ids(options.removeRuleIds));
           if (!add.every(rule => rule && remove.has(rule.id)) || new Set(add.map(rule => rule.id)).size !== add.length) return false;
-          const now = new Map(ids(await (call === 'session' ? dnr.getSessionRules() : dnr.getDynamicRules())).map(rule => [rule.id, rule]));
+          const now = new Map(ids(await (call === 'session' ? dnr.getSessionRules() : calls.rules.call(dnr))).map(rule => [rule.id, rule]));
           const adding = new Map(add.map(rule => [rule.id, rule]));
           // A remove and add of a rule the set doesn't hold yet adds it, so only a rule already there unchanged counts as nothing.
           return [...remove].every(made => (adding.has(made)
@@ -361,7 +361,7 @@
         const holds = async options => {
           if (!worker || ruleGap <= 0 || !options || typeof options !== 'object' || ids(options.addRules).length || !ids(options.removeRuleIds).length) return null;
           const remove = new Set(ids(options.removeRuleIds));
-          const gone = new Map(ids(await dnr.getDynamicRules()).filter(rule => remove.has(rule.id)).map(rule => [rule.id, rule]));
+          const gone = new Map(ids(await calls.rules.call(dnr)).filter(rule => remove.has(rule.id)).map(rule => [rule.id, rule]));
           return gone.size ? gone : null;
         };
         const undoes = (was, options) => {
@@ -420,7 +420,8 @@
           queue = run.then(() => {}, () => {});
           return run;
         };
-        const calls = { session: dnr.updateSessionRules, dynamic: dnr.updateDynamicRules, rulesets: dnr.updateEnabledRulesets };
+        // A module worker's face puts its own read in WebKit's namespace, so the face keeps WebKit's read to call.
+        const calls = { session: dnr.updateSessionRules, dynamic: dnr.updateDynamicRules, rulesets: dnr.updateEnabledRulesets, rules: dnr.getDynamicRules };
         const fit = call => (options, callback) => both(inTurn(() => timed(call, options, async () => {
           const add = call !== 'rulesets' && options && typeof options === 'object' && Array.isArray(options.addRules) ? options.addRules : null;
           if (!add) return { options };
@@ -440,7 +441,7 @@
         if (worker && typeof dnr.getDynamicRules === 'function') {
           fitted.getDynamicRules = (...args) => {
             const callback = typeof args[args.length - 1] === 'function' ? args.pop() : undefined;
-            return both(Promise.resolve(dnr.getDynamicRules(...args))
+            return both(Promise.resolve(calls.rules.apply(dnr, args))
               .then(list => (held && Array.isArray(list) ? list.filter(rule => !(rule && held.gone.has(rule.id))) : list)), callback);
           };
         }

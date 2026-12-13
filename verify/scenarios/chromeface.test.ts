@@ -208,7 +208,7 @@ const expectFaced = (version: string, shipped: string) => {
   expect(readFileSync(join(copy, "hush-face/manifest.json")).equals(readFileSync(join(shipped, "manifest.json")))).toBe(true);
   const faced = JSON.parse(readFileSync(join(copy, "manifest.json"), "utf8"));
   // The page's config rides in the manifest WebKit loads, under the profile's key, which no file the build shipped can hold.
-  const page = { hush: 2, host: "dev.hla.hush.face", workerMark: "worker:", agent: chromeAgent, original, test: true, scoped: true, wake: "hush-face-wake", key: expect.stringMatching(/^[0-9A-F-]{36}$/) };
+  const page = { hush: 3, host: "dev.hla.hush.face", workerMark: "worker:", agent: chromeAgent, original, test: true, scoped: true, wake: "hush-face-wake", key: expect.stringMatching(/^[0-9A-F-]{36}$/) };
   expect(faced).toEqual({ ...original, background: { service_worker: "hush-face-worker.js" }, permissions: [...original.permissions, "nativeMessaging"],
     commands: { "hush-face-wake": { description: "Hush" } }, hush_face: page });
   expect(faced.hush_face.key).toBe(readFileSync(join(holder(), "..", "chrome-face-key"), "utf8"));
@@ -976,12 +976,12 @@ test("a classic worker that declares chrome in its own file keeps WebKit's chrom
   await hush.call("task.end", { name: "declares" });
 });
 
-test("a module worker never sees the face's wake in its list or its listener", async () => {
+test("a module worker never sees the face's wake in its list or its listener, and it adds, reads and removes a rule", async () => {
   const module = packKey();
   storeAnswers.set(module.id, pack("module", module, m => {
     m.name = "Hush Face Module";
     m.action.default_title = "Hush Face Module Action";
-    m.permissions = ["storage", "notifications"];
+    m.permissions = ["storage", "notifications", "declarativeNetRequest"];
     m.background.type = "module";
     m.commands = { "face-go": { description: "Go" } };
     delete m.side_panel;
@@ -996,6 +996,8 @@ test("a module worker never sees the face's wake in its list or its listener", a
   expect(await say(opened, "test.command", { name: "face-go" })).toBe(true);
   await until("the build's command", async () => ((await on("heard")) as any[]).length > 0, 50);
   expect(await on("heard")).toEqual([["command", "face-go"]]);
+  // A module worker reads WebKit's own rules namespace, so the face's read sits there in place of WebKit's.
+  expect([await on("pairAdd", [1]), await on("pairRemove", [1, 0])]).toEqual([[1], []]);
   await hush.call("task.end", { name: "module" });
 });
 

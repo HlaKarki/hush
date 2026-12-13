@@ -149,6 +149,8 @@ final class ChromeFaceHost {
 
     func has(_ id: String) -> Bool { faces[id] != nil }
 
+    func missedNames(of id: String) -> [String] { logs[id]?.missed.sorted() ?? [] }
+
     func hidden(in id: String) -> Set<String> { faces[id]?.permissions.hidden ?? [] }
 
     // The face adds native messaging to every faced manifest, so a faced build reaches a Mac app only when it asked, and WebKit gates the rest.

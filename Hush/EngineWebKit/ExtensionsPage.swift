@@ -96,6 +96,7 @@ final class ExtensionsPage: NSObject, WKURLSchemeHandler, WKScriptMessageHandler
             replyHandler(["ok": true], nil)
         case "reload":
             guard Self.user(view) != nil, host.holds(id) else { return replyHandler(Self.failed("This extension isn't in this Space."), nil) }
+            guard !host.isOff(id) else { return replyHandler(Self.failed("Turn it on to reload it."), nil) }
             Task { @MainActor in
                 replyHandler(await host.reload(id) ? ["ok": true] : Self.failed("Hush couldn't load that folder again."), nil)
             }
@@ -172,7 +173,7 @@ extension ProfileExtensions {
             "spaces": spaces.spaces, "later": spaces.later, "pinned": isPinned(id), "shortcut": shortcut(of: id),
             "options": context(id)?.optionsPageURL != nil, "manifest": Int(parsedExtension(id)?.manifestVersion ?? 0),
             "store": copy?.fromStore == true ? "https://chromewebstore.google.com/detail/\(id)" : NSNull(),
-            "added": waiting == nil ? NSNull() : HushPage.waitingAdds()[id] ?? [], "missed": [String](),
+            "added": waiting == nil ? NSNull() : HushPage.waitingAdds()[id] ?? [], "missed": missedCalls(of: id),
         ]
         if copy == nil, let folder = path(of: id) { found["folder"] = folder }
         return found

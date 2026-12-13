@@ -228,6 +228,8 @@ final class ProfileExtensions: NSObject {
 
     func isOff(_ id: String) -> Bool { records.first { $0.id == id }?.off == true }
 
+    func missedCalls(of id: String) -> [String] { face.missedNames(of: id) }
+
     func isPinned(_ id: String) -> Bool { records.first { $0.id == id }?.pinned == true }
 
     // What the add ask listed, read from the extension's manifest again.

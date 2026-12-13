@@ -360,7 +360,8 @@ function detail() {
   update.onclick = () => send("update", { verb: "update", id }, update, "Updating");
   const waiting = one.update && el("div", { class: "card" }, el("span", { class: "tag up", text: "Update waiting" }),
     el("div", {}, el("b", { text: "Version " + one.update + " " + more }),
-      el("small", { class: notes.update ? "err" : "", style: notes.update ? "color:var(--red)" : null, text: notes.update || (added.length ? added.join(". ") + ". " : "") + "Hush keeps " + one.version + " until you say yes." })),
+      notes.update ? el("small", { class: "err", style: "color:var(--red)", text: notes.update })
+        : [...added.map(text => el("small", { class: "add", text })), el("small", { text: "Hush keeps " + one.version + " until you say yes." })]),
     el("span", { class: "acts" }, keep, update));
   const limits = one.limits?.length > 0 && el("div", { class: "card amber" }, icon("warn", 20, 1.5), el("div", {}, el("b", { text: "Part of this won't work in Hush" }), el("small", { text: one.limits.join(" ") })));
 
@@ -385,7 +386,7 @@ function detail() {
   const again = el("button", { class: "b sm", type: "button", "data-key": "reload", text: "Reload" });
   again.onclick = () => send("reload", { verb: "reload", id }, again, "Reloading");
   const makers = facts.developer && section("For developers", line("ID", [el("code", { text: id }), copy]),
-    one.folder && line("Loaded from", [el("code", { text: one.folder }), !facts.private && again]),
+    one.folder && line("Loaded from", [el("code", { text: one.folder }), !facts.private && one.on && again]),
     notes.reload && el("p", { class: "cap", style: "color:var(--red);min-height:0", role: "status", text: notes.reload }),
     one.manifest && line("Manifest", el("code", { text: "version " + one.manifest })),
     line("Calls Hush doesn't have", el("code", { text: one.missed?.length ? one.missed.map(name => "chrome." + name).join(", ") : "none so far" })));

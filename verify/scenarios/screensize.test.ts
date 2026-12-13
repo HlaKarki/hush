@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { center, row } from "../lib/sidebar";
+import { Mcp } from "../lib/mcp";
+import { agentClick, lendShownToAct } from "../lib/lent";
 
 // S61 screen size mode: Ctrl+Cmd+R puts the shown tab in a frame of a picked size inside its page card, the page sees that width,
 // the size list, the width and height fields, Rotate and the edge handles change it, and the mode follows the tab through a switch,
@@ -87,6 +89,25 @@ test("Capture in Phone gives the picked width times the screen's density, not th
   expect(layer.w).toBeLessThan(390);
   expect(Math.abs(image.width - 390 * density)).toBeLessThanOrEqual(density);
   expect(Math.abs(image.height - 844 * density)).toBeLessThanOrEqual(density * 2);
+});
+
+test("on a lent tab in the mode Claude's click lands on the button, and a click on the size bar leaves the tab lent", async () => {
+  const mcp = await Mcp.start(join(hush.dir, "control.sock"));
+  try {
+    const name = await lendShownToAct(hush);
+    await agentClick(mcp, name, "#count");
+    const read = await mcp.tool("execute", { task: name, code: `return await page.evaluate(() => document.getElementById("count").textContent)` });
+    expect(read.text).toStartWith("value: Count 1");
+    const s = await hush.state();
+    await hush.click(...center(s.screenBar.width.frame));
+    await Bun.sleep(settle);
+    expect((await hush.state()).lends).toHaveLength(1);
+    await hush.key("escape");
+    await hush.key("l", "cmd", "shift");
+    await hush.waitFor("the lend ended", s => s.lends.length === 0);
+  } finally {
+    expect(await mcp.close()).toBe(0);
+  }
 });
 
 test("the list, the fields, Rotate and the handles change the size, and 100% shows the page at zoom 1", async () => {

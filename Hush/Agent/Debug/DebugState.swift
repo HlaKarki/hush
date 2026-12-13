@@ -78,7 +78,7 @@ extension AppController {
                 "visible": JSON(win?.isVisible ?? false), "space": JSON(window.current?.space.id),
                 "tint": JSON(window.shell.map { SpaceColor.hex($0.tint) }),
                 "address": JSON(window.addressField?.stringValue),
-                "sidebar": sidebarState(), "toolbar": toolbarState(), "commandBar": commandBarState(), "emptyCard": window.emptyCard.map {
+                "sidebar": sidebarState(), "toolbar": toolbarState(), "extensions": extensionsState(), "commandBar": commandBarState(), "emptyCard": window.emptyCard.map {
                     Self.emptyCardState($0, in: window.window?.contentView) } ?? Self.hiddenEmptyCard,
                 "toast": window.toast.map { Self.toastState($0, in: window.window?.contentView) } ?? .null,
                 "tabs": JSON.object(window.spaceTabs.mapValues(tabsState)),

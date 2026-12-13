@@ -66,7 +66,7 @@ final class DownloadsButton: HoverView {
             Self.tints[key] = NSImage(size: symbol.size, flipped: false) { rect in
                 symbol.draw(in: rect)
                 NSColor.labelColor.set()
-                rect.fill(using: .sourceAtop)
+                rect.fill(using: .sourceIn)
                 return true
             }
         }

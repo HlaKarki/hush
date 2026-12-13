@@ -86,8 +86,7 @@ public enum ScreenFit {
 
     public static func typed(_ text: String, height: Bool = false) -> Int? {
         guard let value = Double(text.trimmingCharacters(in: .whitespaces)), value.isFinite else { return nil }
-        let range = height ? heights : widths
-        return min(max(Int(value.rounded()), range.lowerBound), range.upperBound)
+        return clamped(value, height ? heights : widths)
     }
 
     // The pointer moves in the frame's own flipped coordinates, so down is positive and grows the height.
@@ -104,6 +103,6 @@ public enum ScreenFit {
     }
 
     private static func clamped(_ value: Double, _ range: ClosedRange<Int>) -> Int {
-        min(max(Int(value.rounded()), range.lowerBound), range.upperBound)
+        Int(min(max(value.rounded(), Double(range.lowerBound)), Double(range.upperBound)))
     }
 }

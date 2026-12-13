@@ -13,12 +13,11 @@ import HushCore
 
     @Test func phoneFitsByHeight() throws {
         let shown = try #require(layout(390, 844))
-        #expect(abs(shown.zoom - 740.0 / 844) < 0.0001)
+        let zoom = 740.0 / 844
+        #expect(shown.zoom == zoom)
         #expect(shown.percent == 88)
-        #expect(abs(shown.frame.width - 341.94) < 0.01)
-        #expect(shown.frame.height == 740)
-        #expect(abs(shown.frame.midX - 500) < 0.0001)
-        #expect(abs(shown.frame.midY - 370) < 0.0001)
+        #expect(shown.frame.size == CGSize(width: 390 * zoom, height: 740))
+        #expect(shown.frame.origin == CGPoint(x: (1000 - 390 * zoom) / 2, y: 0))
         #expect(!shown.scrolls)
     }
 
@@ -38,6 +37,10 @@ import HushCore
         #expect(Int((snapped.frame.width / snapped.zoom).rounded(.down)) == 820)
         #expect(Int((snapped.frame.height / snapped.zoom).rounded(.down)) >= 1180)
         #expect(snapped.frame.width == snapped.frame.width.rounded())
+        #expect(snapped.frame.width <= fitted.frame.width)
+        #expect(snapped.frame.origin == CGPoint(x: fitted.frame.minX.rounded(), y: fitted.frame.minY.rounded()))
+        #expect(snapped.percent == Int((snapped.zoom * 100).rounded()))
+        #expect(snapped.scrolls == fitted.scrolls)
         #expect(ScreenFit.snapped(try #require(layout(375, 667)), size: ScreenSize(width: 375, height: 667)).zoom == 1)
     }
 
@@ -66,7 +69,17 @@ import HushCore
         #expect(shown.zoom == 0.25)
         #expect(shown.percent == 25)
         #expect(shown.frame.size == CGSize(width: 360, height: 225))
+        #expect(shown.frame.origin == CGPoint(x: 0, y: 0))
         #expect(shown.scrolls)
+    }
+
+    @Test func overflowOnOneAxisKeepsThatOriginAtZero() throws {
+        let wide = try #require(layout(1440, 300, .actual, in: CGSize(width: 1000, height: 740)))
+        #expect(wide.frame.origin == CGPoint(x: 0, y: 220))
+        #expect(wide.scrolls)
+        let tall = try #require(layout(300, 1200, .actual, in: CGSize(width: 1000, height: 740)))
+        #expect(tall.frame.origin == CGPoint(x: 350, y: 0))
+        #expect(tall.scrolls)
     }
 
     @Test func emptyRoom() {
@@ -81,6 +94,13 @@ import HushCore
         #expect(ScreenFit.typed(" 500 ") == 500)
         #expect(ScreenFit.typed("abc") == nil)
         #expect(ScreenFit.typed("") == nil)
+    }
+
+    @Test func typedClampsHugeNumbersBeforeConverting() {
+        #expect(ScreenFit.typed("1e20") == 3840)
+        #expect(ScreenFit.typed("1e20", height: true) == 2400)
+        #expect(ScreenFit.typed("-1e20") == 240)
+        #expect(ScreenFit.typed("99999999999999999999") == 3840)
     }
 
     @Test func rotate() {

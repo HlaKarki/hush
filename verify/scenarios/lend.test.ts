@@ -191,9 +191,14 @@ test("Allow Claude to Act lets execute click, and Claude's right click and typin
   const acting = await hush.waitFor("actions on", s => s.lends[0]?.mode === "actions");
   expect(lendRow(acting).lent).toBe("Claude can act");
   expect(acting.toast.text).toBe("Claude can act on lent-1");
+  // Claude's click takes CSS pixels times the page's zoom, so the click has to land on the button at a site zoom too.
+  await hush.key("=", "cmd");
+  await hush.waitFor("a zoomed site", s => s.page?.zoom > 1.001);
   const ran = await mcp.tool("execute", { task: "lent-1", code: "await page.click('#count'); return await page.evaluate(() => clicks)" });
   expect(ran.text).toStartWith("value: 1");
   await hush.waitFor("the click in the user's tab", s => lendTab(s).title === "clicks:1");
+  await hush.key("0", "cmd");
+  await hush.waitFor("the site back at 100%", s => s.page?.zoom === 1);
   expect((await mcp.tool("execute", { task: "lent-1", code: "await page.setViewportSize({ width: 390, height: 844 })" })).text)
     .toStartWith("lent_tab: lent-1 is the user's own tab, so its size is the user's to set");
   // A click of Claude's that saves a file lands it in the user's Downloads, and its result says so.

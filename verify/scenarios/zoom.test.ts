@@ -3,9 +3,6 @@ import type { Page } from "playwright-core";
 import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { center } from "../lib/sidebar";
-import { join } from "node:path";
-import { Mcp } from "../lib/mcp";
-import { agentClick, lendShownToAct } from "../lib/lent";
 
 // S20 zoom: Cmd+= and Cmd+- step the page through Chrome's zoom steps, tabs follow their site's zoom, and the address
 // pill's badge shows the shown page's percent and goes back to 100% on a click.
@@ -78,20 +75,4 @@ test("a click on the badge goes back to 100%", async () => {
   const state = await hush.waitFor("90% with its badge", s => zoomed(0.9)(s) && s.toolbar.zoom.text === "90%");
   await hush.click(...center(state.toolbar.zoom.frame));
   await hush.waitFor("100% after the click", s => zoomed(1)(s) && !s.toolbar.zoom.shown);
-});
-
-test("Claude's click on a lent tab at a site zoom lands on the button", async () => {
-  await hush.key("=", "cmd");
-  await hush.waitFor("a zoomed site", s => s.page?.zoom > 1.001);
-  await hush.newTab(fixtures.url("/screen"));
-  await hush.waitFor("the screen page", s => s.page?.title === "Screen" && !s.page.loading && s.page.zoom > 1.001);
-  const mcp = await Mcp.start(join(hush.dir, "control.sock"));
-  try {
-    const name = await lendShownToAct(hush);
-    await agentClick(mcp, name, "#count");
-    const read = await mcp.tool("execute", { task: name, code: `return await page.evaluate(() => document.getElementById("count").textContent)` });
-    expect(read.text).toStartWith("value: Count 1");
-  } finally {
-    expect(await mcp.close()).toBe(0);
-  }
 });

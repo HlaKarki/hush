@@ -1,0 +1,129 @@
+import CoreGraphics
+import Foundation
+import Testing
+import HushCore
+
+@Suite struct ScreenSizeTests {
+    private static let room = CGSize(width: 1000, height: 740)
+    private static let phone = ScreenSize(width: 390, height: 844)
+
+    private func layout(_ width: Int, _ height: Int, _ choice: ScreenFitChoice = .fit, in room: CGSize = room) -> ScreenLayout? {
+        ScreenFit.layout(ScreenMode(size: ScreenSize(width: width, height: height), choice: choice), room: room)
+    }
+
+    @Test func phoneFitsByHeight() throws {
+        let shown = try #require(layout(390, 844))
+        #expect(abs(shown.zoom - 740.0 / 844) < 0.0001)
+        #expect(shown.percent == 88)
+        #expect(abs(shown.frame.width - 341.94) < 0.01)
+        #expect(shown.frame.height == 740)
+        #expect(abs(shown.frame.midX - 500) < 0.0001)
+        #expect(abs(shown.frame.midY - 370) < 0.0001)
+        #expect(!shown.scrolls)
+    }
+
+    @Test func laptopFitsByWidth() throws {
+        let shown = try #require(layout(1280, 800))
+        #expect(shown.zoom == 0.78125)
+        #expect(shown.percent == 78)
+        #expect(shown.frame.size == CGSize(width: 1000, height: 625))
+        #expect(shown.frame.origin == CGPoint(x: 0, y: 57.5))
+        #expect(!shown.scrolls)
+    }
+
+    @Test func smallPhoneShowsAt100() throws {
+        let shown = try #require(layout(375, 667))
+        #expect(shown.zoom == 1)
+        #expect(shown.percent == 100)
+        #expect(shown.frame == CGRect(x: 312.5, y: 36.5, width: 375, height: 667))
+    }
+
+    @Test func actualScrolls() throws {
+        let shown = try #require(layout(1440, 900, .actual))
+        #expect(shown.zoom == 1)
+        #expect(shown.frame == CGRect(x: 0, y: 0, width: 1440, height: 900))
+        #expect(shown.scrolls)
+    }
+
+    @Test func actualCentresAFrameThatFits() throws {
+        let shown = try #require(layout(390, 844, .actual, in: CGSize(width: 1000, height: 1000)))
+        #expect(shown.frame == CGRect(x: 305, y: 78, width: 390, height: 844))
+        #expect(!shown.scrolls)
+    }
+
+    @Test func fitStopsAtMinimum() throws {
+        let shown = try #require(layout(1440, 900, in: CGSize(width: 200, height: 200)))
+        #expect(shown.zoom == 0.25)
+        #expect(shown.percent == 25)
+        #expect(shown.frame.size == CGSize(width: 360, height: 225))
+        #expect(shown.scrolls)
+    }
+
+    @Test func emptyRoom() {
+        #expect(layout(390, 844, in: CGSize(width: 0, height: 740)) == nil)
+        #expect(layout(390, 844, in: CGSize(width: 1000, height: 0)) == nil)
+    }
+
+    @Test func typedClamps() {
+        #expect(ScreenFit.typed("100") == 240)
+        #expect(ScreenFit.typed("5000") == 3840)
+        #expect(ScreenFit.typed("5000", height: true) == 2400)
+        #expect(ScreenFit.typed(" 500 ") == 500)
+        #expect(ScreenFit.typed("abc") == nil)
+        #expect(ScreenFit.typed("") == nil)
+    }
+
+    @Test func rotate() {
+        #expect(Self.phone.rotated == ScreenSize(width: 844, height: 390))
+        #expect(Self.phone.rotated.rotated == Self.phone)
+    }
+
+    // The pointer's move is in the frame's flipped coordinates, where down is positive and the bottom edge grows going down.
+    @Test func dragScalesByZoom() {
+        let move = CGSize(width: 50, height: -20)
+        #expect(ScreenFit.dragged(Self.phone, edge: .right, by: move, zoom: 0.5) == ScreenSize(width: 490, height: 844))
+        #expect(ScreenFit.dragged(Self.phone, edge: .corner, by: move, zoom: 0.5) == ScreenSize(width: 490, height: 804))
+        #expect(ScreenFit.dragged(Self.phone, edge: .bottom, by: move, zoom: 0.5) == ScreenSize(width: 390, height: 804))
+        #expect(ScreenFit.dragged(Self.phone, edge: .bottom, by: CGSize(width: 0, height: 20), zoom: 0.5).height == 884)
+    }
+
+    @Test func dragClamps() {
+        #expect(ScreenFit.dragged(Self.phone, edge: .right, by: CGSize(width: -9000, height: 0), zoom: 1).width == 240)
+        #expect(ScreenFit.dragged(Self.phone, edge: .corner, by: CGSize(width: 9000, height: 9000), zoom: 1) == ScreenSize(width: 3840, height: 2400))
+    }
+
+    @Test func devicesExact() {
+        let sizes = ScreenSizes.devices.map { "\($0.name) \($0.size.width) x \($0.size.height)" }
+        #expect(sizes == ["Phone 390 x 844", "Small phone 375 x 667", "Tablet 820 x 1180", "Laptop 1280 x 800", "Desktop 1440 x 900"])
+        #expect(ScreenSizes.phoneAgent.contains("iPhone"))
+    }
+
+    @Test func listOrder() {
+        let saved = ScreenSize(width: 600, height: 900)
+        let devices = ScreenSizes.devices.map(ScreenSizeItem.device)
+        #expect(ScreenSizes.items(saved: [saved]) == devices + [.saved(saved), .save, .fill])
+        #expect(ScreenSizes.items(saved: [saved], current: Self.phone) == devices + [.saved(saved), .save, .fill])
+        #expect(ScreenSizes.items(saved: [saved], current: saved) == devices + [.saved(saved), .remove, .fill])
+        #expect(ScreenSizes.items(saved: []) == devices + [.save, .fill])
+    }
+
+    @Test func savingDedupes() {
+        let saved = ScreenSize(width: 600, height: 900)
+        let file = ScreenSizesFile().saving(saved)
+        #expect(file.sizes == [saved])
+        #expect(file.saving(saved) == file)
+        #expect(file.saving(Self.phone) == file)
+        #expect(file.removing(saved).sizes.isEmpty)
+        #expect(file.saving(ScreenSize(width: 100, height: 9000)).sizes.last == ScreenSize(width: 240, height: 2400))
+    }
+
+    @Test func fileReadsLoose() throws {
+        func read(_ json: String) throws -> ScreenSizesFile { try JSONDecoder().decode(ScreenSizesFile.self, from: Data(json.utf8)) }
+        #expect(try read("{}").sizes.isEmpty)
+        #expect(try read(#"{"sizes":[{"width":0,"height":500},{"width":600,"height":900}]}"#).sizes == [ScreenSize(width: 600, height: 900)])
+        #expect(try read(#"{"sizes":[{"width":600},"junk",{"width":600,"height":900},{"width":600,"height":900}]}"#).sizes == [ScreenSize(width: 600, height: 900)])
+        #expect(try read(#"{"sizes":[{"width":390,"height":844}]}"#).sizes.isEmpty)
+        let file = ScreenSizesFile(sizes: [ScreenSize(width: 600, height: 900)])
+        #expect(try JSONDecoder().decode(ScreenSizesFile.self, from: JSONEncoder().encode(file)) == file)
+    }
+}

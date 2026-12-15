@@ -53,9 +53,12 @@ final class NativeHosts {
             if case .failure(let failure) = found { reply(nil, failure) }
             return
         }
-        guard let body = Link.frame(message), let link = Link(path, origin: origin) else { return reply(nil, Failure.broken) }
+        guard let body = Link.frame(message) else { return reply(nil, Failure.broken) }
         // A helper that never answers holds its read forever, so each read gets a thread of its own outside the shared pool.
+        // A launch can take 600 ms on a busy Mac, so the helper starts on that thread too.
         Thread.detachNewThread {
+            let link = Link(path, origin: origin)
+            guard link.start() else { return DispatchQueue.main.async { reply(nil, Failure.broken) } }
             link.write(body)
             let answer = link.read()
             link.end("answered")
@@ -69,8 +72,7 @@ final class NativeHosts {
             if case .failure(let failure) = found { return failure }
             return Failure.broken
         }
-        guard let link = Link(path, origin: origin) else { return Failure.broken }
-        Log.line("native messaging: helper \(link.pid) started, \(Link.running) running")
+        let link = Link(path, origin: origin)
         // WebKit frees a port with no disconnect call when its extension unloads, so the port's own end ends the helper.
         objc_setAssociatedObject(port, &Self.portEnd, PortEnd(link), .OBJC_ASSOCIATION_RETAIN)
         port.messageHandler = { message, _ in
@@ -83,13 +85,21 @@ final class NativeHosts {
             let token = WorkerEnd(port, link)
             objc_setAssociatedObject(worker, Unmanaged.passUnretained(token).toOpaque(), token, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
-        Thread.detachNewThread { [weak port] in
-            while let message = link.read() {
-                DispatchQueue.main.async { port?.sendMessage(message) { _ in } }
+        // A launch can take 600 ms on a busy Mac, so the helper starts on its write queue, ahead of every message the port sends it.
+        // WebKit hands a message posted before connect answers back to the extension's own port, so connect still answers at once.
+        link.queue.async { [weak port] in
+            guard link.start() else {
+                DispatchQueue.main.async { if port?.isDisconnected == false { port?.disconnect(throwing: Failure.broken) } }
+                return
             }
-            link.end("it closed its output")
-            DispatchQueue.main.async {
-                if port?.isDisconnected == false { port?.disconnect() }
+            Thread.detachNewThread { [weak port] in
+                while let message = link.read() {
+                    DispatchQueue.main.async { port?.sendMessage(message) { _ in } }
+                }
+                link.end("it closed its output")
+                DispatchQueue.main.async {
+                    if port?.isDisconnected == false { port?.disconnect() }
+                }
             }
         }
         return nil
@@ -122,25 +132,45 @@ private final class Link: @unchecked Sendable {
     private let input = Pipe()
     private let output = Pipe()
     let queue = DispatchQueue(label: "native helper writes")
-    var pid: Int32 { process.processIdentifier }
+    private var started = false
     private var ended = false
+    private var endedWhy = ""
     private static let lock = NSLock()
     nonisolated(unsafe) private static var count = 0
     static var running: Int { lock.withLock { count } }
 
-    init?(_ path: URL, origin: String) {
+    init(_ path: URL, origin: String) {
         process.executableURL = path
         process.arguments = [origin]
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
+    }
+
+    // Callers run this off the main thread, and false means the launch failed or the helper ended before it finished.
+    func start() -> Bool {
+        guard !Self.lock.withLock({ ended }) else { return false }
         // A write to a helper that already quit raises SIGPIPE, which would end Hush, so the signal is off first.
         signal(SIGPIPE, SIG_IGN)
         do { try process.run() } catch {
             Log.line("native messaging: a helper didn't start: \((error as NSError).code)")
+            return false
+        }
+        let late: String? = Self.lock.withLock {
+            guard !ended else { return endedWhy }
+            started = true
+            Self.count += 1
             return nil
         }
-        Self.lock.withLock { Self.count += 1 }
+        // end() leaves the process alone until it has started, so a helper ended during its launch is stopped here.
+        if let late {
+            try? input.fileHandleForWriting.close()
+            process.terminate()
+            Log.line("native messaging: helper \(process.processIdentifier) ended as it started, since \(late), \(Self.running) running")
+            return false
+        }
+        Log.line("native messaging: helper \(process.processIdentifier) started, \(Self.running) running")
+        return true
     }
 
     static func frame(_ message: Any) -> Data? {
@@ -151,6 +181,8 @@ private final class Link: @unchecked Sendable {
     }
 
     func write(_ framed: Data) {
+        // Nothing reads the pipe before a launch, so a write there would fill its buffer and wait forever.
+        guard Self.lock.withLock({ started }) else { return }
         try? input.fileHandleForWriting.write(contentsOf: framed)
     }
 
@@ -173,15 +205,16 @@ private final class Link: @unchecked Sendable {
 
     // The port's disconnect, its release and the read's end can each come first, so only the first one ends the helper.
     func end(_ why: String) {
-        let first = Self.lock.withLock {
+        let running = Self.lock.withLock {
             guard !ended else { return false }
             ended = true
-            Self.count -= 1
-            return true
+            endedWhy = why
+            if started { Self.count -= 1 }
+            return started
         }
-        guard first else { return }
+        guard running else { return }
         try? input.fileHandleForWriting.close()
         if process.isRunning { process.terminate() }
-        Log.line("native messaging: helper \(pid) ended, since \(why), \(Self.running) running")
+        Log.line("native messaging: helper \(process.processIdentifier) ended, since \(why), \(Self.running) running")
     }
 }

@@ -176,7 +176,7 @@ final class SidebarView: NSView {
         if let card = whatsNew.made, !card.isHidden {
             let height = card.fit(width: w - 16)
             bottom += height + 4
-            card.frame = NSRect(x: 8, y: bounds.height - bottom + 4, width: w - 16, height: height)
+            card.frame = NSRect(x: 8, y: bounds.height - bottom, width: w - 16, height: height)
         }
         if !mediaBar.isHidden {
             bottom += MediaBarView.height + 4

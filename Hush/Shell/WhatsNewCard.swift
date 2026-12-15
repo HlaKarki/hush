@@ -71,7 +71,7 @@ final class WhatsNewCard: RaisedCard {
             y = more.frame.maxY + Self.gap
         }
         let button = seeAll.intrinsicContentSize
-        seeAll.frame = NSRect(x: Self.pad - 6, y: y + 4, width: button.width, height: button.height)
+        seeAll.frame = NSRect(x: Self.pad, y: y + 4, width: button.width, height: button.height)
         return seeAll.frame.maxY + 8
     }
 

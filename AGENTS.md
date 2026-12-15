@@ -47,7 +47,7 @@ This file loads whole into every agent session, so it holds only what nearly eve
 Tests protect contracts. They don't pile up.
 
 - Unit tests only for pure logic with real branching: Swift Testing in HushCore and Bun tests in `agent/`. Write them first.
-- One contract scenario file per call stack, numbered S1 to S61 in the files' headers. It checks that stack's output, errors and effects against a real instance. Add a scenario file only for a new call stack.
+- One contract scenario file per call stack, numbered S1 to S62 in the files' headers. It checks that stack's output, errors and effects against a real instance. Add a scenario file only for a new call stack.
 - No test per bug. Fix the bug, and if a contract promise broke without a scenario noticing, extend that stack's scenario.
 - No engine mocks, no pixel-diff assertions, no AppKit layout tests. Screenshots are evidence to read.
 - A flaky check gets fixed or deleted the same day. Never retry in a loop.
@@ -58,6 +58,7 @@ Tests protect contracts. They don't pile up.
 ## Conventions
 
 - Commits: `type: area; what changed`, one line, no body, no attribution lines. Small commits.
+- A change a user can see adds its line to `CHANGELOG.md` in the same commit, under the date it reaches main. Hush shows new lines in its What's New card and at `hush://changelog`, and `scripts/install-webkit` warns when a `feat` or `fix` since the installed build left the file alone.
 - Comments only for a why or a gotcha the code can't show, one line, cause then "so".
 - Stage explicit paths, never `git add -A`.
 - Kill only pids whose binary is this repo's build.

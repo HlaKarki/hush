@@ -16,6 +16,11 @@ enum MenuCommands {
         #selector(AppController.newTab(_:)), #selector(NSWindow.makeKeyAndOrderFront(_:)), #selector(AppController.undoOrReopen(_:)),
     ]
 
+    // A title can miss the word a person types for it, so these actions answer to more words.
+    private static let keywords: [Selector: [String]] = [
+        #selector(AppController.showWhatsNew(_:)): ["changelog", "release", "notes", "updates"],
+    ]
+
     static func list(_ menu: NSMenu) -> [Entry] {
         var found: [Entry] = []
         walk(menu, path: "", name: menu.title, into: &found)
@@ -36,8 +41,8 @@ enum MenuCommands {
             }
             guard item.isEnabled, let action = item.action, !skipped.contains(action) else { continue }
             let key = shortcut(item)
-            let keywords = action == #selector(AppController.showWhatsNew(_:)) ? ["changelog", "release", "notes", "updates"] : []
-            found.append(Entry(command: Command(id: id, title: item.title, detail: key.isEmpty ? name : "\(name), \(key)", keywords: keywords),
+            found.append(Entry(command: Command(id: id, title: item.title, detail: key.isEmpty ? name : "\(name), \(key)",
+                                                keywords: keywords[action] ?? []),
                                item: item))
         }
     }

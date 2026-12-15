@@ -150,7 +150,7 @@ public enum CommandRows {
             rows.append(CommandRow(kind: .site, title: "Search \(site.name)", detail: "", action: .site(site.keyword), key: tabKey))
         }
         rows += commands.lazy.filter { command in
-            let titleWords = (command.title.lowercased().split(whereSeparator: \.isWhitespace)) + command.keywords.map { Substring($0.lowercased()) }
+            let titleWords = command.title.lowercased().split(whereSeparator: \.isWhitespace) + command.keywords.map { Substring($0.lowercased()) }
             return words.allSatisfy { word in titleWords.contains { $0.hasPrefix(word) } }
         }.prefix(commandLimit).map {
             CommandRow(kind: .command, title: $0.title, detail: $0.detail, action: .command($0.id), deletable: $0.deletable,

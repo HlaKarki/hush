@@ -40,7 +40,6 @@ final class OwnPages: NSObject, WKURLSchemeHandler {
         switch task.request.url?.host() {
         case ExtensionsPage.host: ExtensionsPage.shared.webView(webView, stop: task)
         case HistoryPage.host: history.webView(webView, stop: task)
-        case ChangelogPage.host: break
         default: break
         }
     }

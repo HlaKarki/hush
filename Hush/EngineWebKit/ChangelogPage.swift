@@ -42,7 +42,7 @@ final class ChangelogPage: NSObject, WKURLSchemeHandler {
                 release = line.release
                 kind = nil
                 group = nil
-                parts.append("<h2>\(HTML.escape(line.release))</h2>")
+                parts.append("<h2>\(HTML.escape(day(line.release)))</h2>")
             }
             if line.kind != kind {
                 closeList()
@@ -98,6 +98,13 @@ final class ChangelogPage: NSObject, WKURLSchemeHandler {
         </body>
         </html>
         """
+    }
+
+    // A release names a day, so it parses and prints in UTC and can't move a day in the user's time zone.
+    private static func day(_ release: String) -> String {
+        let utc = TimeZone(identifier: "UTC")!
+        guard let date = try? Date(release, strategy: Date.ISO8601FormatStyle(timeZone: utc).year().month().day()) else { return release }
+        return date.formatted(Date.FormatStyle(date: .long, time: .omitted, timeZone: utc))
     }
 
     private static func inline(_ text: String) -> String {

@@ -2,6 +2,12 @@
 
 Notable changes to Hush, newest first. Hush has no version numbers yet, so each entry carries the date it reached `main`.
 
+## 2026-12-15
+
+### Fixed
+
+- An extension that talks to a desktop app, such as a password manager, no longer freezes Hush while that app is slow to start.
+
 ## 2026-12-13
 
 ### Added
@@ -39,3 +45,4 @@ Extensions:
 - An extension whose background worker is a module, such as uBlock Origin Lite, no longer stops on a stack overflow.
 - An extension's `chrome.tabs.setZoom` changes the site's zoom, so the zoom badge and the site's other tabs follow it, and `chrome.tabs.getZoom` reads that zoom.
 - The puzzle button draws at the same size and in the same gray as the toolbar's other icons. It drew larger, darker in light mode and dimmer in dark mode.
+- The Downloads button's arrow draws in the label color. It drew dimmer in dark mode.

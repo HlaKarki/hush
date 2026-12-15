@@ -73,6 +73,18 @@ refuse_if_locked_out() {
   fi
 }
 
+# A change a user can see adds its line to CHANGELOG.md in the same commit, and Hush shows those lines after an update.
+changelog_gap() {
+  local was=$(/usr/libexec/PlistBuddy -c 'Print :HushCommit' $target/Contents/Info.plist 2>/dev/null)
+  was=${was%+dirty}
+  [[ -n $was ]] && git cat-file -e "$was^{commit}" 2>/dev/null && git merge-base --is-ancestor $was HEAD || return 0
+  [[ -z $(git log --format=%h -1 $was..HEAD -- CHANGELOG.md) ]] || return 0
+  local changes=$(git log --format='  %h %s' -E --grep='^(feat|fix):' $was..HEAD)
+  [[ -n $changes ]] || return 0
+  print "warning: no commit since the installed build $was touched CHANGELOG.md, so Hush will show none of these:\n$changes"
+}
+changelog_gap
+
 print "== release build"
 xcodegen generate -q --use-cache
 if ! limit 900 xcodebuild -project Hush.xcodeproj -scheme HushWebKit -configuration Release -derivedDataPath build-release-webkit build -quiet >$logs/build.log 2>&1; then

@@ -310,7 +310,7 @@ test("menu commands list with their menu and shortcut, Return on one runs it, an
   s = await hush.waitFor("the Ask Claude panel", s => s.answerCard.shown);
   expect(s.tips).toContainEqual(["Close", "Close ⌘E"]);
   await hush.key("e", "cmd");
-  await hush.waitFor("the panel closed", s => !s.answerCard.shown && !s.tips.some((t: string[]) => t[0] === "Close"));
+  await hush.waitFor("the panel closed", s => !s.answerCard.shown && !s.tips.some((t: string[]) => t[1] === "Close ⌘E"));
 });
 
 test("the bar lists no Settings row and Cmd+, does nothing, since the engine has no settings page", async () => {

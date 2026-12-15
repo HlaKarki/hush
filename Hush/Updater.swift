@@ -196,11 +196,10 @@ final class Updater {
     }
 
     // hush-update writes last.json about 5 s after it reopens Hush, so the folder watch reads it as well as the launch.
-    @discardableResult
-    private func reportLast() -> Bool {
+    private func reportLast() {
         let file = dir.appending(path: "last.json")
         guard let data = try? Data(contentsOf: file),
-              var last = try? JSONSerialization.jsonObject(with: data) as? [String: Any], last["reported"] == nil else { return false }
+              var last = try? JSONSerialization.jsonObject(with: data) as? [String: Any], last["reported"] == nil else { return }
         let rev = last["rev"] as? String ?? "an unnamed build"
         if last["result"] as? String == "ok" {
             Log.line("update: now on \(rev)")
@@ -213,6 +212,5 @@ final class Updater {
         if let data = try? JSONSerialization.data(withJSONObject: last, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: file, options: .atomic)
         }
-        return true
     }
 }

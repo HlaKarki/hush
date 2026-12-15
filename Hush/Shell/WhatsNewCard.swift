@@ -40,11 +40,12 @@ final class WhatsNewCard: RaisedCard {
         for line in lines { line.removeFromSuperview() }
         lines = result.headlines.map { text in
             let label = NSTextField(wrappingLabelWithString: text)
-            label.font = .systemFont(ofSize: 12)
-            label.textColor = .secondaryLabelColor
-            label.maximumNumberOfLines = 2
-            label.lineBreakMode = .byTruncatingTail
             label.isSelectable = false
+            label.font = .systemFont(ofSize: 12)
+            label.maximumNumberOfLines = 2
+            label.lineBreakMode = .byWordWrapping
+            label.cell?.truncatesLastVisibleLine = true
+            label.textColor = .secondaryLabelColor
             addSubview(label)
             return label
         }
@@ -60,8 +61,8 @@ final class WhatsNewCard: RaisedCard {
         close.frame = NSRect(x: width - Self.pad - 16, y: 7, width: 20, height: 20)
         var y = title.frame.maxY + 6
         for line in lines {
-            line.preferredMaxLayoutWidth = inner
-            let height = ceil(line.intrinsicContentSize.height)
+            let fits = line.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: inner, height: .greatestFiniteMagnitude)).height ?? 0
+            let height = ceil(min(fits, 2 * (line.font?.boundingRectForFont.height ?? 15)))
             line.frame = NSRect(x: Self.pad, y: y, width: inner, height: height)
             y += height + Self.gap
         }

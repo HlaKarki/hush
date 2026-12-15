@@ -64,6 +64,7 @@ extension AppController {
     @objc func pinExtension(_ sender: Any?) { acting.pinExtension(sender) }
     @objc func toggleExtension(_ sender: Any?) { acting.toggleExtension(sender) }
     @objc func showHistory(_ sender: Any?) { acting.showHistory(sender) }
+    @objc func showWhatsNew(_ sender: Any?) { acting.showWhatsNew(sender) }
     @objc func deleteBrowsingData(_ sender: Any?) { acting.deleteBrowsingData(sender) }
     @objc func openLocation(_ sender: Any?) { acting.openLocation(sender) }
     @objc func newTab(_ sender: Any?) { acting.newTab(sender) }

@@ -323,6 +323,8 @@ extension BrowserWindow {
 
     @objc func showHistory(_ sender: Any?) { openInNewTab(HushEngine.historyPage) }
 
+    @objc func showWhatsNew(_ sender: Any?) { openInNewTab(HushEngine.changelogPage) }
+
     @objc func deleteBrowsingData(_ sender: Any?) {
         guard let space = current?.space else { return NSSound.beep() }
         let form = DeleteDataForm(spaces: [space.name] + spaces.sharing(space.id).map(\.name))

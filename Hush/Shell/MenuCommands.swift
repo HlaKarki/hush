@@ -36,7 +36,8 @@ enum MenuCommands {
             }
             guard item.isEnabled, let action = item.action, !skipped.contains(action) else { continue }
             let key = shortcut(item)
-            found.append(Entry(command: Command(id: id, title: item.title, detail: key.isEmpty ? name : "\(name), \(key)"),
+            let keywords = action == #selector(AppController.showWhatsNew(_:)) ? ["changelog", "release", "notes", "updates"] : []
+            found.append(Entry(command: Command(id: id, title: item.title, detail: key.isEmpty ? name : "\(name), \(key)", keywords: keywords),
                                item: item))
         }
     }

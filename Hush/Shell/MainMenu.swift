@@ -7,6 +7,7 @@ enum MainMenu {
         let bar = NSMenu()
         bar.addItem(submenu("Hush", [
             item("About Hush", #selector(AppController.showAbout(_:))),
+            item("What's New in Hush", #selector(AppController.showWhatsNew(_:))),
             hidden(item("Restart to Update", #selector(AppController.restartToUpdate(_:)))),
             item("Make \(AppController.appName) the Default Browser", #selector(AppController.makeDefaultBrowser(_:))),
             .separator(),

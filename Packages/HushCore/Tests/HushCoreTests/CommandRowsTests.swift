@@ -566,3 +566,18 @@ private func match(_ kind: String, _ url: String, text: String, detail: String =
         #expect(filling.selected == 0)
     }
 }
+
+@Suite struct CommandKeywordTests {
+    @Test func aKeywordMatchesLikeATitleWord() {
+        let list = [Command(id: "0.1", title: "What's New in Hush", detail: "Hush", keywords: ["changelog", "release", "notes"]),
+                    Command(id: "1.1", title: "Pin Tab", detail: "Tabs")]
+        let ids = { (text: String) in
+            CommandRows.build(text: text, suggestions: [], tabs: [], commands: list).filter { $0.kind == .command }.map(\.title)
+        }
+        #expect(ids("change") == ["What's New in Hush"])
+        #expect(ids("release no") == ["What's New in Hush"])
+        #expect(ids("new changelog") == ["What's New in Hush"])
+        #expect(ids("log") == [])
+        #expect(ids("pin") == ["Pin Tab"])
+    }
+}

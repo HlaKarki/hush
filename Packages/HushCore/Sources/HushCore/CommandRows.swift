@@ -45,13 +45,15 @@ public struct Command: Equatable, Sendable {
     // A closed or archived tab Hush can forget, so the user can remove its row like a history row.
     public var deletable: Bool
     public var url: String
+    public var keywords: [String]
 
-    public init(id: String, title: String, detail: String, deletable: Bool = false, url: String = "") {
+    public init(id: String, title: String, detail: String, deletable: Bool = false, url: String = "", keywords: [String] = []) {
         self.id = id
         self.title = title
         self.detail = detail
         self.deletable = deletable
         self.url = url
+        self.keywords = keywords
     }
 }
 
@@ -148,7 +150,7 @@ public enum CommandRows {
             rows.append(CommandRow(kind: .site, title: "Search \(site.name)", detail: "", action: .site(site.keyword), key: tabKey))
         }
         rows += commands.lazy.filter { command in
-            let titleWords = command.title.lowercased().split(whereSeparator: \.isWhitespace)
+            let titleWords = (command.title.lowercased().split(whereSeparator: \.isWhitespace)) + command.keywords.map { Substring($0.lowercased()) }
             return words.allSatisfy { word in titleWords.contains { $0.hasPrefix(word) } }
         }.prefix(commandLimit).map {
             CommandRow(kind: .command, title: $0.title, detail: $0.detail, action: .command($0.id), deletable: $0.deletable,

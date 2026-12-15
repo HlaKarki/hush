@@ -9,7 +9,6 @@ final class Updater {
         var busy: () -> [String]
         var typedAgo: () -> Double?
         var quit: () -> Void
-        var toast: (String) -> Void
         var changed: () -> Void
     }
 
@@ -22,7 +21,6 @@ final class Updater {
     private var timer: DispatchSourceTimer?
     private var seenAt = ProcessInfo.processInfo.systemUptime
     private var wasShown = true
-    private var pendingToast: String?
     private(set) var waiting: String?
     private(set) var state = "none"
     private(set) var applying = false
@@ -67,18 +65,11 @@ final class Updater {
     }
 
     func becameActive() {
-        showPending()
         evaluate()
     }
 
-    private func showPending() {
-        guard let text = pendingToast else { return }
-        pendingToast = nil
-        hooks.toast(text)
-    }
-
     private func folderChanged() {
-        if reportLast(), standIn?.active ?? NSApp.isActive { showPending() }
+        reportLast()
         scan()
     }
 
@@ -215,7 +206,6 @@ final class Updater {
             Log.line("update: now on \(rev)")
             if let opens = last["opens"] as? [Int], opens.count > 1 { Log.line("update: Hush came up after \(opens.count) opens, exits \(opens)") }
             if last["up"] as? Bool == false { Log.line("FAIL update: Hush didn't come up after the update to \(rev)") }
-            pendingToast = "Updated to \(rev)"
         } else {
             Log.line("update: the update to \(rev) failed: \(last["result"] as? String ?? "no result")")
         }

@@ -78,7 +78,7 @@ extension AppController {
                 "visible": JSON(win?.isVisible ?? false), "space": JSON(window.current?.space.id),
                 "tint": JSON(window.shell.map { SpaceColor.hex($0.tint) }),
                 "address": JSON(window.addressField?.stringValue),
-                "sidebar": sidebarState(), "toolbar": toolbarState(), "extensions": extensionsState(), "commandBar": commandBarState(), "emptyCard": window.emptyCard.map {
+                "sidebar": sidebarState(), "whatsNew": whatsNewState(), "toolbar": toolbarState(), "extensions": extensionsState(), "commandBar": commandBarState(), "emptyCard": window.emptyCard.map {
                     Self.emptyCardState($0, in: window.window?.contentView) } ?? Self.hiddenEmptyCard,
                 "toast": window.toast.map { Self.toastState($0, in: window.window?.contentView) } ?? .null,
                 "tabs": JSON.object(window.spaceTabs.mapValues(tabsState)),
@@ -162,6 +162,7 @@ extension AppController {
                  } ?? .null, "originOpen": JSON(subject.originOpen(run))]
             }),
             "sidebar": sidebarState(),
+            "whatsNew": whatsNewState(),
             "toolbar": toolbarState(),
             "commandBar": commandBarState(),
             "answerCard": answerCardState(),
@@ -604,6 +605,13 @@ extension AppController {
                             "previous": bar.previous.isHidden ? .null : shellFrame(bar.previous),
                             "next": bar.next.isHidden ? .null : shellFrame(bar.next)]
                 } ?? .null]
+    }
+
+    func whatsNewState() -> JSON {
+        guard let card = subject.shell?.sidebar.whatsNew.made, let content = subject.window?.contentView else { return .null }
+        return ["shown": JSON(!card.isHidden), "headlines": .array(card.headlines.map { JSON($0) }), "more": JSON(Double(card.rest)),
+                "frame": Self.frame(card, in: content), "seeAll": Self.frame(card.seeAll, in: content),
+                "close": Self.frame(card.close, in: content), "closeTip": JSON(card.close.toolTip)]
     }
 
     func toolbarState() -> JSON {

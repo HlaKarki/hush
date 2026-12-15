@@ -209,4 +209,6 @@ protocol SidebarActions: AnyObject {
     func media(_ command: MediaCommand)
     func toggleClaudePage(_ name: String)
     func claudeRowMenu(_ task: String) -> NSMenu?
+    func seeAllWhatsNew()
+    func closeWhatsNew()
 }

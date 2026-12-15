@@ -19,6 +19,12 @@ final class SidebarView: NSView {
     let mediaBar = MediaBarView()
     let downloadsPanel = DownloadsPanel()
     let claudeRows = ClaudeRowsView()
+    private(set) lazy var whatsNew = Later<WhatsNewCard> { [weak self] in
+        let card = WhatsNewCard()
+        card.onSeeAll = { [weak self] in self?.actions?.seeAllWhatsNew() }
+        card.onClose = { [weak self] in self?.actions?.closeWhatsNew() }
+        return card
+    }
     private let privateLabel = NSTextField(labelWithString: "Private")
     var downloadsShown: Bool { !downloadsPanel.isHidden }
     private var downloads: [DownloadList.Entry] = []
@@ -75,7 +81,7 @@ final class SidebarView: NSView {
 
     init() {
         super.init(frame: .zero)
-        for view in [scroll, claudeRows, mediaBar, spaceBar, downloadsPanel] as [NSView] { addSubview(view) }
+        for view in [scroll, claudeRows, mediaBar, spaceBar, downloadsPanel, whatsNew.slot] as [NSView] { addSubview(view) }
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -127,6 +133,20 @@ final class SidebarView: NSView {
         if hidden { Motion.enter(mediaBar, name: "mediaBar", scale: 0.97, duration: 0.2) }
     }
 
+    func showWhatsNew(_ result: WhatsNew.Result?) {
+        guard let result, !result.headlines.isEmpty else {
+            if let card = whatsNew.made, !card.isHidden {
+                card.isHidden = true
+                needsLayout = true
+            }
+            return
+        }
+        let card = whatsNew.view
+        card.fill(result)
+        card.isHidden = false
+        needsLayout = true
+    }
+
     func showClaude(_ rows: [SidebarClaudeRow]) {
         claudeRows.show(rows)
     }
@@ -153,6 +173,11 @@ final class SidebarView: NSView {
         privateLabel.frame.origin = NSPoint(x: w - privateLabel.frame.width - 14, y: (ToolbarView.height - privateLabel.frame.height) / 2)
         spaceBar.frame = NSRect(x: 0, y: bounds.height - 44, width: w, height: 44)
         var bottom: CGFloat = 44
+        if let card = whatsNew.made, !card.isHidden {
+            let height = card.fit(width: w - 16)
+            bottom += height + 4
+            card.frame = NSRect(x: 8, y: bounds.height - bottom + 4, width: w - 16, height: height)
+        }
         if !mediaBar.isHidden {
             bottom += MediaBarView.height + 4
             mediaBar.frame = NSRect(x: 8, y: bounds.height - bottom, width: w - 16, height: MediaBarView.height)

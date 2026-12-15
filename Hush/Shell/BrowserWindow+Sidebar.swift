@@ -17,6 +17,8 @@ extension BrowserWindow: SidebarActions {
     func dissolve(_ id: String) { current?.dissolve(id) }
     func setHome(_ id: String) { withOwner(of: id) { $0.setHome(id) } }
     func toggleDownloadsPanel() { app.toggleDownloads(nil) }
+    func seeAllWhatsNew() { app.seeAllWhatsNew() }
+    func closeWhatsNew() { app.closeWhatsNew() }
     func sweepOpenTabs() { clearOpen(swept: true) }
     func moveFolder(_ id: String, toSpace space: String) { Task { await moveFolder(id, to: space) } }
 

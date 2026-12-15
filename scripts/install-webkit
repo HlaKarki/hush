@@ -73,7 +73,6 @@ refuse_if_locked_out() {
   fi
 }
 
-# A change a user can see adds its line to CHANGELOG.md in the same commit, and Hush shows those lines after an update.
 changelog_gap() {
   local was=$(/usr/libexec/PlistBuddy -c 'Print :HushCommit' $target/Contents/Info.plist 2>/dev/null)
   was=${was%+dirty}

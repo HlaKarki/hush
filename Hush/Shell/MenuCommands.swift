@@ -16,7 +16,6 @@ enum MenuCommands {
         #selector(AppController.newTab(_:)), #selector(NSWindow.makeKeyAndOrderFront(_:)), #selector(AppController.undoOrReopen(_:)),
     ]
 
-    // A title can miss the word a person types for it, so these actions answer to more words.
     private static let keywords: [Selector: [String]] = [
         #selector(AppController.showWhatsNew(_:)): ["changelog", "release", "notes", "updates"],
     ]

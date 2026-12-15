@@ -159,11 +159,9 @@ test.skipIf(!signed)("with the user away the build goes in, and the next launch 
   expect(hush.log()).toContain(`update: now on ${commit}`);
   expect(s.toast?.shown ?? false).toBe(false);
   expect(read("last.json").reported).toBe(true);
-  // No toast shows when the user comes back, and the log still names the build.
   await hush.call("debug.update", { activate: true });
   expect((await hush.state()).toast?.shown ?? false).toBe(false);
 
-  // The real helper writes its result about 5 s after it reopens Hush, so a result that lands on a running Hush logs too.
   writeFileSync(file("late.json"), JSON.stringify({ result: "ok", rev: "abc1234", relaunch: "front" }));
   renameSync(file("late.json"), file("last.json"));
   await hush.waitFor("the late result's log line", () => hush.log().includes("update: now on abc1234"));

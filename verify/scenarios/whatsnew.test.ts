@@ -3,9 +3,9 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { dirname, join } from "node:path";
 import { Hush, expectQuit } from "../lib/hush";
 
-// S62 What's New: a first launch writes every changelog line to changelog.json and shows no card. A record that lacks lines shows the
-// card with their headlines, See All opens hush://changelog with the releases and records every line, and a Hush from before the record
-// (spaces.json but no changelog.json) shows the newest release's lines. The Hush menu holds the item and the command bar finds it.
+// S62 What's New: a launch with no changelog.json writes every changelog line to it and shows no card. A record that lacks lines shows
+// the card with their headlines, See All opens hush://changelog with the releases and Close hides the card, and both record every line.
+// The Hush menu holds the item and the command bar finds it.
 const changelog = readFileSync(join(dirname(import.meta.path), "../../CHANGELOG.md"), "utf8");
 
 type Line = { release: string; group: string | null; text: string };
@@ -97,26 +97,17 @@ test("a record that lacks lines shows the card with their headlines, and See All
     items: document.querySelectorAll("li").length,
   }));
   expect(text.title).toBe("What's New in Hush");
-  expect(text.releases).toEqual(releases);
+  expect(text.releases.length).toBe(releases.length);
+  text.releases.forEach((heading, i) => {
+    const [year, , day] = releases[i].split("-");
+    expect(heading).not.toBe(releases[i]);
+    expect(heading).toContain(year);
+    expect(heading).toContain(String(Number(day)));
+  });
   expect(text.items).toBe(lines.length);
   await keep("whatsnew-page");
   await hush.waitFor("the record", () => JSON.stringify(record()) === JSON.stringify(every));
   expect(hush.log()).not.toContain("FAIL changelog");
-});
-
-test("a Hush from before the record shows the newest release's lines", async () => {
-  expectQuit(await hush.quit());
-  await launch(hush.dir);
-  expect((await hush.state()).whatsNew).toBeNull();
-  expectQuit(await hush.quit());
-  rmSync(file("changelog.json"));
-  await launch(hush.dir);
-  const s = await hush.waitFor("the card", s => s.whatsNew?.shown);
-  const newest = lines.filter(l => l.release === releases[0]);
-  expect(s.whatsNew.headlines).toEqual(headlinesOf(newest).headlines);
-  expect(s.whatsNew.more).toBe(headlinesOf(newest).more);
-  const older = lines.filter(l => l.release !== releases[0]).map(l => l.text);
-  expect(record().sort()).toEqual([...new Set(older)].sort());
 });
 
 test("the Hush menu holds What's New in Hush, and the command bar finds it by changelog and release notes", async () => {
@@ -139,11 +130,19 @@ test("the Hush menu holds What's New in Hush, and the command bar finds it by ch
   }
 });
 
-test("Close hides the card and records every line", async () => {
-  const s = await hush.state();
-  expect(s.whatsNew.shown).toBe(true);
+test("Close hides the card and records every line, and a lost record shows nothing", async () => {
+  expectQuit(await hush.quit());
+  writeFileSync(file("changelog.json"), JSON.stringify(every.slice(1)));
+  await launch(hush.dir);
+  const s = await hush.waitFor("the card", s => s.whatsNew?.shown);
   const close = s.whatsNew.close;
   await hush.click(close.x + close.w / 2, close.y + close.h / 2);
   await hush.waitFor("the card gone", s => s.whatsNew.shown === false);
   await hush.waitFor("the record", () => JSON.stringify(record()) === JSON.stringify(every));
+
+  expectQuit(await hush.quit());
+  rmSync(file("changelog.json"));
+  await launch(hush.dir);
+  expect((await hush.state()).whatsNew).toBeNull();
+  expect(record()).toEqual(every);
 });

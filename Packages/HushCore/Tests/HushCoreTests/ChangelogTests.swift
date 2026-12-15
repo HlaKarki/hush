@@ -62,34 +62,31 @@ import HushCore
         (1...count).map { ChangelogLine(release: release, kind: "Added", group: group, text: "line \($0)") }
     }
 
-    @Test func aFirstLaunchSeesEverythingAndWritesThemAll() {
+    @Test func noRecordSeesEverythingAndWritesThemAll() {
         let all = lines(4)
-        let result = WhatsNew.unseen(all, seen: nil, firstLaunch: true)
+        let result = WhatsNew.unseen(all, seen: nil)
         #expect(result.headlines == [])
         #expect(result.more == 0)
         #expect(result.baseline == Set(all.map(\.text)))
     }
 
-    @Test func anOlderHushSeesEveryLineButTheNewestReleasesOnes() {
-        let all = [ChangelogLine(release: "new", kind: "Fixed", group: nil, text: "a `b` fix")]
-            + [ChangelogLine(release: "old", kind: "Fixed", group: nil, text: "old fix")]
-        let result = WhatsNew.unseen(all, seen: nil, firstLaunch: false)
-        #expect(result.headlines == ["a b fix"])
-        #expect(result.baseline == ["old fix"])
+    @Test func aHeadlineDropsInlineCodeMarks() {
+        let all = [ChangelogLine(release: "r", kind: "Fixed", group: nil, text: "a `b` fix")]
+        #expect(WhatsNew.unseen(all, seen: []).headlines == ["a b fix"])
     }
 
     @Test func aPartialRecordShowsTheLinesItLacksAndWritesNothing() {
         let all = lines(2) + [ChangelogLine(release: "r", kind: "Added", group: "Group", text: "g1"),
                               ChangelogLine(release: "r", kind: "Added", group: "Group", text: "g2")]
-        let result = WhatsNew.unseen(all, seen: ["line 1"], firstLaunch: false)
+        let result = WhatsNew.unseen(all, seen: ["line 1"])
         #expect(result.headlines == ["line 2", "Group"])
         #expect(result.more == 0)
         #expect(result.baseline == nil)
-        #expect(WhatsNew.unseen(all, seen: Set(all.map(\.text)), firstLaunch: false).headlines == [])
+        #expect(WhatsNew.unseen(all, seen: Set(all.map(\.text))).headlines == [])
     }
 
     @Test func atMostThreeHeadlinesShowAndTheRestCount() {
-        let result = WhatsNew.unseen(lines(5), seen: [], firstLaunch: false)
+        let result = WhatsNew.unseen(lines(5), seen: [])
         #expect(result.headlines == ["line 1", "line 2", "line 3"])
         #expect(result.more == 2)
     }

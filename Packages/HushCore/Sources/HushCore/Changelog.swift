@@ -50,23 +50,18 @@ public enum WhatsNew {
         public let baseline: Set<String>?
     }
 
-    public static func unseen(_ lines: [ChangelogLine], seen: Set<String>?, firstLaunch: Bool) -> Result {
-        var known = seen
-        var baseline: Set<String>?
-        if known == nil {
-            let newest = lines.first?.release
-            known = firstLaunch ? Set(lines.map(\.text)) : Set(lines.filter { $0.release != newest }.map(\.text))
-            baseline = known
-        }
+    // Hush with no record starts counting from this build, so a first launch shows nothing.
+    public static func unseen(_ lines: [ChangelogLine], seen: Set<String>?) -> Result {
+        guard let seen else { return Result(headlines: [], more: 0, baseline: Set(lines.map(\.text))) }
         var titles: [String] = []
         var groups = Set<String>()
-        for line in lines where !known!.contains(line.text) {
+        for line in lines where !seen.contains(line.text) {
             if let group = line.group {
                 if groups.insert(group).inserted { titles.append(group) }
             } else {
                 titles.append(line.text.replacingOccurrences(of: "`", with: ""))
             }
         }
-        return Result(headlines: Array(titles.prefix(headlineLimit)), more: max(0, titles.count - headlineLimit), baseline: baseline)
+        return Result(headlines: Array(titles.prefix(headlineLimit)), more: max(0, titles.count - headlineLimit), baseline: nil)
     }
 }

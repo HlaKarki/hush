@@ -2,7 +2,7 @@ import AppKit
 
 extension AppController {
     func showWhatsNewCard() {
-        whatsNew.load(firstLaunch: firstLaunch)
+        whatsNew.load()
         main.shell?.sidebar.showWhatsNew(whatsNew.current)
     }
 

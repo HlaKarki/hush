@@ -79,7 +79,6 @@ final class AppController: NSObject, NSApplicationDelegate {
     private(set) var runs: ClaudeRuns!
     private(set) var updater: Updater!
     private(set) var whatsNew: WhatsNewStore!
-    private(set) var firstLaunch = false
     private(set) lazy var notifier = Notifier(testing: testing)
     private lazy var siteNotes = SiteNotes(notifier: notifier)
     // A site may bring its page forward only right after the user picked its banner, so no page takes the front by itself.
@@ -303,10 +302,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func makeStores() {
-        let spacesFile = supportDir.appending(path: "spaces.json")
-        firstLaunch = !FileManager.default.fileExists(atPath: spacesFile.path)
+        spaces = Spaces(file: supportDir.appending(path: "spaces.json"), engine: engine)
         whatsNew = WhatsNewStore(file: supportDir.appending(path: "changelog.json"))
-        spaces = Spaces(file: spacesFile, engine: engine)
         zaps = Zaps(file: supportDir.appending(path: "zaps.json"))
         boosts = Boosts(file: supportDir.appending(path: "boosts.json"))
         // The suffix list takes up to 45 ms to parse, so it loads off the main thread before the first page asks for a site.

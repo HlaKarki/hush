@@ -4,6 +4,15 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 
 ## 2026-12-15
 
+### Added
+
+- Hush > What's New in Hush opens this list as a page. The command bar finds it when you type changelog or release notes.
+- When an update brings changes you haven't seen, a card above the Space bar names them. See All opens the list, and the close button hides the card until the next update with changes.
+
+### Changed
+
+- An update no longer shows a toast with the build's commit, and an update with nothing new stays quiet.
+
 ### Fixed
 
 - An extension that talks to a desktop app, such as a password manager, no longer freezes Hush while that app is slow to start.

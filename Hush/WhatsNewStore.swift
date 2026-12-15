@@ -15,9 +15,10 @@ final class WhatsNewStore {
             return Log.line("FAIL changelog: not in the bundle")
         }
         lines = Changelog.parse(markdown)
-        let seen = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String].self, from: $0) }
-        let result = WhatsNew.unseen(lines, seen: seen.map(Set.init))
-        if let baseline = result.baseline { write(baseline) }
+        guard let seen = (try? Data(contentsOf: file)).flatMap({ try? JSONDecoder().decode([String].self, from: $0) }) else {
+            return write(Set(lines.map(\.text)))
+        }
+        let result = WhatsNew.unseen(lines, seen: Set(seen))
         current = result.headlines.isEmpty ? nil : result
     }
 

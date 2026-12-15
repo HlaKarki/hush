@@ -62,26 +62,17 @@ import HushCore
         (1...count).map { ChangelogLine(release: release, kind: "Added", group: group, text: "line \($0)") }
     }
 
-    @Test func noRecordSeesEverythingAndWritesThemAll() {
-        let all = lines(4)
-        let result = WhatsNew.unseen(all, seen: nil)
-        #expect(result.headlines == [])
-        #expect(result.more == 0)
-        #expect(result.baseline == Set(all.map(\.text)))
-    }
-
     @Test func aHeadlineDropsInlineCodeMarks() {
         let all = [ChangelogLine(release: "r", kind: "Fixed", group: nil, text: "a `b` fix")]
         #expect(WhatsNew.unseen(all, seen: []).headlines == ["a b fix"])
     }
 
-    @Test func aPartialRecordShowsTheLinesItLacksAndWritesNothing() {
+    @Test func aPartialRecordShowsTheLinesItLacks() {
         let all = lines(2) + [ChangelogLine(release: "r", kind: "Added", group: "Group", text: "g1"),
                               ChangelogLine(release: "r", kind: "Added", group: "Group", text: "g2")]
         let result = WhatsNew.unseen(all, seen: ["line 1"])
         #expect(result.headlines == ["line 2", "Group"])
         #expect(result.more == 0)
-        #expect(result.baseline == nil)
         #expect(WhatsNew.unseen(all, seen: Set(all.map(\.text))).headlines == [])
     }
 

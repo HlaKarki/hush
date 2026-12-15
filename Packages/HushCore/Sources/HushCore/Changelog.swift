@@ -47,12 +47,9 @@ public enum WhatsNew {
     public struct Result: Equatable, Sendable {
         public let headlines: [String]
         public let more: Int
-        public let baseline: Set<String>?
     }
 
-    // Hush with no record starts counting from this build, so a first launch shows nothing.
-    public static func unseen(_ lines: [ChangelogLine], seen: Set<String>?) -> Result {
-        guard let seen else { return Result(headlines: [], more: 0, baseline: Set(lines.map(\.text))) }
+    public static func unseen(_ lines: [ChangelogLine], seen: Set<String>) -> Result {
         var titles: [String] = []
         var groups = Set<String>()
         for line in lines where !seen.contains(line.text) {
@@ -62,6 +59,6 @@ public enum WhatsNew {
                 titles.append(line.text.replacingOccurrences(of: "`", with: ""))
             }
         }
-        return Result(headlines: Array(titles.prefix(headlineLimit)), more: max(0, titles.count - headlineLimit), baseline: nil)
+        return Result(headlines: Array(titles.prefix(headlineLimit)), more: max(0, titles.count - headlineLimit))
     }
 }

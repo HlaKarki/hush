@@ -73,6 +73,7 @@ final class HushEngine: NSObject {
     static let profileGroup = "dev.hla.hush.webkit"
     static let extensionsPage = ExtensionsPage.address
     static let historyPage = "\(OwnPages.scheme)://\(HistoryPage.host)"
+    static let changelogPage = "\(OwnPages.scheme)://\(ChangelogPage.host)"
     static func showsExtensions(_ url: URL?) -> Bool { ExtensionsPage.shows(url) }
     var version: String {
         let info = Bundle(for: WKWebView.self).infoDictionary

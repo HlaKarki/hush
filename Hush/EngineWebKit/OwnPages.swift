@@ -6,6 +6,7 @@ import WebKit
 final class OwnPages: NSObject, WKURLSchemeHandler {
     static let scheme = "hush"
     private let history: HistoryPage
+    private let changelog = ChangelogPage()
 
     init(_ profile: HushProfile) { history = HistoryPage(profile) }
 
@@ -29,6 +30,7 @@ final class OwnPages: NSObject, WKURLSchemeHandler {
         switch task.request.url?.host() {
         case ExtensionsPage.host: ExtensionsPage.shared.webView(webView, start: task)
         case HistoryPage.host: history.webView(webView, start: task)
+        case ChangelogPage.host: changelog.webView(webView, start: task)
         // The tab shows Hush's page for an address it doesn't serve only when the error names that address.
         default: task.didFailWithError(URLError(.fileDoesNotExist, userInfo: task.request.url.map { [NSURLErrorFailingURLErrorKey: $0] } ?? [:]))
         }
@@ -38,6 +40,7 @@ final class OwnPages: NSObject, WKURLSchemeHandler {
         switch task.request.url?.host() {
         case ExtensionsPage.host: ExtensionsPage.shared.webView(webView, stop: task)
         case HistoryPage.host: history.webView(webView, stop: task)
+        case ChangelogPage.host: break
         default: break
         }
     }

@@ -22,6 +22,7 @@ targets:
     platform: macOS
     sources:
       - path: Hush
+      - path: CHANGELOG.md
     settings:
       base:
         PRODUCT_NAME: Hush

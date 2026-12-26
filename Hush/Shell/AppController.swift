@@ -508,7 +508,10 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func startControl() {
         let server = ControlServer(path: supportDir.appending(path: "control.sock").path, napAfter: options.napAfter, handler: { [weak self] request, client in
             guard let self else { return .failed(id: request.id, ControlFailure("quitting", "Hush is quitting")) }
-            return await self.handleControl(request, client: client)
+            let reply = await self.handleControl(request, client: client)
+            // A scenario reads hush.log right after a reply, so a test's reply waits for the lines before it.
+            if self.testing { await Log.written() }
+            return reply
         }, clientClosed: { [weak self] client in self?.agents.clientClosed(client) })
         agents.push = { [weak server] data, client in server?.push(data, to: client) }
         do {

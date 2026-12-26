@@ -25,10 +25,23 @@ enum Log {
         return f
     }()
 
+    // A slow disk has held one write for over a second, so the lines go out from their own queue and no caller waits.
+    private static let queue = DispatchQueue(label: "dev.hla.hush.log", qos: .userInitiated)
+
     static func line(_ text: String) {
-        let data = Data("\(stamp.string(from: Date())) \(text)\n".utf8)
-        FileHandle.standardError.write(data)
-        handle?.write(data)
+        let at = Date()
+        queue.async {
+            let data = Data("\(stamp.string(from: at)) \(text)\n".utf8)
+            FileHandle.standardError.write(data)
+            handle?.write(data)
+        }
         Tracer.note(.log(text))
+    }
+
+    // An exit drops the lines still in the queue, so call this before one.
+    static func finish() { queue.sync {} }
+
+    static func written() async {
+        await withCheckedContinuation { done in queue.async { done.resume() } }
     }
 }

@@ -78,4 +78,5 @@ let status = MainActor.assumeIsolated {
     let controller = AppController(options: options)
     return withExtendedLifetime(controller) { controller.start() }
 }
+Log.finish()
 exit(status)

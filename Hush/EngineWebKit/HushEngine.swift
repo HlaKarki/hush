@@ -205,6 +205,7 @@ final class HushEngine: NSObject {
         let wait = config.quitWatch
         DispatchQueue.global().asyncAfter(deadline: .now() + wait) {
             Log.line("FAIL quit watchdog: the engine's run loop still ran \(Int(wait)) s after the quit, exiting")
+            Log.finish()
             _exit(0)
         }
         guard !holdsQuit else { return }

@@ -307,6 +307,7 @@ extension AppController {
             "little": littleState(),
             "littleLinks": JSON(littleLinks),
             "counts": ["pages": JSON(engine.pages.count), "browsers": JSON(engine.browsers.count)],
+            "nap": control.map { ["held": JSON($0.nap.held), "holds": JSON($0.nap.holds)] } ?? .null,
             "trace": Tracer.state(),
             "thumbnailAsks": JSON(engine.pages.filter(\.thumbnailAsked).count),
             "engine": ["version": JSON(engine.version)],

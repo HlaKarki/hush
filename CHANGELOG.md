@@ -22,6 +22,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - What you type into a page's prompt box stays there when you leave the tab and come back.
 - Claude no longer loses its place in a field when you click away from the page or its page comes into view.
 - Claude no longer gives up on a task when its Space takes more than 15 seconds to open on a busy Mac.
+- macOS no longer slows Hush down while Claude works in it and you are in another app.
 - Claude can empty a field and select all of it with ⌘A. Both failed on every page.
 - Claude no longer asks for your OK or your help a second time when you answered after it stopped waiting.
 - A shortcut Claude presses no longer runs one of your extensions.

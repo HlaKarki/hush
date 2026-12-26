@@ -26,7 +26,7 @@ const userTab = async () => {
 };
 
 beforeAll(async () => {
-  hush = await Hush.launch("agent", { cdp: false, args: [...occlusionArgs, "--hush-unclaimed-after", "1", "--hush-dialog-timeout", "3", "--hush-awake-for", "2",
+  hush = await Hush.launch("agent", { cdp: false, args: [...occlusionArgs, "--hush-unclaimed-after", "1", "--hush-dialog-timeout", "3", "--hush-awake-for", "2", "--hush-nap-after", "2",
     "--host-resolver-rules=MAP wrap.test 127.0.0.1, MAP pay.test 127.0.0.1"] });
   await cover(hush, false);
   await hush.open(fixtures.url("/alert"));
@@ -69,6 +69,13 @@ test("a long page's snapshot is cut at 40,000 characters, and at 4,000 when the 
   expect(valued.text).toMatch(/\n\[4000 of \d+ characters shown/);
   expect(valued.text.length).toBeLessThan(4400);
   await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/form"))})` });
+});
+
+test("an agent's call keeps macOS from napping Hush until the agent rests, and a harness read holds nothing", async () => {
+  const before = (await hush.waitFor("a nap allowed", s => !s.nap.held, 8000)).nap.holds;
+  expect((await mcp.tool("spaces_list", {})).isError).toBe(false);
+  // Under load the hold can end before a read sees it, so the count shows that it began.
+  await hush.waitFor("a hold that began and ended", s => s.nap.holds > before && !s.nap.held, 8000);
 });
 
 // A hidden page runs its timers late and draws no animation frame, so an acting call keeps the task's pages visible for a while.

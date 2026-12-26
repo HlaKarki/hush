@@ -26,6 +26,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         var dialogTimeout: TimeInterval = 120
         var awakeFor: TimeInterval = 30
         var workingFor: TimeInterval = 30
+        // 95% of the pauses between two agent steps are shorter than this.
+        var napAfter: TimeInterval = 2 * 60
         // Nil leaves each tab to SleepPolicy, and a number is the limit for every kind at normal pressure.
         var sleepAfter: TimeInterval?
         var archiveAfter: TimeInterval?
@@ -90,7 +92,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private(set) var popups: [PopupWindow] = []
     var littles: [LittleWindow] = []
     var littleCount = 0
-    private var control: ControlServer?
+    private(set) var control: ControlServer?
     func tabID(of page: HushPage) -> String? { everySpaceTabs.lazy.compactMap { $0.id(of: page) }.first }
     // Each Space's pages when the quit began, since they close before the engine names the window that held them.
     private var quitPages: [String: [SessionPage]] = [:]
@@ -504,7 +506,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func startControl() {
-        let server = ControlServer(path: supportDir.appending(path: "control.sock").path, handler: { [weak self] request, client in
+        let server = ControlServer(path: supportDir.appending(path: "control.sock").path, napAfter: options.napAfter, handler: { [weak self] request, client in
             guard let self else { return .failed(id: request.id, ControlFailure("quitting", "Hush is quitting")) }
             return await self.handleControl(request, client: client)
         }, clientClosed: { [weak self] client in self?.agents.clientClosed(client) })

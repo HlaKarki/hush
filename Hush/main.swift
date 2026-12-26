@@ -26,6 +26,7 @@ while let arg = rest.next() {
     case "--hush-archive-after": options.archiveAfter = rest.next().flatMap(TimeInterval.init) ?? options.archiveAfter
     case "--hush-awake-for": options.awakeFor = rest.next().flatMap(TimeInterval.init) ?? options.awakeFor
     case "--hush-working-for": options.workingFor = rest.next().flatMap(TimeInterval.init) ?? options.workingFor
+    case "--hush-nap-after": options.napAfter = rest.next().flatMap(TimeInterval.init) ?? options.napAfter
     case "--hush-dialog-timeout": options.dialogTimeout = rest.next().flatMap(TimeInterval.init) ?? options.dialogTimeout
     case "--hush-store": options.store = rest.next().flatMap(URL.init(string:))
     case "--hush-claude": options.claude = rest.next().map { URL(fileURLWithPath: $0) }

@@ -15,9 +15,21 @@ final class ControlServer: @unchecked Sendable {
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
     private var connections: [Int32: Connection] = [:]
+    private let napAfter: TimeInterval
+    private var activity: (any NSObjectProtocol)?
+    private var holds = 0
+    private lazy var rest: DispatchSourceTimer = {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.setEventHandler { [weak self] in self?.allowNap() }
+        timer.resume()
+        return timer
+    }()
 
-    init(path: String, handler: @escaping Handler, clientClosed: @escaping Closed) {
+    var nap: (held: Bool, holds: Int) { queue.sync { (activity != nil, holds) } }
+
+    init(path: String, napAfter: TimeInterval, handler: @escaping Handler, clientClosed: @escaping Closed) {
         self.path = path
+        self.napAfter = napAfter
         self.handler = handler
         self.clientClosed = clientClosed
     }
@@ -36,6 +48,8 @@ final class ControlServer: @unchecked Sendable {
             acceptSource = nil
             for connection in connections.values { connection.close() }
             connections.removeAll()
+            rest.cancel()
+            allowNap()
             if listenFD >= 0 { Darwin.close(listenFD) }
             listenFD = -1
         }
@@ -49,12 +63,26 @@ final class ControlServer: @unchecked Sendable {
         }
     }
 
+    // macOS slows an app some minutes after the user leaves it, and agents work in Hush exactly then, so a request keeps it awake for a while.
+    private func holdNap() {
+        if activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "An agent is working")
+            holds += 1
+        }
+        rest.schedule(deadline: .now() + napAfter, leeway: .milliseconds(500))
+    }
+
+    private func allowNap() {
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+    }
+
     private func acceptOne() {
         guard let fd = UnixListener.accept(listenFD) else { return }
         let client = nextClient
         nextClient += 1
         let closed = clientClosed
-        let connection = Connection(fd: fd, client: client, queue: queue, handler: handler) { [weak self] fd in
+        let connection = Connection(fd: fd, client: client, queue: queue, handler: handler, onAgent: { [weak self] in self?.holdNap() }) { [weak self] fd in
             self?.connections[fd] = nil
             Task { @MainActor in closed(client) }
         }
@@ -68,6 +96,7 @@ private final class Connection: @unchecked Sendable {
     let client: Int
     private let queue: DispatchQueue
     private let handler: ControlServer.Handler
+    private let onAgent: () -> Void
     private let onClose: (Int32) -> Void
     private var source: DispatchSourceRead?
     private var buffer = LineBuffer()
@@ -75,11 +104,13 @@ private final class Connection: @unchecked Sendable {
     private var closed = false
     private lazy var outbox = Outbox(fd: fd, queue: queue) { [weak self] in self?.close() }
 
-    init(fd: Int32, client: Int, queue: DispatchQueue, handler: @escaping ControlServer.Handler, onClose: @escaping (Int32) -> Void) {
+    init(fd: Int32, client: Int, queue: DispatchQueue, handler: @escaping ControlServer.Handler, onAgent: @escaping () -> Void,
+         onClose: @escaping (Int32) -> Void) {
         self.fd = fd
         self.client = client
         self.queue = queue
         self.handler = handler
+        self.onAgent = onAgent
         self.onClose = onClose
     }
 
@@ -105,6 +136,7 @@ private final class Connection: @unchecked Sendable {
         for line in buffer.append(Data(chunk[0..<n])) {
             switch ControlCodec.decode(line) {
             case .request(let request):
+                if !request.verb.hasPrefix("debug.") { onAgent() }
                 let handler = handler
                 let client = client
                 Task { @MainActor [weak self] in

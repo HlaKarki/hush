@@ -458,12 +458,11 @@ export class WebKitSession implements Wire {
   private async waitForHandBack(call: Call): Promise<HandBack | undefined> {
     // Hush tells of a hand back once, so a call that can't pass it on must not ask.
     if (call.cancelled) throw new Cancelled();
-    const id = randomUUID();
-    const asked: Promise<HandBack | undefined> = this.control.call("task.act", withRun({ name: this.name, wait: true, call: id }), 0)
+    const asked: Promise<HandBack | undefined> = this.control.call("task.act", withRun({ name: this.name, wait: true, call: call.id, tracked: true }), 0)
       .then(reply => (reply?.handed_back ? reply : undefined));
     let back: HandBack | undefined;
     try {
-      back = await call.wait(asked, () => this.unwait(id));
+      back = await call.wait(asked, () => this.unwait(call.id));
     } catch (error) {
       if (error instanceof Cancelled) asked.then(late => late && this.keep(late), () => {});
       throw error;
@@ -484,6 +483,11 @@ export class WebKitSession implements Wire {
   }
 
   // An older Hush has no task.unwait and never waits, so a refusal here means nothing.
+  // Hush takes a call as running from its first task.act until this, so the tool that made it says when it ends.
+  ended(call?: Call) {
+    if (call) this.unwait(call.id);
+  }
+
   private unwait(id: string) {
     this.control.call("task.unwait", { call: id }).catch(() => {});
   }

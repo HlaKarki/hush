@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 const progressMs = Number(process.env.HUSH_AGENT_PROGRESS_MS) || 60_000;
 
 export class Cancelled extends Error {
@@ -9,6 +11,7 @@ export class Cancelled extends Error {
 
 // A tool call the client can cancel, and can ask to hear from while it waits on the user.
 export class Call {
+  readonly id = randomUUID();
   private readonly cancel = new AbortController();
   private progress = 0;
 

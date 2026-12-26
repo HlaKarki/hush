@@ -1152,6 +1152,8 @@ await page.evaluate(() => { document.title = 'ran' })` });
   await hush.waitFor("the last toast gone", s => !s.toast?.shown);
   const between = script("first");
   await titled("first");
+  // A read beside the script ends its own call only.
+  expect((await agent.tool("snapshot", { task: "edit" })).isError).toBe(false);
   await take("edit");
   await press("edit");
   const back = await hush.waitFor("running", s => onTask(s, "edit").state === "running");

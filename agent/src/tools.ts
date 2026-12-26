@@ -445,12 +445,20 @@ export class Tools {
         case "execute": {
           const session = await this.session(want(args, "task"));
           if (typeof args.code !== "string") throw new ToolError("bad_args", "code must be a string");
-          return executed(await session.execute(args.code, typeof args.timeout_ms === "number" ? args.timeout_ms : undefined, call));
+          try {
+            return executed(await session.execute(args.code, typeof args.timeout_ms === "number" ? args.timeout_ms : undefined, call));
+          } finally {
+            session.ended(call);
+          }
         }
         case "dialog": {
           const session = await this.session(want(args, "task"));
           if (typeof args.accept !== "boolean") throw new ToolError("bad_args", "accept must be true or false");
-          return executed(await session.dialog(args.accept, typeof args.text === "string" ? args.text : undefined, args.page, call));
+          try {
+            return executed(await session.dialog(args.accept, typeof args.text === "string" ? args.text : undefined, args.page, call));
+          } finally {
+            session.ended(call);
+          }
         }
         case "handoff": {
           const session = await this.session(want(args, "task"));
@@ -462,7 +470,7 @@ export class Tools {
         case "approve": {
           const session = await this.session(want(args, "task"));
           const summary = want(args, "summary").trim();
-          const { answer, proof, events } = await session.approve(summary, want(args, "ref"), waitSeconds(args.wait_s), call);
+          const { answer, proof, events } = await session.approve(summary, want(args, "ref"), waitSeconds(args.wait_s), call).finally(() => session.ended(call));
           const head = answer === "approved" ? `approved: the user clicked it: ${summary}` : `rejected: the user said no to: ${summary}, so don't do it and tell the user`;
           return text([head, ...proofLines(proof), ...eventLines(events)].join("\n"));
         }

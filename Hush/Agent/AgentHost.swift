@@ -47,8 +47,10 @@ final class AgentHost {
         fileprivate var toldWaiting = false
         // The user gave the page back and no call heard it, so the next step hears of it instead of running.
         fileprivate var handedBack = false
-        // Set from an act to the drain that ends the call, so a Hand back while Claude is inside one says nothing.
+        // Set from an act to the drain that ends the call, for an older agent that never says which call ended.
         fileprivate var inCall = false
+        // The calls in progress of an agent that does, so one call's end never ends another's.
+        fileprivate var calls: Set<RunningCall> = []
         // The page the user last had in the card during this hold, which a hand back names.
         fileprivate weak var had: HushPage?
         // The Ask Claude run that started or last joined the task, so its sidebar row folds the task in.
@@ -108,6 +110,11 @@ final class AgentHost {
     // The ids each task's driven pages had at the last change, so a close can be told to hush-agent.
     private var drivenIDs: [String: [String]] = [:]
 
+    struct RunningCall: Hashable {
+        let client: Int
+        let id: String
+    }
+
     struct Ask: Equatable {
         enum Kind: String { case handoff, approval }
         let kind: Kind
@@ -161,7 +168,9 @@ final class AgentHost {
             return [:]
         case "task.act":
             let task = try liveTask(try args.required("name"))
-            if args["wait"]?.bool == true { return try await act(task, client: client, call: args["call"]?.string) }
+            if args["wait"]?.bool == true {
+                return try await act(task, client: client, call: args["call"]?.string, tracked: args["tracked"]?.bool == true)
+            }
             // An agent that asks without wait expects to hear at once.
             if task.paused != nil { throw pausedFailure(task) }
             // This is all the word an older agent gets of a hand back, so its later steps run.
@@ -172,6 +181,7 @@ final class AgentHost {
         case "task.unwait":
             let call: String = try args.required("call")
             dropWaiters { $0.client == client && $0.call == call }
+            for task in live.values { endCalls(task) { $0 == RunningCall(client: client, id: call) } }
             return [:]
         case "task.suspend":
             let reply = try suspend(try args.required("name"), reason: args["reason"]?.string ?? "idle", client: client)
@@ -327,6 +337,7 @@ final class AgentHost {
         // A session that starts the task reads its page fresh.
         task.handedBack = false
         task.inCall = false
+        endCalls(task) { $0.client != client }
         task.unclaimed?.cancel()
         task.unclaimed = nil
         task.overdue = false
@@ -480,6 +491,7 @@ final class AgentHost {
     func clientClosed(_ client: Int) {
         if !starting.isEmpty { gone.insert(client) }
         dropWaiters { $0.client == client }
+        for task in live.values { endCalls(task) { $0.client == client } }
         for task in live.values where task.holder == client {
             task.holder = nil
             task.inCall = false
@@ -512,15 +524,21 @@ final class AgentHost {
     private func handBack(_ task: LiveTask) {
         if !task.inbox.awaitsHandBack {
             task.handedBack = true
-            if !task.inCall { onToast?("Claude isn't waiting on this page") }
+            if !task.inCall, task.calls.isEmpty { onToast?("Claude isn't waiting on this page") }
         }
         resume(task)
     }
 
     // A step planned before the user had the page would run on a changed one, so the agent hears of the hand back first.
-    private func act(_ task: LiveTask, client: Int, call: String?) async throws -> JSON {
+    private func act(_ task: LiveTask, client: Int, call: String?, tracked: Bool) async throws -> JSON {
         try checkHolder(task, client)
-        task.inCall = true
+        if tracked, let call {
+            let wasIdle = task.calls.isEmpty
+            task.calls.insert(RunningCall(client: client, id: call))
+            if wasIdle { onChange?() }
+        } else {
+            task.inCall = true
+        }
         if task.paused != nil {
             return try await task.inbox.waitForHandBack(client: client, call: call) { waitingChanged(task) }
         }
@@ -528,6 +546,13 @@ final class AgentHost {
         guard task.handedBack else { return [:] }
         task.handedBack = false
         return handedBackReply(task)
+    }
+
+    private func endCalls(_ task: LiveTask, where ended: (RunningCall) -> Bool) {
+        let left = task.calls.filter { !ended($0) }
+        guard left.count < task.calls.count else { return }
+        task.calls = left
+        if left.isEmpty { onChange?() }
     }
 
     // The agent moves to the page the user had. With none to name, it stays on its own.

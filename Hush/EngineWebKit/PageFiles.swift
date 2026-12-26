@@ -38,8 +38,9 @@ final class FileChooser {
 extension HushPage {
     func chooseFiles(many: Bool, folders: Bool, done: @escaping ([URL]?) -> Void) {
         fileChooser?.drop()
-        guard let window = web?.window else {
-            Log.line("file chooser refused, since its page is in no window")
+        // A sheet on a task's hidden window would wait forever, and only that window can't become key.
+        guard let window = web?.window, window.canBecomeKey else {
+            Log.line("file chooser refused, since its page is in no window the user sees")
             return done(nil)
         }
         fileChooser = FileChooser(many: many, folders: folders, on: window) { [weak self] urls in

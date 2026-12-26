@@ -299,7 +299,7 @@ extension HushPage {
         guard let permissions else {
             Log.line("extension ask to \(what) turned down on a page with no prompt")
             completion(false, false)
-            onRefused?(.extensionAsk(name))
+            refuse?(.extensionAsk(name))
             return
         }
         guard !Self.extensionAsks.contains(self), appLink == nil else {

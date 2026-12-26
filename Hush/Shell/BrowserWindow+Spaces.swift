@@ -240,7 +240,7 @@ extension BrowserWindow {
     }
 
     // Hush asks one thing at a time, and a system sheet such as a file chooser also holds the window.
-    var askFree: Bool { window?.attachedSheet == nil && appAsk?.showing == nil && cardDialog?.showing == nil }
+    var askFree: Bool { window?.attachedSheet == nil && appAsk?.showing == nil && openDialog?.showing == nil }
 
     func showAsk(_ ask: Ask, reply: @escaping (String?) -> Void) {
         guard askFree, let appAsk else { return NSSound.beep() }

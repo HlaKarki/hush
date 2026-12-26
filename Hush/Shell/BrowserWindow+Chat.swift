@@ -66,6 +66,8 @@ extension BrowserWindow {
             }
             if byUser { recentTabs.visit(Self.recentKey(task: name)) }
             claudeTaskChanged()
+            // A question that waited on the page came up before the page took the keys, so it takes them back.
+            if focus { claudeDialog?.focus() }
             if let keep, keep.window === window, window?.firstResponder !== keep { window?.makeFirstResponder(keep) }
         }
         if panel, let run = task.run, runs.run(run) != nil, answerCard?.run != run || shell?.panelShown != true {
@@ -79,7 +81,7 @@ extension BrowserWindow {
     func setClaudeChromeHidden(_ hidden: Bool) {
         guard hidden != claudeChromeHidden else { return }
         claudeChromeHidden = hidden
-        permissionPrompt?.setSuppressed(hidden)
+        coverPrompt()
         cardDialog?.setCovered(hidden)
         if hidden {
             findWasShown = findBar?.isHidden == false
@@ -164,6 +166,7 @@ extension BrowserWindow {
         let names = task.window.pages.map(Self.pageTitle)
         stage.refreshClaudeBar(page, pages: names, shown: task.window.pages.firstIndex { $0 === shown })
         stage.shieldClaudePage(!task.isUsers)
+        coverPrompt()
     }
 
     // A menu item doesn't truncate, so a long page title would make the whole menu that wide.

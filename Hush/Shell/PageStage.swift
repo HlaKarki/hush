@@ -19,6 +19,9 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
     private(set) weak var claudeWindow: AgentWindow?
     var claudeBar: ClaudePageBar { claudeView.bar }
     let claudeView = ClaudePageView()
+    // What a page of Claude's asks through while the user has it.
+    var claudeDialogs: () -> PageDialogPresenter? = { nil }
+    weak var asker: PagePermissionPresenter?
     var onClaudeEnded: (() -> Void)?
     var onFocusBack: (() -> Void)?
     var showsClaudePage: Bool { claudePage != nil }
@@ -171,22 +174,18 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
         shield.page = claudePage
         shield.cover = next
         claudePage.ignoresPointer = next == .all
-        if focused { focusClaudePage() }
+        if focused { onFocusBack?() }
     }
 
-    private func focusClaudePage() {
-        guard let host = focusHost, (mainWindow?.firstResponder as? NSView)?.isDescendant(of: host) != true else { return }
-        _ = mainWindow?.focusPage(in: host)
-    }
-
+    // A page that closed or a dialog that was withdrawn leaves the keyboard on the window itself, so that counts too.
     private var claudeFocused: Bool {
-        (mainWindow?.firstResponder as? NSView).map { $0.isDescendant(of: claudeView.pageArea) } ?? false
+        guard claudeWindow != nil, let window = mainWindow, let at = window.firstResponder else { return false }
+        return at === window || (at as? NSView)?.isDescendant(of: claudeView.pageArea) == true
     }
 
     // The card shows one of the task's pages while the task's own window keeps the others.
     func adoptClaudePage(_ page: HushPage) {
-        // A page that closed itself took the keyboard with it, so the window has it when the next one comes.
-        let focused = claudeFocused || (claudeWindow != nil && mainWindow?.firstResponder === mainWindow)
+        let focused = claudeFocused
         if claudePage !== page { claudePage?.ignoresPointer = false }
         claudePage = page
         claudeView.isHidden = false
@@ -202,16 +201,10 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
         if page.commits == 0 || page.url?.absoluteString == "about:blank" { page.showBlankBackdrop() }
         claudeView.needsLayout = true
         claudeView.layoutSubtreeIfNeeded()
-        if focused { focusClaudePage() }
+        if focused { onFocusBack?() }
     }
 
-    // The task's last page closed, so there is nothing left to show and the user's tab comes back.
-    func claudePagesEnded(_ task: AgentWindow) {
-        guard claudeWindow === task else { return }
-        letGoClaudePage(task)
-    }
-
-    // AgentWindow calls this on the way out, whether the user left or the task ended. A task switch stays quiet, since the
+    // AgentWindow calls this on the way out, whether the user left, the last page closed or the task ended. A task switch stays quiet, since the
     // new page already belongs to another task.
     func letGoClaudePage(_ task: AgentWindow, quiet: Bool = false) {
         guard claudeWindow === task else { return }

@@ -58,6 +58,8 @@ final class BrowserWindow: NSObject, SidebarSource {
     var findWasShown = false
     var claudeChromeHidden = false
     var cardDialog: CardDialog?
+    var claudeDialog: CardDialog?
+    var openDialog: CardDialog? { claudeDialog?.showing != nil ? claudeDialog : cardDialog }
     var appAsk: AppAsk?
     var recordingLater: Later<RecordingView>?
     var page: HushPage? {
@@ -423,23 +425,24 @@ final class BrowserWindow: NSObject, SidebarSource {
         NSLayoutConstraint.activate([promptTop, promptLeading, promptRight, promptBottom, prompt.widthAnchor.constraint(equalToConstant: 300)])
         prompt.onPlace = { [weak self, weak prompt, weak card = root.card] asking, under in
             guard let self, let prompt, let card else { return }
+            // Claude's strip stays clear, so the user can still hand the page back while it asks.
+            let strip = self.claudeTask == nil ? 0 : self.stage?.claudeBar.height ?? 0
+            let place = { (origin: CGPoint) in
+                promptLeading.constant = origin.x
+                promptTop.constant = max(origin.y, strip + PromptPlacement.margin)
+            }
             var click: CGPoint?
             if let asking, let under {
                 prompt.layoutSubtreeIfNeeded()
-                let origin = PromptPlacement.origin(card: card.bounds.size, prompt: prompt.fittingSize,
-                                                    under: BrowserWindow.box(under, of: asking.hostView, in: card))
-                promptLeading.constant = origin.x
-                promptTop.constant = origin.y
-                return
+                return place(PromptPlacement.origin(card: card.bounds.size, prompt: prompt.fittingSize,
+                                                    under: BrowserWindow.box(under, of: asking.hostView, in: card)))
             }
             if let asking, let last = self.pageClick, last.page === asking, ProcessInfo.processInfo.systemUptime - last.at <= 5 {
                 let point = card.convert(last.point, from: nil)
                 click = CGPoint(x: point.x, y: card.isFlipped ? point.y : card.bounds.height - point.y)
             }
             prompt.layoutSubtreeIfNeeded()
-            let origin = PromptPlacement.origin(card: card.bounds.size, prompt: prompt.fittingSize, click: click)
-            promptLeading.constant = origin.x
-            promptTop.constant = origin.y
+            place(PromptPlacement.origin(card: card.bounds.size, prompt: prompt.fittingSize, click: click))
         }
         prompt.onClaudeAnswer = { [weak self] allowed in self?.answerAsk(allowed) }
         permissionPrompt = prompt
@@ -456,7 +459,8 @@ final class BrowserWindow: NSObject, SidebarSource {
         note.top = noteTop
         note.drop = { [weak self, weak card = root.card] size in
             guard let self, let card else { return ToastPlacement.margin }
-            return Toast.top(size, in: card, under: [permissionPrompt, findBar, stage?.hangPrompt.made, cardDialog?.view.shownPanel] + screenStrips.map { Optional($0) })
+            let panels = [cardDialog?.view.shownPanel, claudeDialog?.view.shownPanel]
+            return Toast.top(size, in: card, under: [permissionPrompt, findBar, stage?.hangPrompt.made] + panels + screenStrips.map { Optional($0) })
         }
         prompt.onShown = { [weak note] in note?.settle() }
         dialogs.view.onShown = { [weak note] in note?.settle() }
@@ -512,6 +516,8 @@ final class BrowserWindow: NSObject, SidebarSource {
             MainActor.assumeIsolated { self?.claudePageEnded() }
         }
         stage?.onFocusBack = { [weak self] in self?.focusPage() }
+        stage?.claudeDialogs = { [weak self] in self?.claudeDialogs() }
+        stage?.asker = permissionPrompt
         stage?.claudeBar.onBack = { [weak self] in self?.leaveClaudePage() }
         stage?.claudeBar.onPause = { [weak self] in self?.pressClaudeBar() }
         stage?.claudeView.onTry = { [weak self] what in self?.claudeHint(what) }

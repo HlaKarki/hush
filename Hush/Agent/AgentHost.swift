@@ -16,7 +16,17 @@ final class AgentHost {
         let inbox = AgentInbox()
         // Why the user holds the task, "user", "handoff" or "approval". Hush refuses the agent's actions until the user
         // hands it back.
-        var paused: String?
+        var paused: String? {
+            didSet {
+                guard paused != oldValue else { return }
+                taken = paused == "user" || paused != nil && taken
+                window.settleHands()
+            }
+        }
+        // The user took the page over, and it stays theirs through an ask of Claude's until they hand it back.
+        fileprivate(set) var taken = false
+        // The task's pages ask the user what their own tabs ask. An approval's page keeps Claude's limits, since the user only makes the click Claude staged.
+        var usersHave: Bool { isDone || taken || paused == "handoff" && had != nil }
         // What the agent asked of the user, while the task waits on the user's answer.
         var ask: Ask?
         var handoff: String? { ask?.kind == .handoff ? ask?.text : nil }
@@ -269,7 +279,7 @@ final class AgentHost {
             guard let self, let task else { return }
             self.refused(task, refusal)
         }
-        window.handoffWaits = { [weak task] in task?.handoff != nil }
+        window.usersHave = { [weak task] in task?.usersHave ?? false }
         window.onShown = { [weak task] page in
             if task?.paused != nil { task?.had = page }
         }
@@ -389,6 +399,7 @@ final class AgentHost {
             guard let self, let task else { return }
             if task.window.pages.isEmpty { self.closeDone(name) } else { self.onChange?() }
         }
+        task.window.settleHands()
         done[name] = task
         onChange?()
         return ["ended": JSON(name)]
@@ -586,7 +597,7 @@ final class AgentHost {
         if ask.kind == .approval, task.ask == nil, task.paused != nil { throw pausedFailure(task) }
         if task.ask != ask {
             task.inbox.forgetMissed()
-            task.had = task.window.isInCard ? task.window.shown : nil
+            if task.paused == nil { task.had = task.window.isInCard ? task.window.shown : nil }
             task.paused = ask.kind.rawValue
             task.ask = ask
             log(name, ["event": JSON(ask.kind.rawValue), ask.kind == .handoff ? "message" : "summary": JSON(ask.text)])

@@ -26,7 +26,7 @@ extension HushPage {
         let name = shown.hasSuffix(".app") ? String(shown.dropLast(4)) : shown
         guard let permissions else {
             Log.line("app link from a task's page not opened")
-            onRefused?(.externalApp(name))
+            refuse?(.externalApp(name))
             return true
         }
         guard appLink == nil, siteAsk == nil else {

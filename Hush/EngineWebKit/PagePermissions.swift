@@ -108,9 +108,9 @@ extension HushPage {
         guard let permissions else {
             decide(false)
             if kinds == [.location] { return locationDenied(for: asking) }
-            guard let onRefused else { return }
+            guard let refuse else { return }
             Log.line("\(names.joined(separator: ", ")) ask from a task's page denied")
-            return onRefused(.permission(names, origin: asking.refused))
+            return refuse(.permission(names, origin: asking.refused))
         }
         let origin = SiteAnswers.origin(scheme: top.protocol, host: top.host, port: top.port)
         switch profile.sitePermissions.verdict(for: kinds, at: origin) {
@@ -164,11 +164,11 @@ extension HushPage {
     static let activation: TimeInterval = 5
 
     // True when Hush turns the window.open down, so the page's call answers null. Features come only with a pop-up window's ask.
-    // A task page and a lent tab keep WebKit's own gesture, so only the user's own pages read Hush's record of the user's input.
+    // A page Claude drives keeps WebKit's own gesture, so only a page the user has reads Hush's record of the user's input.
     func blocksPopup(_ action: WKNavigationAction, window features: WKWindowFeatures?) -> Bool {
         guard Self.tellsClick else { return false }
         let gesture = action.userInitiated != false
-        if agentRig == nil, let view = web as? PageWebView {
+        if agentRig == nil || isUsers, let view = web as? PageWebView {
             let age = view.spendInput()
             if gesture { return false }
             Log.line("a window.open past WebKit's gesture, the user's last press or key \(age.map { String(format: "%.1f s ago", $0) } ?? "never")")
@@ -187,7 +187,7 @@ extension HushPage {
         let site = url?.site ?? "This page"
         guard let permissions else {
             Log.line("a pop-up no click opened was blocked on a page with no prompt")
-            onRefused?(.popup(site: site))
+            refuse?(.popup(site: site))
             return true
         }
         guard siteAsk?.kind != .permission, appLink == nil else {

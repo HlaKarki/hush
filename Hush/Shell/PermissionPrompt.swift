@@ -38,6 +38,8 @@ final class PermissionPrompt: RaisedCard, PagePermissionPresenter {
     private(set) var close: FirstClickButton!
     private var waiting: [ObjectIdentifier: Waiting] = [:]
     private weak var shownPage: HushPage?
+    private weak var claudePage: HushPage?
+    private var asking: HushPage? { claudePage ?? shownPage }
     private(set) var claudeAsk: ClaudeAsk?
     var onClaudeAnswer: ((Bool) -> Void)?
     // The owner places the prompt, beside the page's last click when a page comes with the call.
@@ -47,7 +49,7 @@ final class PermissionPrompt: RaisedCard, PagePermissionPresenter {
     private var switched: ObjectIdentifier?
     private var suppressed = false
 
-    var shown: PermissionAsk? { shownPage.flatMap { waiting[ObjectIdentifier($0)]?.ask } }
+    var shown: PermissionAsk? { asking.flatMap { waiting[ObjectIdentifier($0)]?.ask } }
     var asks: [(page: HushPage, ask: PermissionAsk)] { waiting.values.compactMap { w in w.page.map { ($0, w.ask) } } }
     var lineTexts: [String] {
         lines.arrangedSubviews.compactMap { (($0 as? NSStackView)?.arrangedSubviews.last as? NSTextField)?.stringValue }
@@ -138,15 +140,18 @@ final class PermissionPrompt: RaisedCard, PagePermissionPresenter {
             onClaudeAnswer?(answer == .allow)
             return
         }
-        guard let page = shownPage, let entry = waiting.removeValue(forKey: ObjectIdentifier(page)) else { return }
+        guard let page = asking, let entry = waiting.removeValue(forKey: ObjectIdentifier(page)) else { return }
         refresh()
         entry.reply(answer)
     }
 
-    // Claude's page covers the tab, so the tab's asks wait until the user goes back.
-    func setSuppressed(_ on: Bool) {
+    // Claude's page covers the tab, so the tab's asks wait until the user goes back. One the user has asks in the tab's place.
+    func cover(with page: HushPage?, suppressed on: Bool) {
+        guard claudePage !== page || suppressed != on else { return }
+        claudePage = page
         suppressed = on
-        if on { isHidden = true } else { refresh() }
+        placed = nil
+        refresh()
     }
 
     private func refresh() {
@@ -188,7 +193,7 @@ final class PermissionPrompt: RaisedCard, PagePermissionPresenter {
         lines.isHidden = lines.arrangedSubviews.isEmpty
         everywhereRow.isHidden = ask.everywhere == nil
         // A refresh for another tab's ask must not undo the user's flip, so the switch resets only when the shown ask changes.
-        let key = shownPage.map(ObjectIdentifier.init)
+        let key = asking.map(ObjectIdentifier.init)
         if key != switched {
             switched = key
             everywhere.state = ask.everywhere == true ? .on : .off
@@ -202,7 +207,7 @@ final class PermissionPrompt: RaisedCard, PagePermissionPresenter {
         default: ask.app == nil && !ask.popups ? "Allow" : "Open"
         }
         // Add and Remove answer a button the user just clicked in the page, so only those two follow the click.
-        grow(beside: ask.extensionName != nil && ask.verb != .grant ? shownPage : nil, under: ask.under)
+        grow(beside: ask.extensionName != nil && ask.verb != .grant ? asking : nil, under: ask.under)
     }
 
     private func present(_ ask: ClaudeAsk) {
@@ -222,7 +227,7 @@ final class PermissionPrompt: RaisedCard, PagePermissionPresenter {
     // A second ask takes the shown one's place, so only a prompt that was hidden grows in.
     private func grow(beside page: HushPage?, under: CGRect?) {
         let entering = isHidden
-        let key = claudeAsk != nil ? ObjectIdentifier(self) : shownPage.map(ObjectIdentifier.init)
+        let key = claudeAsk != nil ? ObjectIdentifier(self) : asking.map(ObjectIdentifier.init)
         // A prompt the user is reading stays put, so it moves only when it enters or changes whose ask it shows.
         if entering || key != placed {
             placed = key

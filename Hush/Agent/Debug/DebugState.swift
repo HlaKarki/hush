@@ -86,7 +86,7 @@ extension AppController {
                     ["url": JSON(p.url?.absoluteString), "title": JSON(p.title), "loading": JSON(p.isLoading), "focused": JSON(p.hasFocus),
                      "frame": window.window?.contentView.map { Self.frame(p.hostView, in: $0) } ?? .null]
                 } ?? .null,
-                "permission": permissionState(), "sheet": Self.sheetState(window.cardDialog, in: window.window?.contentView),
+                "permission": permissionState(), "sheet": Self.sheetState(window.openDialog, in: window.window?.contentView),
                 "askShown": JSON(window.shell?.toolbar.ask.isHidden == false),
                 "downloads": .array(window.downloads.rows.map { ["id": JSON($0.id), "name": JSON($0.name), "state": JSON($0.state.rawValue)] }),
                 "pageViews": .array(window.pageHost.map { Self.viewLines($0, responder: win?.firstResponder as? NSView) } ?? [])]
@@ -99,6 +99,7 @@ extension AppController {
         CATransaction.flush()
         let responder = subject.window?.firstResponder
         let inPage = (responder as? NSView).map { view in subject.pageHost.map { view.isDescendant(of: $0) } ?? false } ?? false
+        let inClaudeDialog = (responder as? NSView).map { view in subject.claudeDialog.map { view.isDescendant(of: $0.view) } ?? false } ?? false
         return [
             "app": ["active": JSON(NSApp.isActive), "hidden": JSON(NSApp.isHidden),
                     "policy": JSON(NSApp.activationPolicy().rawValue), "icon": JSON(Self.appIcon)],
@@ -115,7 +116,7 @@ extension AppController {
             } ?? .null,
             "responder": ["class": JSON(responder.map { String(describing: type(of: $0)) }),
                           "inPage": JSON(inPage), "inAddress": JSON(subject.addressField?.currentEditor() != nil),
-                          "inDialog": JSON(subject.stage?.dialogHas(responder) ?? false)],
+                          "inDialog": JSON(inClaudeDialog || subject.stage?.dialogHas(responder) == true)],
             "address": JSON(subject.addressField?.stringValue),
             "addressEditable": JSON(subject.addressField?.isEditable ?? true),
             "addressSelection": subject.addressField?.currentEditor().map { .array([JSON($0.selectedRange.location), JSON($0.selectedRange.length)]) } ?? .null,
@@ -239,7 +240,7 @@ extension AppController {
                         "buttons": .array(note.buttons.map { ["index": JSON($0.index), "title": JSON($0.title)] }),
                         "sound": JSON(note.sound), "icon": JSON(note.icon != nil)]
             }),
-            "sheet": Self.sheetState(subject.cardDialog, in: subject.window?.contentView),
+            "sheet": Self.sheetState(subject.openDialog, in: subject.window?.contentView),
             "ask": askState(),
             "page": subject.page.map { p in
                 ["url": JSON(p.url?.absoluteString), "title": JSON(p.title), "loading": JSON(p.isLoading),

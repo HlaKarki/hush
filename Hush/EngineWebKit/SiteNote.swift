@@ -227,9 +227,9 @@ final class SiteNoteCenter: NSObject {
     private var providers: [Int: OpaquePointer] = [:]
     private var serials = 0
 
-    private func isTask(_ page: HushPage) -> Bool { page.onRefused != nil }
+    private func isTask(_ page: HushPage) -> Bool { page.refuse != nil }
 
-    // A new web process takes its first notification answers from here, so a task's page starts with none of the user's.
+    // A new web process takes its first notification answers from here, so a page Claude has starts with none of the user's.
     fileprivate func answers(serial: Int) -> OpaquePointer? {
         guard let api = NoteAPI.loaded, let make = api.makeDictionary, let boolean = api.boolean, let string = api.string,
               let manager = providers[serial] else { return nil }
@@ -265,7 +265,7 @@ final class SiteNoteCenter: NSObject {
             Log.line("a task's page posted a notification, which was refused")
             api.close(owner, uuid)
             note.release()
-            return page.onRefused?(.permission(["notifications"], origin: note.context + "/")) ?? ()
+            return page.refuse?(.permission(["notifications"], origin: note.context + "/")) ?? ()
         }
         guard allowed(note, in: page.profile) else {
             api.close(owner, uuid)

@@ -126,6 +126,10 @@ final class HushPage: NSObject {
     var onRefused: ((PageRefusal) -> Void)? {
         didSet { if onRefused != nil, let web { LocationDeny.shared.prepare(web) } }
     }
+    // The user has this task page, so it asks them what their own tabs ask.
+    var isUsers = false
+    // Nil on a page that asks the user, so whatever finds it set turns the ask down and tells the task.
+    var refuse: ((PageRefusal) -> Void)? { isUsers ? nil : onRefused }
     var downloadsFolder: URL?
     var savesForUser: (() -> Bool)?
     var onDownload: ((PageDownload) -> Void)?
@@ -918,10 +922,10 @@ final class HushPage: NSObject {
     }
 
     // A page that moves to a new document ends the sign-ins its old one asked for, as Chromium's do.
-    func dropSignIns() {
+    func dropSignIns(_ answer: URLSession.AuthChallengeDisposition = .cancelAuthenticationChallenge) {
         defer { runAfterDialog() }
         if !signIns.isEmpty { Log.line("the engine dropped \(signIns.count) waiting sign-ins") }
-        for signIn in signIns { signIn.answer(.cancelAuthenticationChallenge, nil) }
+        for signIn in signIns { signIn.answer(answer, nil) }
         signIns = []
         guard let signIn = openSignIn, let ticket = openDialog else { return }
         openSignIn = nil
@@ -929,7 +933,7 @@ final class HushPage: NSObject {
         openDialog = nil
         presented = nil
         dialogs?.dismissDialog(from: self)
-        signIn.answer(.cancelAuthenticationChallenge, nil)
+        signIn.answer(answer, nil)
     }
 
     // Chromium titles a page's dialog with its origin, so WebKit's dialogs say the same.

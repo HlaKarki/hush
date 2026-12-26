@@ -189,7 +189,8 @@ extension AppController {
         }
         // A page waiting on a dialog, hung or with no renderer can't answer a snapshot, so its area stays as AppKit drew it.
         // WebKit draws about:blank white, so the card's backdrop is the blank a capture shows.
-        let answers = main.cardDialog?.showing == nil && shown.webDialog == nil && shown.crash == nil && !shown.isHung
+        let dialogs = claude == nil ? main.cardDialog : main.claudeDialog
+        let answers = dialogs?.showing == nil && shown.webDialog == nil && shown.crash == nil && !shown.isHung
         let pictureless = claude != nil && (shown.commits == 0 || shown.url?.absoluteString == "about:blank")
         let pageImage = answers && !pictureless ? await ShellCanvas.shot(shown) : nil
         // The ask goes back on top at the end, so the shell is drawn without its dim and nothing gets dimmed twice.

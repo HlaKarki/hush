@@ -411,8 +411,8 @@ extension HushPage: AgentDriven {
     func agent(_ verb: String, _ args: [String: JSON], shots: URL) async throws -> JSON {
         // WebKit runs no script, shot or input on a page whose dialog is open, so a new call would wait forever.
         if holdsDialog, ["js", "frames", "input", "shot", "fields"].contains(verb) {
-            if agentRig?.lent == true {
-                throw ControlFailure("lent_dialog", "the user has a dialog open on this tab and it's the user's to answer, so nothing ran. Read the tab again in a moment, or tell the user in chat")
+            if agentRig?.lent == true || isUsers {
+                throw ControlFailure("lent_dialog", "the user has a dialog open on this \(isUsers ? "page" : "tab") and it's the user's to answer, so nothing ran. Read the \(isUsers ? "page" : "tab") again in a moment, or tell the user in chat")
             }
             throw ControlFailure("dialog_open", "a dialog is open on \(agentID), so answer it first")
         }
@@ -1119,9 +1119,9 @@ extension HushPage: AgentDriven {
 }
 
 extension HushPage {
-    // A task page hands Hush every window.open, so one no click started opens nothing, as under Chromium's blocker, and the task hears of it.
+    // A page Claude has hands Hush every window.open, so one no click started opens nothing, as under Chromium's blocker, and the task hears of it.
     func agentTurnsDown(_ action: WKNavigationAction) -> Bool {
-        guard agentRig?.taskScripts != nil, action.userInitiated == false else { return false }
+        guard agentRig?.taskScripts != nil, !isUsers, action.userInitiated == false else { return false }
         Log.line("webkit: turned down a task page's pop-up that no click opened")
         onRefused?(.popup(site: url?.site ?? "This page"))
         return true

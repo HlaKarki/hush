@@ -386,10 +386,10 @@ extension HushPage: WKNavigationDelegate {
         guard asks.contains(space.authenticationMethod) else { return completionHandler(.performDefaultHandling, nil) }
         let scheme = space.protocol ?? "http"
         let site = space.port == 0 || space.port == (scheme == "https" ? 443 : 80) ? space.host : "\(space.host):\(space.port)"
-        if let onRefused {
+        if let refuse {
             Log.line("sign-in prompt for \(profile.logged(site)) cancelled")
             completionHandler(.rejectProtectionSpace, nil)
-            return onRefused(.signIn(authority: "\(scheme)://\(site)"))
+            return refuse(.signIn(authority: "\(scheme)://\(site)"))
         }
         // Chromium calls a page on its own machine trustworthy over plain http too.
         let local = ["localhost", "127.0.0.1", "::1"].contains(space.host) || space.host.hasSuffix(".localhost")

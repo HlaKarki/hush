@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
@@ -12,7 +12,8 @@ import { center } from "../lib/sidebar";
 // so a click on an ask still reaches Hush.
 // S21 staged approval: an agent that filled in a send calls approve with the Send button's ref, and the user's own click on
 // the outlined button is the OK and the send at once, while Reject says no. Both ride the same waiter as a handoff.
-// A call made while the user holds the page waits in Hush, and Hand back wakes it.
+// A call made while the user holds the page waits in Hush, and Hand back wakes it. Until then the page acts like the user's
+// own tab: its dialogs, asks, uploads, downloads and links are theirs.
 const fixtures = serveFixtures();
 let hush: Hush;
 let mcp: Mcp;
@@ -707,8 +708,8 @@ const start = (name: string, path: string, agent = mcp) => agent.tool("task_star
   .then(() => agent.tool("execute", { task: name, code: `await page.goto(${JSON.stringify(fixtures.url(path))})` }));
 const run = (name: string, code: string, agent = mcp) => agent.tool("execute", { task: name, code });
 const bar = async (name: string) => task(await hush.state(), name).card.bar;
-// The strip's one button reads Pause while Claude has the page and Hand back while the user does.
-const press = async (name: string) => {
+// The strip's one button reads Take over while Claude has the page and Hand back while the user does.
+const press =async (name: string) => {
   await panel(name).open();
   await panel(name).click(...center((await bar(name)).buttonFrame));
 };
@@ -857,6 +858,196 @@ test("a page the user closed while holding it is named as gone", async () => {
   const reply = await settled(step, "the call on the closed page");
   expect(reply.text).toStartWith(`${handedBack}page p2 is gone, the user closed it\npage p1: Popup\n`);
   expect((await mcp.tool("task_end", { task: "closer" })).isError).toBe(false);
+});
+
+// Two buttons that fill the page, so a press anywhere in a half runs its script.
+const halves = (name: string, top: string, bottom: string) => run(name, `await page.evaluate(([top, bottom]) => {
+  document.body.innerHTML = '<button id="top" style="position:fixed;left:0;top:0;width:100%;height:50%">top</button><button id="bottom" style="position:fixed;left:0;top:50%;width:100%;height:50%">bottom</button>';
+  document.querySelector("#top").setAttribute("onclick", top);
+  document.querySelector("#bottom").setAttribute("onclick", bottom);
+}, ${JSON.stringify([top, bottom])})`);
+const tap = async (name: string, half: "top" | "bottom") => {
+  const { x, y, w, h } = task(await hush.state(), name).card.frame;
+  await panel(name).click(x + w / 2, y + h * (half === "top" ? 0.25 : 0.75));
+};
+// The first call after a hand back only hears of it, so Claude acts from the one after.
+const give = async (name: string) => {
+  await press(name);
+  expect((await run(name, mark)).text).toStartWith(handedBack);
+};
+const titled = (name: string, title: string) => hush.waitFor(`the title "${title}"`, s => task(s, name).pages[0].title === title);
+const asked = (message: string) => hush.waitFor(`the page's "${message}"`, s => s.sheet?.message === message);
+const draft = "document.title = 'answer ' + confirm('Delete the draft?')";
+const under = (s: any, name: string) => {
+  const { y, h } = task(s, name).card.bar.frame;
+  return y + h;
+};
+
+test("a dialog on a page the user has is theirs, waits while they are on another tab, and goes to Claude when it is still open at Hand back", async () => {
+  expect((await start("sheet", "/hello")).isError).toBe(false);
+  expect((await halves("sheet", draft, "setTimeout(() => document.title = 'late ' + confirm('Still there?'), 600)")).isError).toBe(false);
+  await take("sheet");
+  await tap("sheet", "top");
+  const shown = await asked("Delete the draft?");
+  // The strip stays clear, so Hand back is there to press.
+  expect(shown.sheet.frame.y).toBeGreaterThan(under(shown, "sheet"));
+  expect(shown.responder.inDialog).toBe(true);
+  await hush.click(...center(shown.sheet.buttonFrames[0]));
+  const answered = await titled("sheet", "answer true");
+  expect(answered.sheet).toBe(null);
+  expect(answered.responder.inPage).toBe(true);
+  await tap("sheet", "top");
+  await asked("Delete the draft?");
+  await hush.key("escape");
+  await titled("sheet", "answer false");
+
+  const confirms = () => hush.log().split("confirm on ").length;
+  const before = confirms();
+  await tap("sheet", "bottom");
+  await leave("sheet");
+  const deadline = performance.now() + 5000;
+  while (confirms() === before && performance.now() < deadline) await Bun.sleep(50);
+  await Bun.sleep(300);
+  const away = await hush.state();
+  expect(away.sheet).toBe(null);
+  expect(task(away, "sheet").pages[0].title).toBe("answer false");
+  await panel("sheet").open();
+  await asked("Still there?");
+  await hush.key("return");
+  await titled("sheet", "late true");
+
+  await tap("sheet", "top");
+  await asked("Delete the draft?");
+  const step = run("sheet", mark);
+  await waits("sheet");
+  await press("sheet");
+  const told = await settled(step, "the call behind the confirm");
+  expect(told.text).toStartWith(handedBack);
+  expect(told.text).toContain('confirm "Delete the draft?"');
+  expect((await hush.state()).sheet).toBe(null);
+  expect((await mcp.tool("dialog", { task: "sheet", accept: true })).isError).toBe(false);
+  await titled("sheet", "answer true");
+
+  // The other way round, a dialog Claude's own click opened goes to the user who takes the page.
+  expect((await run("sheet", `await page.click("#top")`)).text).toContain("Delete the draft?");
+  await take("sheet");
+  await asked("Delete the draft?");
+  await hush.key("escape");
+  await titled("sheet", "answer false");
+  await press("sheet");
+  expect((await mcp.tool("task_end", { task: "sheet" })).isError).toBe(false);
+});
+
+test("a site on a page the user has asks them for a permission and a sign-in, and is refused again once Claude has it", async () => {
+  const where = "document.title = 'geo asking'; navigator.geolocation.getCurrentPosition(() => document.title = 'geo ok', e => document.title = 'geo ' + e.code)";
+  expect((await start("asks", "/hello")).isError).toBe(false);
+  expect((await halves("asks", where, "Notification.requestPermission().then(r => document.title = 'note ' + r)")).isError).toBe(false);
+  const refused = `await page.click("#top"); await page.waitForFunction(() => document.title === "geo 1")`;
+  expect((await run("asks", refused)).text).toContain("refused location for ");
+
+  await take("asks");
+  await tap("asks", "top");
+  const located = (s: any) => s.permission?.lines?.[0] === "Know your location";
+  const shown = await hush.waitFor("the location prompt", located);
+  expect(shown.permission.frame.y).toBeGreaterThan(under(shown, "asks"));
+  await leave("asks");
+  expect((await hush.state()).permission).toBe(null);
+  await panel("asks").open();
+  const back = await hush.waitFor("the prompt that waited", located);
+  await hush.click(...center(back.permission.close));
+  await titled("asks", "geo 1");
+
+  await tap("asks", "bottom");
+  await hush.waitFor("the notification prompt", s => s.permission !== null);
+  await give("asks");
+  const given = await hush.waitFor("the ask dropped", s => task(s, "asks").pages[0].title.startsWith("note "));
+  expect(given.permission).toBe(null);
+  expect((await run("asks", refused)).text).toContain("refused location for ");
+
+  const signIns = () => halves("asks", "location.href = '/auth-mine'", "location.href = '/auth-left'");
+  expect((await signIns()).isError).toBe(false);
+  await take("asks");
+  await tap("asks", "bottom");
+  await hush.waitFor("the sign-in the user leaves open", s => s.sheet?.kind === "signIn");
+  await give("asks");
+  expect((await titled("asks", "Unauthorized")).sheet).toBe(null);
+  expect((await run("asks", `await page.goto(${JSON.stringify(fixtures.url("/auth-theirs"))})`)).text)
+    .toContain(`page p1: Unauthorized\nurl: ${fixtures.url("/auth-theirs")}\n`);
+  expect((await hush.state()).sheet).toBe(null);
+  expect((await signIns()).isError).toBe(false);
+  await take("asks");
+  await tap("asks", "top");
+  await hush.waitFor("the site's sign-in", s => s.sheet?.kind === "signIn" && s.sheet.typing === 0);
+  await hush.type("s5-user");
+  await hush.key("tab");
+  await hush.type("s5-pass");
+  await hush.key("return");
+  await titled("asks", "Signed in");
+  await press("asks");
+  expect((await mcp.tool("task_end", { task: "asks" })).isError).toBe(false);
+});
+
+test("an upload, a download and a link on a page the user has work as in their own tab, and Claude's limits hold again after Hand back", async () => {
+  const pick = "const i = document.createElement('input'); i.type = 'file'; i.hidden = true; document.body.append(i); i.onchange = () => document.title = 'picked ' + i.files[0].name; i.click()";
+  const save = "const a = document.createElement('a'); a.href = window.URL.createObjectURL(new Blob(['mine\\n'], { type: 'text/plain' })); a.download = 'taken.txt'; a.click()";
+  const file = join(hush.dir, "upload.txt");
+  writeFileSync(file, "mine\n");
+  expect((await start("mine", "/hello")).isError).toBe(false);
+  expect((await halves("mine", pick, save)).isError).toBe(false);
+  await take("mine");
+  await hush.call("debug.openPanel", { paths: [file] });
+  await tap("mine", "top");
+  await titled("mine", "picked upload.txt");
+  const opens = (s: any) => s.savePanels.filter((p: any) => p.kind === "open").length;
+  const opened = opens(await hush.state());
+  await tap("mine", "bottom");
+  await hush.waitFor("the user's file", s => s.downloads.rows.some((r: any) => r.name === "taken.txt"));
+  expect(readFileSync(join(hush.dir, "Downloads", "taken.txt"), "utf8")).toBe("mine\n");
+  const theirs = join(hush.dir, "tasks", "mine", "downloads", "taken.txt");
+  expect(existsSync(theirs)).toBe(false);
+
+  await give("mine");
+  const again = await run("mine", `await page.click("#top"); await page.click("#bottom"); await page.waitForTimeout(500)`);
+  expect(again.text).toContain("a file chooser closed without a panel");
+  expect(opens(await hush.state())).toBe(opened);
+  expect(readFileSync(theirs, "utf8")).toBe("mine\n");
+
+  expect((await run("mine", `await page.goto(${JSON.stringify(fixtures.url("/oidc"))})`)).isError).toBe(false);
+  const blocked = refusals("mine");
+  await take("mine");
+  await tap("mine", "top");
+  await titled("mine", "Consent");
+  expect(refusals("mine")).toBe(blocked);
+  await give("mine");
+  const out =`await page.goto(${JSON.stringify(fixtures.url("/oidc"))}); await page.click("button >> nth=0"); await page.waitForTimeout(300)`;
+  await run("mine", out);
+  expect(refusals("mine")).toBe(blocked + 1);
+  expect(task(await hush.state(), "mine").pages[0].title).toBe("Oidc");
+  expect((await mcp.tool("task_end", { task: "mine" })).isError).toBe(false);
+});
+
+test("a dialog on a page a sign-in waits on, and on one Claude is done with, is the user's too", async () => {
+  expect((await start("signs", "/hello")).isError).toBe(false);
+  expect((await halves("signs", draft, "")).isError).toBe(false);
+  const call = mcp.tool("handoff", { task: "signs", message: signIn });
+  await hush.waitFor("the handoff", s => task(s, "signs").reason === "handoff");
+  await panel("signs").open();
+  await tap("signs", "top");
+  await asked("Delete the draft?");
+  await hush.key("return");
+  await titled("signs", "answer true");
+  await panel("signs").click(...center((await bar("signs")).done));
+  expect((await settled(call, "the handoff")).text).toStartWith("done: ");
+
+  await panel("signs").open();
+  expect((await mcp.tool("task_end", { task: "signs" })).isError).toBe(false);
+  await hush.waitFor("the page Claude is done with", s => task(s, "signs")?.state === "done");
+  await tap("signs", "top");
+  await asked("Delete the draft?");
+  await hush.key("escape");
+  await titled("signs", "answer false");
+  await panel("signs").click(...center((await bar("signs")).buttonFrame));
+  await hush.waitFor("the page closed", s => task(s, "signs") === undefined);
 });
 
 test("a waiting call goes with its agent, and fails when another session takes the task", async () => {

@@ -43,6 +43,13 @@ final class AgentPanel: NSPanel {
     override func performClose(_ sender: Any?) {}
 }
 
+// A page with no presenter answers its dialog No at once, so one on a page the user has waits here until they are on it.
+private final class WaitingDialogs: PageDialogPresenter {
+    func present(_ dialog: PageDialog, from page: HushPage, reply: @escaping (PageDialogAnswer) -> Void) {}
+    func dismissDialog(from page: HushPage) {}
+    func withdraw(from page: HushPage) {}
+}
+
 // A task's pages live in a panel that stays offscreen, so agent work never shows, takes focus or joins Cmd+`.
 @MainActor
 final class AgentWindow {
@@ -53,9 +60,12 @@ final class AgentWindow {
     private(set) var shown: HushPage?
     private weak var stage: PageStage?
     private weak var dialogs: PageDialogPresenter?
+    private let waiting = WaitingDialogs()
+    // The prompt of the window that last showed the task, so an ask on a page the user has waits for them to come back to it.
+    private weak var asker: PagePermissionPresenter?
     var onPagesChanged: (() -> Void)?
     var allow = AllowList([])
-    var handoffWaits: () -> Bool = { false }
+    var usersHave: () -> Bool = { false }
     private var letThrough: Set<String> = []
     var onBlocked: ((URL) -> Void)?
     var onLanded: ((URL) -> Void)?
@@ -106,9 +116,8 @@ final class AgentWindow {
                 if let next = self.pages.last {
                     self.shown = next
                     if self.isInCard { self.reveal(next) }
-                } else if self.isInCard {
-                    self.stage?.claudePagesEnded(self)
-                    self.stage = nil
+                } else {
+                    self.leaveCard()
                 }
             }
             // A lease only keeps pages drawing, so the last one's close ends it now rather than at the lease's end.
@@ -119,8 +128,24 @@ final class AgentWindow {
 
     var pages: [HushPage] { browser.pages }
     var isInCard: Bool { stage != nil }
-    // The agent's actions are refused while a handoff waits, so on the shown page the one acting is the user.
-    private var handoffOpen: Bool { isInCard && handoffWaits() }
+
+    // A task's pages ask whoever has them, so every change of hands and every move in or out of the card comes through here.
+    func settleHands() {
+        for page in pages { hand(page) }
+    }
+
+    private func hand(_ page: HushPage) {
+        let users = usersHave()
+        // Claude never gets a password box, so a sign-in the user left open is turned down as one that comes up on Claude's page.
+        if page.isUsers, !users { page.dropSignIns(.rejectProtectionSpace) }
+        page.isUsers = users
+        let answers: PageDialogPresenter? = !users ? dialogs : page === shown && isInCard ? stage?.claudeDialogs() : waiting
+        if page.dialogs !== answers { page.dialogs = answers }
+        let asks = users ? asker : nil
+        guard page.permissions !== asks else { return }
+        page.dropAsks()
+        page.permissions = asks
+    }
 
     @discardableResult
     func open(_ url: URL) -> HushPage {
@@ -138,14 +163,9 @@ final class AgentWindow {
     func lend(_ page: HushPage, to stage: PageStage) -> Bool {
         guard pages.contains(where: { $0 === page }) else { return false }
         self.stage = stage
-        // The new page comes in first, since a page that leaves the card takes the user's keyboard with it.
-        let old = shown
-        shown = page
-        stage.adoptClaudePage(page)
-        if let old, old !== page { hold(old) }
-        page.markVisible()
+        asker = stage.asker
+        bring(page, to: stage)
         lease(leased)
-        onShown?(page)
         onPagesChanged?()
         return true
     }
@@ -155,24 +175,40 @@ final class AgentWindow {
     func takeBack(wakeFor seconds: TimeInterval? = nil, quiet: Bool = false) {
         guard isInCard else { return }
         let page = shown
-        stage?.letGoClaudePage(self, quiet: quiet)
-        stage = nil
-        shown = nil
+        leaveCard(quiet: quiet)
+        // Leaving can be what a finished task waited for, and then it has closed by now.
+        guard !pages.isEmpty else { return }
         if let page { hold(page) }
         wake(for: seconds ?? 30)
         onPagesChanged?()
     }
 
+    // The task is out of the card before anyone hears of it, and its page's question goes before the tab takes the keyboard back.
+    private func leaveCard(quiet: Bool = false) {
+        guard let from = stage else { return }
+        stage = nil
+        shown = nil
+        settleHands()
+        from.letGoClaudePage(self, quiet: quiet)
+    }
+
     // The card shows another of the task's pages, so its view swaps into the card and the old one waits in its window.
     private func reveal(_ page: HushPage) {
         guard let stage else { return }
+        bring(page, to: stage)
+        onPagesChanged?()
+    }
+
+    private func bring(_ page: HushPage, to stage: PageStage) {
         let old = shown
         shown = page
+        onShown?(page)
+        // A question the old page asks leaves with it, so the keyboard it held is free for the new page.
+        settleHands()
+        // The new page comes in first, since a page that leaves the card takes the user's keyboard with it.
         stage.adoptClaudePage(page)
         if let old, old !== page { hold(old) }
         page.markVisible()
-        onShown?(page)
-        onPagesChanged?()
     }
 
     // Every page that leaves the card goes back to the task's hidden window, hidden.
@@ -241,18 +277,18 @@ final class AgentWindow {
     private func take(_ page: HushPage) {
         page.keepsPopupsInside = true
         profile.keepOutOfHistory(page)
-        page.dialogs = dialogs
-        page.allows = { [weak self] url in
+        hand(page)
+        page.allows = { [weak self, weak page] url in
             guard let self, !self.allow.allows(url) else { return true }
-            if self.handoffOpen {
-                if let host = url.host(), self.letThrough.insert(host).inserted { Log.line("a handoff let \(host) past the allow list") }
+            if page?.isUsers == true {
+                if let host = url.host(), self.letThrough.insert(host).inserted { Log.line("the user took a task's page past the allow list to \(host)") }
                 return true
             }
             self.onBlocked?(url)
             return false
         }
         page.downloadsFolder = downloads
-        page.savesForUser = { [weak self] in self?.handoffOpen ?? false }
+        page.savesForUser = { [weak page] in page?.isUsers ?? false }
         page.onChange = { [weak self] page in
             guard let self, let url = page.url else { return }
             self.onLanded?(url)
@@ -279,10 +315,7 @@ final class AgentWindow {
         rest?.cancel()
         rest = nil
         panel.claimsOrderedIn = false
-        if let stage {
-            stage.letGoClaudePage(self)
-            self.stage = nil
-        }
+        leaveCard()
         browser.closeAllPages()
         browser.close()
         panel.close()

@@ -69,9 +69,9 @@ extension BrowserWindow {
             guard let current = current, let index = spaces.list.firstIndex(where: { $0.id == current.space.id }), index > 0 else { return false }
             return item.action == #selector(moveSpaceLeft(_:)) ? index > 1 : index < spaces.list.count - 1
         case #selector(deleteSpace(_:)):
-            return cardDialog?.showing == nil && current.map { $0.space.id != spaces.general.id } ?? false
-        case #selector(newSpace(_:)): return cardDialog?.showing == nil && spaces.list.count < SpaceStore.limit
-        case #selector(editSpaceSites(_:)): return cardDialog?.showing == nil && current != nil
+            return openDialog?.showing == nil && current.map { $0.space.id != spaces.general.id } ?? false
+        case #selector(newSpace(_:)): return openDialog?.showing == nil && spaces.list.count < SpaceStore.limit
+        case #selector(editSpaceSites(_:)): return openDialog?.showing == nil && current != nil
         case #selector(nextSpace(_:)): return space(by: 1) != nil
         case #selector(previousSpace(_:)): return space(by: -1) != nil
         case #selector(expandPeek(_:)):

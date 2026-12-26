@@ -207,7 +207,7 @@ export const definitions = [
       "and the snapshot lines that changed, cut to 4,000 characters when the code returns a value, plus events like new tabs and console errors. A tab the page opens becomes the current page. A dialog (alert, confirm, prompt, " +
       "beforeunload) that your own page.on('dialog') doesn't answer pauses the result: answer it with the dialog tool, " +
       "which returns the code's result. Upload with locator.setInputFiles(path) from ~/Downloads, ~/Desktop, ~/Documents " +
-      "or a task's folder. A file chooser never opens a panel. Downloads save in the task's downloads folder, and a lent tab's in ~/Downloads, and come back " +
+      "or a task's folder. A click of yours on an upload button opens no panel. Downloads save in the task's downloads folder, and a lent tab's in ~/Downloads, and come back " +
       "as a download event with the path. Playwright's own download event never fires, so don't wait for it. A password " +
       "field reads (hidden password) once it holds a value, and Hush keeps saved and typed passwords out of every result, " +
       "so never read one. A saved password event means Hush filled a sign-in for you, so press its sign-in button. " +

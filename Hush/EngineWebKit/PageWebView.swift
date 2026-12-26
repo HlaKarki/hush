@@ -92,7 +92,9 @@ final class PageWebView: WKWebView, HoldsOffFocus {
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         handed = event
-        return super.performKeyEquivalent(with: event)
+        let taken = super.performKeyEquivalent(with: event)
+        if taken { tookInput(byAgent: false) }
+        return taken
     }
 
     var historySwipe = HistorySwipe()

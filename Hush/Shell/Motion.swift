@@ -451,14 +451,24 @@ enum Motion {
             (clip.superview as? NSScrollView)?.reflectScrolledClipView(clip)
             return done()
         }
+        var landed = false
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.645, 0.045, 0.355, 1)
             clip.animator().setBoundsOrigin(point)
         } completionHandler: {
             MainActor.assumeIsolated {
+                landed = true
                 (clip.superview as? NSScrollView)?.reflectScrolledClipView(clip)
                 done()
+            }
+        }
+        // AppKit scrolls on the screen's frames and none come with the display asleep, so an instant scroll takes over once the time is up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.1) {
+            guard !landed else { return }
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                clip.animator().setBoundsOrigin(point)
             }
         }
     }

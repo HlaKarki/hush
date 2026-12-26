@@ -550,9 +550,9 @@ final class AgentHost {
     // A step planned before the user had the page would run on a changed one, so the agent hears of the hand back first.
     private func act(_ task: LiveTask, client: Int, call: String) async throws -> JSON {
         try checkHolder(task, client)
-        let wasIdle = task.calls.isEmpty
+        let was = task.atWork
         task.calls.insert(RunningCall(client: client, id: call))
-        if wasIdle { onChange?() }
+        if task.atWork != was { onChange?() }
         if task.paused != nil {
             return try await task.inbox.waitForHandBack(client: client, call: call) { waitingChanged(task) }
         }
@@ -565,8 +565,9 @@ final class AgentHost {
     private func endCalls(_ task: LiveTask, where ended: (RunningCall) -> Bool) {
         let left = task.calls.filter { !ended($0) }
         guard left.count < task.calls.count else { return }
+        let was = task.atWork
         task.calls = left
-        if left.isEmpty { onChange?() }
+        if task.atWork != was { onChange?() }
     }
 
     // The agent moves to the page the user had. With none to name, it stays on its own.

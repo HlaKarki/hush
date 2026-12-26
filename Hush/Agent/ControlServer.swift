@@ -15,6 +15,7 @@ final class ControlServer: @unchecked Sendable {
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
     private var connections: [Int32: Connection] = [:]
+    private let beforeReply: () -> Void
     private let napAfter: TimeInterval
     private var activity: (any NSObjectProtocol)?
     private var holds = 0
@@ -27,9 +28,10 @@ final class ControlServer: @unchecked Sendable {
 
     var nap: (held: Bool, holds: Int) { queue.sync { (activity != nil, holds) } }
 
-    init(path: String, napAfter: TimeInterval, handler: @escaping Handler, clientClosed: @escaping Closed) {
+    init(path: String, napAfter: TimeInterval, beforeReply: @escaping () -> Void, handler: @escaping Handler, clientClosed: @escaping Closed) {
         self.path = path
         self.napAfter = napAfter
+        self.beforeReply = beforeReply
         self.handler = handler
         self.clientClosed = clientClosed
     }
@@ -82,7 +84,8 @@ final class ControlServer: @unchecked Sendable {
         let client = nextClient
         nextClient += 1
         let closed = clientClosed
-        let connection = Connection(fd: fd, client: client, queue: queue, handler: handler, onAgent: { [weak self] in self?.holdNap() }) { [weak self] fd in
+        let connection = Connection(fd: fd, client: client, queue: queue, handler: handler, beforeReply: beforeReply,
+                                    onAgent: { [weak self] in self?.holdNap() }) { [weak self] fd in
             self?.connections[fd] = nil
             Task { @MainActor in closed(client) }
         }
@@ -96,6 +99,7 @@ private final class Connection: @unchecked Sendable {
     let client: Int
     private let queue: DispatchQueue
     private let handler: ControlServer.Handler
+    private let beforeReply: () -> Void
     private let onAgent: () -> Void
     private let onClose: (Int32) -> Void
     private var source: DispatchSourceRead?
@@ -104,12 +108,13 @@ private final class Connection: @unchecked Sendable {
     private var closed = false
     private lazy var outbox = Outbox(fd: fd, queue: queue) { [weak self] in self?.close() }
 
-    init(fd: Int32, client: Int, queue: DispatchQueue, handler: @escaping ControlServer.Handler, onAgent: @escaping () -> Void,
-         onClose: @escaping (Int32) -> Void) {
+    init(fd: Int32, client: Int, queue: DispatchQueue, handler: @escaping ControlServer.Handler, beforeReply: @escaping () -> Void,
+         onAgent: @escaping () -> Void, onClose: @escaping (Int32) -> Void) {
         self.fd = fd
         self.client = client
         self.queue = queue
         self.handler = handler
+        self.beforeReply = beforeReply
         self.onAgent = onAgent
         self.onClose = onClose
     }
@@ -141,7 +146,10 @@ private final class Connection: @unchecked Sendable {
                 let client = client
                 Task { @MainActor [weak self] in
                     let response = await handler(request, client)
-                    self?.queue.async { self?.write(response.encoded()) }
+                    self?.queue.async {
+                        self?.beforeReply()
+                        self?.write(response.encoded())
+                    }
                 }
             case .rejected(let response):
                 write(response.encoded())

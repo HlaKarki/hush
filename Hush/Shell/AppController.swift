@@ -48,6 +48,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         var arcHistoryHold: TimeInterval = 0
         // A debugging client that attaches to every page waits forever on one with no renderer, so the harness keeps restored tabs awake.
         var restoredAwake = false
+        // The bench times Hush as the user runs it, so its instances skip the waits a test's reply adds.
+        var bench = false
         // hush-update reopens Hush the way it was, so a Hush that was behind or hidden opens without taking the front.
         var afterUpdate: UpdatePolicy.Relaunch?
     }
@@ -506,12 +508,11 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func startControl() {
-        let server = ControlServer(path: supportDir.appending(path: "control.sock").path, napAfter: options.napAfter, handler: { [weak self] request, client in
+        // A scenario reads hush.log right after a reply, so a test's reply waits for the lines before it, off the main thread.
+        let beforeReply = testing && !options.bench ? Log.finish : {}
+        let server = ControlServer(path: supportDir.appending(path: "control.sock").path, napAfter: options.napAfter, beforeReply: beforeReply, handler: { [weak self] request, client in
             guard let self else { return .failed(id: request.id, ControlFailure("quitting", "Hush is quitting")) }
-            let reply = await self.handleControl(request, client: client)
-            // A scenario reads hush.log right after a reply, so a test's reply waits for the lines before it.
-            if self.testing { await Log.written() }
-            return reply
+            return await self.handleControl(request, client: client)
         }, clientClosed: { [weak self] client in self?.agents.clientClosed(client) })
         agents.push = { [weak server] data, client in server?.push(data, to: client) }
         do {

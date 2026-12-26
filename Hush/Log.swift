@@ -40,8 +40,4 @@ enum Log {
 
     // An exit drops the lines still in the queue, so call this before one.
     static func finish() { queue.sync {} }
-
-    static func written() async {
-        await withCheckedContinuation { done in queue.async { done.resume() } }
-    }
 }

@@ -150,9 +150,12 @@ async function finish(hush: Hush) {
   hush.dropProfile();
 }
 
+const launch = (name: string, opts: { cdp?: boolean; dir?: string; args?: string[] }) =>
+  Hush.launch(name, { ...opts, args: ["--hush-bench", ...(opts.args ?? [])] });
+
 // The harness has no global cleanup, so a measurement that throws still quits its instance.
-async function withHush<T>(name: string, opts: { cdp?: boolean; args: string[] }, measure: (hush: Hush) => Promise<T>) {
-  const hush = await Hush.launch(name, opts);
+async function withHush<T>(name: string, opts: { cdp?: boolean; args?: string[] }, measure: (hush: Hush) => Promise<T>) {
+  const hush = await launch(name, opts);
   let result: T;
   try {
     result = await measure(hush);
@@ -406,7 +409,7 @@ const openTabs = (state: any, space: string): { id: string; title: string; loade
 // The launch that fills the profile: the extension in each of the three profiles
 // and a page for every open tab of the shown Space, so the next launch restores what a launch of the user's Hush does.
 async function prepare(dir: string) {
-  const hush = await Hush.launch("b8-prepare", { dir });
+  const hush = await launch("b8-prepare", { dir });
   try {
     await hush.waitFor("the shown Space's page", s => s.space === shownSpace && s.page?.title === "Shaped 3" && !s.page.loading, 30_000);
     let id = "";
@@ -454,7 +457,7 @@ const frameAfter = async (what: string, act: () => Promise<unknown>) => {
 };
 
 async function shapedIdle(dir: string) {
-  const hush = await Hush.launch("b8-idle", { cdp: false, dir, args: ["--hush-sleep-after", "60"] });
+  const hush = await launch("b8-idle", { cdp: false, dir, args: ["--hush-sleep-after", "60"] });
   try {
     await hush.waitFor("the restored page", s => s.space === shownSpace && /^Shaped/.test(s.page?.title ?? "") && !s.page.loading, 30_000);
     await Bun.sleep(settleMs);
@@ -542,7 +545,7 @@ async function shapedStarts(dir: string) {
   for (let i = 0; i < 5; i++) {
     const painted = new Promise<number>(resolve => (paintSeen = resolve));
     const t0 = Date.now();
-    const hush = await Hush.launch("b8-start", { cdp: false, dir });
+    const hush = await launch("b8-start", { cdp: false, dir });
     const at = await Promise.race([painted, Bun.sleep(20_000).then(() => NaN)]);
     paintSeen = null;
     const quit = await hush.quit();

@@ -38,6 +38,7 @@ while let arg = rest.next() {
     case "--hush-quit-watch": options.quitWatch = rest.next().flatMap(TimeInterval.init) ?? options.quitWatch
     case "--hush-close-gap": options.closeGap = rest.next().flatMap(TimeInterval.init) ?? options.closeGap
     case "--hush-arc-history-hold": options.arcHistoryHold = rest.next().flatMap(TimeInterval.init) ?? options.arcHistoryHold
+    case "--hush-bench": options.bench = true
     default: options.engineArgs.append(arg)
     }
 }

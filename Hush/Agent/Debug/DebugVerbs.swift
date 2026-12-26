@@ -565,7 +565,7 @@ extension AppController {
             default:
                 throw ControlFailure("unknown_verb", "no verb \(request.verb)\(testing ? "" : " outside test mode")")
             }
-            if ["debug.key", "debug.type", "debug.click", "debug.drag", "debug.swipe"].contains(request.verb) { await FakeInput.passEvent() }
+            if !options.bench, ["debug.key", "debug.type", "debug.click", "debug.drag", "debug.swipe"].contains(request.verb) { await FakeInput.passEvent() }
             return .ok(id: request.id, result: result)
         } catch let failure as ControlFailure {
             return .failed(id: request.id, failure)

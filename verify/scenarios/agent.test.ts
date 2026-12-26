@@ -524,15 +524,15 @@ const lacks = async (call: Promise<{ text: string; isError: boolean }>, reason: 
 const noCDP = "not_on_webkit: this Hush runs its pages on WebKit, which has no CDP, so do it in execute with page.evaluate or a locator, and to see the network, watch loads with";
 
 test("events reach the task's pages, and raw CDP is refused", async () => {
-  await mcp.tool("execute", { task: "form", code: `await page.evaluate(() => setTimeout(() => console.error("late trouble"), 50))` });
-  // A hidden task page runs its timers late, about 250 ms for this 50 ms one, so the check waits for the line.
-  let text = "";
+  const code = `await page.evaluate(() => setTimeout(() => console.error("late trouble"), 50))`;
+  // A hidden task page runs its timers late, so the line comes with a later reply, and on a busy Mac with this one.
+  let { text } = await mcp.tool("execute", { task: "form", code });
   const end = performance.now() + 5000;
   while (!text.includes("late trouble") && performance.now() < end) {
     await Bun.sleep(100);
     text = (await mcp.tool("events", { task: "form" })).text;
   }
-  expect(text).toBe("events:\n  p4 console error: late trouble");
+  expect(text).toContain("events:\n  p4 console error: late trouble");
   await lacks(mcp.tool("execute", { task: "form", code: `return await cdp("Runtime.evaluate", { expression: "1" })` }), noCDP);
 });
 

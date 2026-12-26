@@ -565,8 +565,8 @@ export class WebKitSession implements Wire {
     try {
       reply = await this.ask("task.approve", withRun({ name: this.name, summary }), waitS, call);
     } catch (error) {
-      // The ask stays on the user's screen after a cancel or a wait that ran out, so its outline stays too.
-      if (!(error instanceof Cancelled || (error instanceof ControlError && error.code === "approval_pending"))) await this.unstage();
+      // An ask stays on the user's screen after a cancel, a wait that ran out or a newer ask, so the outline stays too.
+      if (!(error instanceof Cancelled || (error instanceof ControlError && ["approval_pending", "ask_replaced"].includes(error.code)))) await this.unstage();
       // The user can take the page between the act and the ask, so this waits for the hand back like the act would.
       if (error instanceof ControlError && error.code === "paused" && !this.started.lent) await this.act(call, entry);
       if (error instanceof ControlError && (error.code === "paused" || error.code === "approval_lost")) {

@@ -601,6 +601,9 @@ final class AgentHost {
         // The agent staged the control in a page the user may be using right now, so the user's hold comes first.
         if ask.kind == .approval, task.ask == nil, task.paused != nil { throw pausedFailure(task) }
         if task.ask != ask {
+            if let old = task.ask, old.text != ask.text {
+                task.inbox.takeWaiters().finish(.failure(ControlFailure("ask_replaced", "a newer \(ask.kind.rawValue) \"\(ask.text)\" took this one's place on task \(name), and nobody answered \"\(old.text)\"")))
+            }
             task.inbox.forgetMissed()
             if task.paused == nil { task.had = task.window.isInCard ? task.window.shown : nil }
             task.paused = ask.kind.rawValue

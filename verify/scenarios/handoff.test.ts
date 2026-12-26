@@ -832,8 +832,13 @@ test("Hand back with no call waiting says so, and the next step hears once that 
 
 test("a call made during a handoff waits for Done too, with no second notification and no toast", async () => {
   await hush.waitFor("the last toast gone", s => !s.toast?.shown);
+  // A newer ask takes the older one's place, and the older call never takes the newer one's answer as its own.
+  const older = mcp.tool("handoff", { task: "form", message: duo });
+  await hush.waitFor("the older handoff", s => task(s, "form").handoff === duo);
   const handoff = mcp.tool("handoff", { task: "form", message: signIn });
-  await hush.waitFor("the handoff", s => task(s, "form").reason === "handoff");
+  expect((await settled(older, "the replaced handoff")).text)
+    .toStartWith(`ask_replaced: a newer handoff "${signIn}" took this one's place on task form, and nobody answered "${duo}"`);
+  await hush.waitFor("the handoff", s => task(s, "form").handoff === signIn);
   const step = run("form", mark);
   await Bun.sleep(500);
   const waiting = await hush.state();

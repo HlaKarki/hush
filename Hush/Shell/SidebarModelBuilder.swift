@@ -62,8 +62,8 @@ final class SidebarModelBuilder {
         let lend = host.agents.lends.lend(forTab: tab.id)
         let title = rowTitles.title(of: tab)
         return SidebarRow(id: tab.id, title: title, icon: icon, loaded: page != nil,
-                          lent: lend?.name, acts: lend?.mode == .actions, drives: lend?.drive.shows == true,
-                          doing: lend?.drive.shows == true ? lend?.doing : nil, audio: page?.audio,
+                          lent: lend?.name, acts: lend?.mode == .actions, drives: lend?.drive.glows == true,
+                          waits: lend?.waits, handTitle: lend?.drive.handTitle, doing: lend?.doing, audio: page?.audio,
                           away: pinned && list?.isAway(tab) == true, tip: title == tab.label ? nil : tab.label, home: home)
     }
 

@@ -64,7 +64,7 @@ test("Cmd+Shift+L lends the tab read-only, and the lend keeps it awake while it'
   expect({ network: before.network, occlusion: before.occlusion }).toEqual({ network: false, occlusion: true });
   await hush.key("l", "cmd", "shift");
   const lent = await hush.waitFor("the lend", s => s.lends.length === 1);
-  expect(lent.lends).toEqual([{ name: "lent-1", space: "general", tab: lendTab(lent).id, page: true, mode: "read", driver: null, drive: "reading", doing: null }]);
+  expect(lent.lends).toEqual([{ name: "lent-1", space: "general", tab: lendTab(lent).id, page: true, mode: "read", driver: null, drive: "reading", waiting: false, doing: null }]);
   expect(lendTab(lent).lent).toBe("read");
   expect(lendRow(lent)).toMatchObject({ lent: "Claude can read", lentTip: "Lent to Claude as lent-1" });
   expect(lent.toast).toMatchObject({ shown: true, text: "Lent to Claude as lent-1, read-only", action: null, button: null });

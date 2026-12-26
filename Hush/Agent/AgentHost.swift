@@ -122,6 +122,23 @@ final class AgentHost {
         let kind: Kind
         let text: String
         var frame: String? = nil
+
+        // A step held behind the ask hears these words, so it knows why the page may have changed.
+        func did(yes: Bool) -> String {
+            switch (kind, yes) {
+            case (.handoff, true): "the user pressed Done on the handoff \"\(text)\""
+            case (.handoff, false): "the user pressed Cancel on the handoff \"\(text)\""
+            case (.approval, true): "the user clicked the outlined control to approve \"\(text)\""
+            case (.approval, false): "the user pressed Reject on \"\(text)\""
+            }
+        }
+
+        var lost: String {
+            switch kind {
+            case .handoff: "the page for the handoff \"\(text)\" closed before the user finished"
+            case .approval: "the outlined control for \"\(text)\" left its page before the user answered"
+            }
+        }
     }
 
     init(root: URL, engine: HushEngine, spaces: Spaces, sites: SiteLog, unclaimedAfter: TimeInterval) {
@@ -588,6 +605,7 @@ final class AgentHost {
             if task.overdue, !task.window.isInCard, live[task.record.name] === task { letSleep(task) }
         }
         for task in done.values where !task.kept && !task.window.isInCard { closeDone(task.record.name) }
+        lends.userMoved()
     }
 
     // A call nobody reads must not hold the strip orange or swallow the user's answer.
@@ -656,9 +674,7 @@ final class AgentHost {
         let (event, failure) = kind == .approval ? ("approval_lost", Self.lost) : ("handoff_lost", Self.pageLost)
         let waiters = task.inbox.takeWaiters()
         task.ask = nil
-        task.did = kind == .approval
-            ? "the outlined control for \"\(ask.text)\" left its page before the user answered"
-            : "the page for the handoff \"\(ask.text)\" closed before the user finished"
+        task.did = ask.lost
         task.handedBack = waiters.isEmpty
         if waiters.isEmpty { report(task, ["type": JSON(event)]) } else { log(task.record.name, ["event": JSON(event)]) }
         onAsk?(task.record.name, spaceName(task), nil)
@@ -693,12 +709,7 @@ final class AgentHost {
         case (.approval, true): "approved"
         case (.approval, false): "rejected"
         }
-        task.did = switch (ask.kind, yes) {
-        case (.handoff, true): "the user pressed Done on the handoff \"\(ask.text)\""
-        case (.handoff, false): "the user pressed Cancel on the handoff \"\(ask.text)\""
-        case (.approval, true): "the user clicked the outlined control to approve \"\(ask.text)\""
-        case (.approval, false): "the user pressed Reject on \"\(ask.text)\""
-        }
+        task.did = ask.did(yes: yes)
         let event = "\(ask.kind.rawValue)_\(yes ? "done" : word)"
         let reply: JSON = ["answer": JSON(word), "url": JSON(url)]
         if waiters.isEmpty { task.inbox.miss(ask.kind.rawValue, ask.text, event: event, reply: reply) }

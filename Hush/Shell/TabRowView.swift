@@ -81,9 +81,20 @@ enum TabBadge {
         return (symbol(audio == .muted ? "speaker.slash.fill" : "speaker.wave.2.fill", label, small: small), label)
     }
 
-    static func lent(_ name: String?, acts: Bool, small: Bool) -> (image: NSImage?, tip: String?) {
-        guard let name else { return (nil, nil) }
-        return (symbol(acts ? "hand.point.up.left" : "eye", acts ? "Claude can act" : "Claude can read", small: small), "Lent to Claude as \(name)")
+    static func lent(_ name: String?, acts: Bool, waits: String?, small: Bool) -> (image: NSImage?, tip: String?, tint: NSColor) {
+        guard let name else { return (nil, nil, .secondaryLabelColor) }
+        if let waits { return (waitingDot(waits), waits, .systemOrange) }
+        return (symbol(acts ? "hand.point.up.left" : "eye", acts ? "Claude can act" : "Claude can read", small: small),
+                "Lent to Claude as \(name)", .secondaryLabelColor)
+    }
+
+    // As big as the dot on a row of Claude's own.
+    private static func waitingDot(_ label: String) -> NSImage? {
+        if let dot = cache[label] { return dot }
+        let dot = NSImage(systemSymbolName: "circle.fill", accessibilityDescription: label)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 7, weight: .regular))
+        cache[label] = dot
+        return dot
     }
 }
 
@@ -187,7 +198,8 @@ final class TabRowView: NSView, NSTextFieldDelegate {
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     // Said instead of the title, for a row whose mark says more than the title does.
     var spoken: String?
-    override func accessibilityLabel() -> String? { spoken ?? label.stringValue }
+    private var waits: String?
+    override func accessibilityLabel() -> String? { spoken ?? [label.stringValue, waits].compactMap(\.self).joined(separator: ", ") }
     override func isAccessibilitySelected() -> Bool { selected || picked }
     override func accessibilityPerformPress() -> Bool { onPress?() ?? false }
 
@@ -282,13 +294,15 @@ final class TabRowView: NSView, NSTextFieldDelegate {
         needsLayout = true
     }
 
-    func setLent(_ name: String?, acts: Bool) {
-        let key = name.map { "\(acts) \($0)" }
+    func setLent(_ name: String?, acts: Bool, waits: String?) {
+        let key = name.map { "\(acts) \(waits ?? "") \($0)" }
         guard key != lentKey else { return }
         lentKey = key
-        let badge = TabBadge.lent(name, acts: acts, small: false)
+        self.waits = waits
+        let badge = TabBadge.lent(name, acts: acts, waits: waits, small: false)
         lentBadge.image = badge.image
         lentBadge.toolTip = badge.tip
+        lentBadge.contentTintColor = badge.tint
         guard lentBadge.isHidden != (name == nil) else { return }
         lentBadge.isHidden = name == nil
         needsLayout = true

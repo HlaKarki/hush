@@ -426,6 +426,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         agents.lends.onChange = { [weak self] in
             self?.main.refreshSidebar()
+            self?.main.refreshPanel()
+            self?.main.refreshAskButton()
             self?.main.refreshDrives()
             self?.showStoreOffer()
         }
@@ -458,6 +460,15 @@ final class AppController: NSObject, NSApplicationDelegate {
                 notifier.withdraw(run: run)
             }
         }
+        agents.lends.onWaiting = { [weak self] lend in
+            guard let self, let run = lend.driver else { return }
+            notifier.post(waiting: run, question: runs.run(run)?.shownTitle ?? lend.space)
+        }
+        agents.lends.userSees = { [weak self] page in
+            self?.windows.contains { browser in
+                browser.claudeTask == nil && browser.shownPanes.contains { $0 === page } && Self.isFront(browser.window)
+            } ?? false
+        }
         agents.onAsk = { [weak self] task, space, ask in
             guard let self else { return }
             if let ask { notifier.post(task: task, space: space, ask: ask) } else { notifier.withdraw(task: task) }
@@ -466,12 +477,13 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         agents.onWaiting = { [weak self] task, space in self?.notifier.post(waiting: task, space: space) }
         agents.userSees = { [weak self] name in
-            self?.windows.contains { browser in
-                guard browser.claudeTask == name, let window = browser.window else { return false }
-                return window.isKeyWindow || window.attachedSheet?.isKeyWindow == true
-            } ?? false
+            self?.windows.contains { $0.claudeTask == name && Self.isFront($0.window) } ?? false
         }
         agents.onToast = { [weak self] text in self?.main.toast?.show(text, .note) }
+    }
+
+    private static func isFront(_ window: NSWindow?) -> Bool {
+        window?.isKeyWindow == true || window?.attachedSheet?.isKeyWindow == true
     }
 
     private func wireNotes() {

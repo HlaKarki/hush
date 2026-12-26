@@ -2,8 +2,19 @@ import AppKit
 import HushCore
 
 extension BrowserWindow {
-    // A Little window in front acts first, then Claude's page, then the user's tab.
-    func inWindow(_ what: String, _ act: (HushPage) -> Void) -> Bool { app.inLittle(act) || inClaudeCard(what, act) }
+    // A Little window in front acts first, then Claude's page, then a tab Claude works in, then the user's tab.
+    func inWindow(_ what: String, _ act: (HushPage) -> Void) -> Bool { app.inLittle(act) || inClaudeCard(what, act) || inDrivenTab(what) }
+
+    func inDrivenTab(_ what: String) -> Bool {
+        guard let lend = page.flatMap({ agents.lends.lend(for: $0) }), lend.drive == .driving else { return false }
+        driveHint(lend.name, what)
+        return true
+    }
+
+    func driveHint(_ name: String, _ what: String) {
+        guard stage?.driveViews.first(where: { $0.lend == name })?.view.pill.hint(what) == true else { return }
+        Log.line("claude page: \(what) held back, since Claude has \(name)")
+    }
 
     // Reload, Back and Forward would change the page under Claude, so they work once the user has taken it over, like a click.
     func inClaudeCard(_ what: String, _ act: (HushPage) -> Void) -> Bool {

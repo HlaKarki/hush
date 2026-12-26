@@ -16,9 +16,9 @@ import { center, row } from "../lib/sidebar";
 // takes the whole chat over to it. The list puts running chats first, newest first, and its Clear drops the finished
 // ones. The header shows the row's state with Copy, Stop, New Chat and close, and a follow-up resumes the session on that
 // tab, its answer showing as claude writes it, with the panel following the end only while the user reads there.
-// A chat acts in the tab it was asked from: a ring and a pill show from its first act, the user's click on the outlined control
-// is the OK, the user's click in the page takes the tab back for the rest of the turn, and the pill's Stop stops the chat.
-// A fake claude stands in.
+// A chat acts in the tab it was asked from: a glow and a pill show from its first act, the user's click on the outlined control
+// is the OK, and any other click or key of theirs waits for the pill's Take over. The chat's next step then waits for Hand back,
+// and the pill's Stop stops the chat. A fake claude stands in.
 const fixtures = serveFixtures();
 const fake = join(repo, "verify/.build/fake-claude");
 mkdirSync(join(repo, "verify/.build"), { recursive: true });
@@ -689,7 +689,7 @@ test("a click on the Ask row starts a job whose task folds into its row, its han
   await hush.click(...center(agent(s, "ask:2").frame));
   s = await hush.waitFor("t1's page beside its chat", s => s.tasks.find((t: any) => t.name === "t1")?.shownInCard === true
     && s.answerCard.historyMenu === null);
-  expect(s.answerCard).toMatchObject({ run: "ask:2", canSend: false, placeholder: "Claude is waiting for you", text: "" });
+  expect(s.answerCard).toMatchObject({ run: "ask:2", canSend: false, placeholder: "Claude is working", text: "" });
 
   const { pid } = launched(2);
   await hush.chatMenu("ask:2", "Stop");
@@ -1015,7 +1015,7 @@ test("the card's Stop ends a running job and leaves the card open for a follow-u
   await closePanel();
 });
 
-test("a chat acts in the tab the user asked from behind a glow and a pill, the user's click on the outlined control is the OK, a key or a click in the page takes the tab back, a follow-up acts again until the pill's Stop, and a stop while an OK waits leaves no outline", async () => {
+test("a chat acts in the tab the user asked from behind a glow and a pill, the user's own click, key, paste and reload there change nothing until Take over, their click on the outlined control is the OK, the chat's next step waits for Hand back, a follow-up acts again until the pill's Stop, and a stop while an OK waits leaves no outline", async () => {
   await hush.newTab(fixtures.url("/todo"));
   let s = await hush.waitFor("the to-do tab", s => s.page?.title === "To do" && !s.page.loading);
   await hush.key("e", "cmd");
@@ -1039,12 +1039,13 @@ test("a chat acts in the tab the user asked from behind a glow and a pill, the u
   const lend = s.lends[0].name;
   const tab = s.lends[0].tab;
   const dir = join(hush.dir, "ask", chat.split(":")[1]);
-  expect(s.lends).toEqual([{ name: lend, space: "general", tab, page: true, mode: "read", driver: chat, drive: "driving",
+  expect(s.lends).toEqual([{ name: lend, space: "general", tab, page: true, mode: "read", driver: chat, drive: "driving", waiting: false,
                              doing: "Adding milk to the list" }]);
   // The glow covers the page and the pill sits at its bottom center.
   const page = s.drives[0].frame;
-  expect(s.drives[0]).toMatchObject({ lend, frame: s.panes[0].frame, edge: "#D97757", title: "Claude is working in this tab",
-    detail: "Click or type in the page to take it back", button: { title: "Stop" } });
+  expect(s.drives[0]).toMatchObject({ lend, frame: s.panes[0].frame, edge: "#D97757", glows: true, title: "Claude is working in this tab",
+    detail: "Take over to click or type", hint: false, button: { title: "Take over", lit: false }, stop: { title: "Stop" } });
+  expect(s.tips).toContainEqual(["Take over", "Take over ⇧⌘L"]);
   expect(Math.abs(s.drives[0].pill.x + s.drives[0].pill.w / 2 - (page.x + page.w / 2))).toBeLessThanOrEqual(1);
   expect(s.drives[0].pill.y + s.drives[0].pill.h).toBe(page.y + page.h - 16);
   expect(s.motion.filter((m: any) => m.view === "drive")).toEqual([{ view: "drive", kind: "enter", duration: 0.18, scale: 0.95, reduced: false }]);
@@ -1066,43 +1067,92 @@ test("a chat acts in the tab the user asked from behind a glow and a pill, the u
   expect((await hush.state()).drives[0].glowDraws).toBe(drawn);
   await hush.call("debug.windowSize", { width: size.w, height: size.h });
   await hush.waitFor("the page back", s => s.drives[0]?.frame.w === page.w);
-  // A Cmd shortcut and a click in the sidebar are the user's own, and neither takes the tab back.
+  // Find and a click in the sidebar are about the user's own window, so they still work.
   await hush.key("f", "cmd");
   await hush.waitFor("the find bar", s => s.find?.shown);
   await hush.key("escape");
   await hush.click(...center(row(await hush.state(), tab).frame));
   s = await hush.state();
   expect(s.lends[0].drive).toBe("driving");
+  // The page hears only the user's scroll. Their click, key, paste and reload each say how to take the tab over.
+  const heard = async () => (await hush.call("debug.eval", { js: "return window.heard" }) as any).value as string[] | null;
+  await hush.call("debug.eval", { js: `window.heard = [];
+    for (const kind of ["mousedown", "keydown", "paste", "wheel"]) addEventListener(kind, event => { window.heard.push(event.type); }, true);
+    return 1` });
+  const pill = s.drives[0].pill;
+  await hush.click(page.x + page.w / 2, page.y + page.h * 0.3);
+  s = await hush.waitFor("the hint on the pill", s => s.drives[0]?.hint === true);
+  expect(s.drives[0]).toMatchObject({ title: "Claude has this tab", detail: "Take over to click or type", pill,
+    button: { title: "Take over", lit: true }, said: "Claude has this tab. Take over to click or type." });
+  await hush.capture("ask-driving-hint");
+  await hush.type("x");
+  await hush.key("v", "cmd");
+  await hush.key("r", "cmd");
+  await hush.wheel(page.x + page.w / 2, page.y + page.h * 0.3, 0, { dy: -10, count: 3 });
+  const scrolled = performance.now() + 5000;
+  while ((await heard())?.length === 0 && performance.now() < scrolled) await Bun.sleep(50);
+  expect([...new Set(await heard())]).toEqual(["wheel"]);
+  s = await hush.waitFor("the pill's own words back", s => s.drives[0]?.hint === false, 8000);
+  expect(s.drives[0]).toMatchObject({ title: "Claude is working in this tab", pill, button: { title: "Take over", lit: false } });
+  expect(s.lends[0].drive).toBe("driving");
 
-  // Claude asks before the send: the pill names it, Reject takes Stop's place, and a click beside the control changes nothing.
+  // Claude asks before the send: the pill names it with Reject alone, and a click beside the control changes nothing.
   writeFileSync(join(dir, "go"), "");
   s = await hush.waitFor("Claude asking the user's OK", s => s.lends[0]?.drive === "asking" && s.drives[0]?.button.title === "Reject");
-  expect(s.drives[0]).toMatchObject({ title: "Send the list", detail: "Click the outlined control in the page to do it." });
+  expect(s.drives[0]).toMatchObject({ title: "Send the list", detail: "Click the outlined control in the page to do it.", glows: true, stop: null });
   expect(s.notifications).toEqual([{ run: chat, title: "Claude wants your OK", subtitle: "drive", body: "Send the list" }]);
+  expect((row(s, tab) as any).lent).toBe("Claude wants your OK");
+  expect(s.toolbar.ask.dot).toBe("orange");
   await hush.capture("ask-driving-ok");
   await hush.click(page.x + page.w / 2, page.y + page.h * 0.3);
   expect((await hush.state()).lends[0].drive).toBe("asking");
   await hush.click(page.x + page.w / 2, page.y + page.h * 0.75);
   s = await hush.waitFor("the user's OK sent the list", s => s.page?.title === "Sent: milk" && s.lends[0]?.drive === "driving"
-    && s.drives[0]?.button.title === "Stop" && existsSync(join(dir, "approve.json")));
+    && s.drives[0]?.button.title === "Take over" && existsSync(join(dir, "approve.json")));
   expect(JSON.parse(readFileSync(join(dir, "approve.json"), "utf8"))).toStartWith("approved");
   expect(s.notifications).toEqual([]);
   s = await hush.waitFor("the user's OK in the chat", s => run(s, chat)?.live === "You approved");
 
-  // The user's typed key in the page takes the tab back: the ring and pill go, a toast says so, and Claude's next act refuses.
-  await hush.call("debug.motion", { clear: true });
-  await hush.type("x");
-  s = await hush.waitFor("the tab taken back", s => s.lends[0]?.drive === "taken" && s.drives.length === 0 && s.toast.shown);
-  expect(s.toast.text).toBe("Claude stopped working in this tab");
-  expect(s.motion.filter((m: any) => m.view === "drive")).toEqual([{ view: "drive", kind: "exit", duration: 0.15, scale: null, reduced: false }]);
+  // The user takes the tab over from the pill: the glow goes, the pill stays where it was, and the page has their keys.
+  await hush.click(...center(s.drives[0].button.frame));
+  s = await hush.waitFor("the tab taken over", s => s.lends[0]?.drive === "taken" && s.drives[0]?.button.title === "Hand back");
+  expect(s.drives[0]).toMatchObject({ glows: false, title: "You have this tab", detail: "Hand it back when you're done", pill,
+    button: { title: "Hand back", lit: true, fill: null }, stop: { title: "Stop" }, said: "You have this tab." });
+  expect(s.tips).toContainEqual(["Hand back", "Hand back ⇧⌘L"]);
+  expect(s.toast?.shown).toBeFalsy();
   expect((row(s, tab) as any).lent).toBe("Claude can read");
   expect(s.lends[0].doing).toBeNull();
   expect(row(s, tab) as any).toMatchObject({ doing: null, tip: null });
   expect(run(s, chat).state).toBe("running");
-  await hush.capture("ask-taken-back");
+  expect(s.answerCard).toMatchObject({ status: "You have the page", placeholder: "Claude is working" });
+  await hush.capture("ask-taken-over");
+  await hush.call("debug.eval", { js: `addEventListener("keydown", event => { document.title = "typed " + event.key; }, { once: true }); return 1` });
+  await hush.type("y");
+  await hush.waitFor("the user's key in the page", s => s.page?.title === "typed y");
+
+  // Claude's next step waits for the hand back, and a user on another tab hears of it once.
   writeFileSync(join(dir, "go"), "");
+  s = await hush.waitFor("Claude waiting for the tab", s => s.lends[0]?.waiting === true && s.drives[0]?.detail === "Claude is waiting for it");
+  expect(s.drives[0]).toMatchObject({ title: "You have this tab", pill, button: { title: "Hand back", lit: true, fill: "systemOrangeColor" },
+    said: "Claude is waiting for this tab." });
+  expect(row(s, tab) as any).toMatchObject({ lent: "Claude is waiting for you", lentTip: "Claude is waiting for you", label: "typed y, Claude is waiting for you" });
+  expect(s.toolbar.ask.dot).toBe("orange");
+  expect(s.answerCard.placeholder).toBe("Claude is waiting for you");
+  expect(s.notifications).toEqual([]);
+  await hush.capture("ask-waiting");
+  await hush.newTab(fixtures.url("/hello"));
+  s = await hush.waitFor("the notice for the other tab", s => s.notifications.length > 0 && s.drives.length === 0);
+  expect(s.notifications).toEqual([{ run: chat, title: "Claude is waiting for you", subtitle: "drive", body: "Hand the tab back when you're done with it." }]);
+  await hush.click(...center(row(s, tab).frame));
+  await hush.waitFor("the tab the user has", s => s.drives[0]?.title === "You have this tab");
+
+  // Hand back lets the step go, and Claude reads the page again before it does anything.
+  await hush.call("debug.motion", { clear: true });
+  await hush.key("l", "cmd", "shift");
   s = await hush.waitFor("the chat's answer", s => run(s, chat)?.state === "done" && s.lends.length === 0);
-  expect(run(s, chat).answer).toBe(`Stopped there, taken_back: the user took ${lend} back by clicking or typing in it, so nothing ran`);
+  expect(run(s, chat).answer).toBe("Stopped there, handed_back: the user had this page and handed it back, so nothing ran");
+  expect(s.notifications.filter((n: any) => n.title === "Claude is waiting for you")).toEqual([]);
+  expect(s.motion.filter((m: any) => m.view === "drive")).toEqual([{ view: "drive", kind: "exit", duration: 0.15, scale: null, reduced: false }]);
   expect(run(s, chat).script).toBeNull();
   // A chat that acted in the tab saves no script, and its newest done turn ends at the action row with no line under it.
   s = await hush.waitFor("the action row", s => s.answerCard.turns.at(-1)?.actions?.shown === true);
@@ -1116,34 +1166,41 @@ test("a chat acts in the tab the user asked from behind a glow and a pill, the u
   await hush.key("return");
   s = await hush.waitFor("Claude working in the tab again", s => s.drives.length === 1 && s.lends[0]?.drive === "driving");
   const { pid } = launched(Number(chat.split(":")[1]));
-  await hush.click(...center(s.drives[0].button.frame));
+  await hush.click(...center(s.drives[0].stop.frame));
   s = await hush.waitFor("the chat stopped from the pill", s => run(s, chat)?.state === "stopped" && s.lends.length === 0 && s.drives.length === 0);
   const end = performance.now() + 5000;
   while (alive(pid) && performance.now() < end) await Bun.sleep(100);
   expect(alive(pid)).toBe(false);
 
-  // The user's click in the page takes the tab back too, and the chat's own Stop still ends the turn.
+  // The shortcut takes the tab over and hands it back, and the chat's own Stop ends the turn while the user has it.
   await hush.click(...center((await hush.state()).answerCard.field));
   await hush.type("drive stay");
   await hush.key("return");
   await hush.waitFor("Claude working in the tab a third time", s => s.drives.length === 1 && s.lends[0]?.drive === "driving");
-  // The size bar's strip and the margin around its frame are the user's tool, so a click there leaves Claude working.
+  // The size bar's strip and the margin around its frame are the user's tool, so a click there gives no hint.
   await hush.key("r", "ctrl", "cmd");
   s = await hush.waitFor("the size bar over the driven tab", s => s.screenBar != null);
   const shown = (await hush.listPages()).find((p: any) => p.tab === s.tabs.general.active).screen.shown;
-  await hush.waitFor("an earlier toast gone", s => !s.toast?.shown, 15000);
   await hush.click(s.screenBar.frame.x + 6, s.screenBar.frame.y + s.screenBar.frame.h / 2);
   await hush.click(shown.x - 30, shown.y + 100);
   await Bun.sleep(400);
   s = await hush.state();
   expect(s.lends[0].drive).toBe("driving");
-  expect(s.toast?.shown).toBeFalsy();
+  expect(s.drives[0].hint).toBe(false);
   await hush.click(page.x + page.w / 2, page.y + page.h * 0.3);
-  s = await hush.waitFor("the tab taken back by a click", s => s.lends[0]?.drive === "taken" && s.drives.length === 0 && s.answerCard.send.stop);
+  await hush.waitFor("the hint inside the frame", s => s.drives[0]?.hint === true && s.lends[0]?.drive === "driving");
   await hush.key("r", "ctrl", "cmd");
   await hush.waitFor("the size bar gone", s => s.screenBar == null);
+  expect((await hush.mainMenu("Tabs")).items).toContain("Take Over from Claude");
+  await hush.key("l", "cmd", "shift");
+  await hush.waitFor("the tab taken over by the shortcut", s => s.lends[0]?.drive === "taken" && s.drives[0]?.title === "You have this tab");
+  expect((await hush.mainMenu("Tabs")).items).toContain("Hand Back to Claude");
+  await hush.key("l", "cmd", "shift");
+  s = await hush.waitFor("the tab handed back by the shortcut", s => s.lends[0]?.drive === "driving" && s.drives[0]?.glows === true);
+  await hush.menu(...center(row(s, tab).frame), "Take Over from Claude");
+  s = await hush.waitFor("the tab taken over from its row", s => s.lends[0]?.drive === "taken" && s.answerCard.send.stop);
   await hush.click(...center(s.answerCard.send.frame));
-  await hush.waitFor("the chat stopped after the take back", s => run(s, chat)?.state === "stopped" && s.lends.length === 0);
+  await hush.waitFor("the chat stopped while the user has the tab", s => run(s, chat)?.state === "stopped" && s.lends.length === 0 && s.drives.length === 0);
 
   // Reject on the pill answers the ask and leaves Claude working, and a chat stopped while an OK waits leaves no outline behind.
   await hush.click(...center((await hush.state()).answerCard.field));

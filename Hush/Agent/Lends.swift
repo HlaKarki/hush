@@ -19,8 +19,18 @@ final class Lends {
         // The Ask Claude chat that may act in the tab during its turn, and how far that has gone.
         fileprivate(set) var driver: String?
         // Only a drive the user sees shows the line, so a line from an earlier turn or a read never outlives it.
-        fileprivate(set) var drive = TabDrive.reading { didSet { if !drive.shows { doing = nil } } }
+        fileprivate(set) var drive = TabDrive.reading { didSet { if !drive.glows { doing = nil } } }
         fileprivate(set) var doing: String?
+        // The user had the tab and no call heard of it, so the chat's next act says so and runs nothing.
+        fileprivate var handedBack = false
+        fileprivate var did: String?
+        var waiting: Bool { drive == .taken && inbox.awaitsHandBack }
+        var waits: String? {
+            if case .asking = drive { return "Claude wants your OK" }
+            return waiting ? "Claude is waiting for you" : nil
+        }
+        // Hush told the user once that Claude waits for the tab.
+        fileprivate var toldWaiting = false
         // An answer that came after every approve call gave up waits in the inbox until the agent next asks for events.
         let inbox = AgentInbox()
         // Two chats can read one tab, so a page sends its reports to each agent that drove it.
@@ -57,6 +67,8 @@ final class Lends {
     // A chat's first act in the user's tab, so its run can skip the script it would save.
     var onDrive: ((_ run: String) -> Void)?
     var onAsk: ((_ lend: Lend, _ summary: String?) -> Void)?
+    var onWaiting: ((_ lend: Lend) -> Void)?
+    var userSees: (_ page: HushPage) -> Bool = { _ in false }
     // A tab added to a chat can sleep until Claude reads it, so the shell wakes it and says whether its page came up.
     var onNeed: ((_ lend: Lend) async -> Bool)?
     private var needs: [String: Task<Bool, Never>] = [:]
@@ -123,10 +135,10 @@ final class Lends {
         onChange?()
     }
 
-    // Each turn starts over, so a tab the user took back last turn is the chat's to act in again.
+    // Each turn starts over, so a tab the user took over last turn is the chat's to act in again.
     func hand(_ name: String, to run: String) {
         guard let lend = all[name] else { return }
-        settle(lend, yes: false)
+        endTurn(lend, Self.turnOver)
         lend.driver = run
         lend.drive = .reading
         onChange?()
@@ -135,22 +147,71 @@ final class Lends {
     // The turn is over, so a tab the user lent by hand goes back to how the user lent it.
     func release(_ name: String) {
         guard let lend = all[name], lend.driver != nil else { return }
-        settle(lend, yes: false)
+        endTurn(lend, Self.turnOver)
         lend.driver = nil
         lend.drive = .reading
         onChange?()
     }
 
-    // The user's click or key in the page takes it back.
-    @discardableResult
-    func touched(_ page: HushPage) -> Bool {
-        guard let lend = lend(for: page), lend.drive.touched != lend.drive else { return false }
-        lend.drive = lend.drive.touched
-        log(lend.name, ["event": "taken_back"])
-        // The pill leaves first, so the toast comes up in its place.
+    private static let turnOver = ControlFailure("cancelled", "the chat's turn is over, so nothing ran")
+
+    // Nobody is left to hear a held call's answer, so each one fails.
+    private func endTurn(_ lend: Lend, _ failure: ControlFailure) {
+        let held = lend.inbox.takeHandBackWaiters()
+        settle(lend, yes: false)
+        withdraw(lend)
+        lend.handedBack = false
+        lend.did = nil
+        held.finish(.failure(failure))
+    }
+
+    // Take over and Hand back are one button. An OK has its own two answers, so the button does nothing while one waits.
+    func toggle(_ name: String) {
+        guard let lend = all[name] else { return }
+        let next = lend.drive.isUsers ? lend.drive.handedBack : lend.drive.takenOver
+        guard next != lend.drive else { return }
+        lend.drive = next
+        lend.did = nil
+        log(name, ["event": next == .taken ? "taken_over" : "handed_back"])
+        if next == .driving { goOn(lend) }
         onChange?()
-        onToast?("Claude stopped working in this tab", .note)
-        return true
+    }
+
+    // The held calls hear of the hand back now, and with none of them the chat's next act does.
+    private func goOn(_ lend: Lend, heard: Bool = false) {
+        let held = lend.inbox.takeHandBackWaiters()
+        lend.handedBack = held.isEmpty && !heard
+        withdraw(lend)
+        held.finish(.success(handedBackReply(lend)))
+    }
+
+    private func handedBackReply(_ lend: Lend) -> JSON {
+        var reply: [String: JSON] = ["handed_back": true, "url": JSON(lend.page?.url?.absoluteString)]
+        if let did = lend.did { reply["did"] = JSON(did) }
+        return .object(reply)
+    }
+
+    private func waitingChanged(_ lend: Lend) {
+        if lend.waiting { tellWaiting(lend) } else { withdraw(lend) }
+        onChange?()
+    }
+
+    // Once per hold, and only for a user who is somewhere else.
+    private func tellWaiting(_ lend: Lend) {
+        guard lend.waiting, !lend.toldWaiting, let page = lend.page, !userSees(page) else { return }
+        lend.toldWaiting = true
+        onWaiting?(lend)
+    }
+
+    private func withdraw(_ lend: Lend) {
+        guard lend.toldWaiting else { return }
+        lend.toldWaiting = false
+        onAsk?(lend, nil)
+    }
+
+    // The user may have left a tab that Claude waits for.
+    func userMoved() {
+        for lend in all.values { tellWaiting(lend) }
     }
 
     func answer(_ name: String, yes: Bool) {
@@ -160,13 +221,15 @@ final class Lends {
     }
 
     func lose(_ name: String) {
-        guard let lend = all[name], case .asking = lend.drive else { return }
+        guard let lend = all[name], case .asking(let summary) = lend.drive else { return }
         let waiters = lend.inbox.takeWaiters()
         lend.drive = lend.drive.answered
+        lend.did = AgentHost.Ask(kind: .approval, text: summary).lost
         if waiters.isEmpty { lend.inbox.report(["type": "approval_lost"]) }
         log(name, ["event": "approval_lost"])
         onAsk?(lend, nil)
         waiters.finish(.failure(AgentHost.lost))
+        goOn(lend, heard: !waiters.isEmpty)
         onChange?()
     }
 
@@ -175,6 +238,7 @@ final class Lends {
         guard case .asking(let summary) = lend.drive else { return }
         let waiters = lend.inbox.takeWaiters()
         lend.drive = lend.drive.answered
+        lend.did = AgentHost.Ask(kind: .approval, text: summary).did(yes: yes)
         let event = yes ? "approval_done" : "approval_rejected"
         let reply: JSON = ["answer": JSON(yes ? "approved" : "rejected"), "url": JSON(lend.page?.url?.absoluteString)]
         if waiters.isEmpty { lend.inbox.miss("approval", summary, event: event, reply: reply) }
@@ -182,11 +246,12 @@ final class Lends {
         if !yes { lend.page?.clearStage() }
         onAsk?(lend, nil)
         waiters.finish(.success(reply))
+        goOn(lend, heard: !waiters.isEmpty)
     }
 
     func unlend(_ name: String, reason: Reason) {
         guard let lend = all[name] else { return }
-        settle(lend, yes: false)
+        endTurn(lend, ControlFailure("unknown_task", "\(name)'s tab closed or went back to the user, so nothing ran"))
         lend.inbox.releaseSettleWaiters()
         all[name] = nil
         if let page = lend.page {
@@ -230,6 +295,12 @@ final class Lends {
             throw ControlFailure("tab_asleep", "\(name)'s tab has no page, so answer from the other tabs and tell the user which one you couldn't read")
         }
         let run = args["run"]?.string
+        // Reads still work while the user has the tab. A script's own reads count as steps, so a running one stops here, and
+        // after a hand back nothing moves the page until the chat has heard of it.
+        if let driver = lend.driver, run == driver, lend.drive.isUsers || lend.handedBack,
+           args["script"]?.bool == true || ["input", "load", "go", "close", "files"].contains(verb) {
+            throw heldFailure(lend)
+        }
         switch verb {
         case "dialog":
             throw ControlFailure("lent_tab", "\(name) is the user's own tab, so its dialogs are the user's to answer")
@@ -246,7 +317,7 @@ final class Lends {
         case "stage" where args["mark"] != nil:
             switch lend.access(for: run) {
             case "drive": break
-            case "taken": throw failure(.takenBack, lend)
+            case "taken": throw failure(.takenOver, lend)
             default: throw ControlFailure("lent_tab", "\(name) is the user's own tab, so tell the user in chat what to do")
             }
         default:
@@ -276,6 +347,8 @@ final class Lends {
         }
         switch verb {
         case "task.doing":
+            // A held call sends its line too, and nothing of it runs until the user hands the tab back.
+            guard lend.drive != .taken else { return [:] }
             let next = ClaudeDoing.next(lend.doing, tool: args["tool"]?.string ?? "", doing: args["doing"]?.string)
             if next != lend.doing {
                 lend.doing = next
@@ -293,10 +366,17 @@ final class Lends {
             try await need(lend)
             return ["targetIDs": [JSON(try targetID(lend))], "lent": true]
         case "task.act":
-            switch TabDrive.act(lend.drive, allowed: lend.mode == .actions, driver: lend.driver, caller: args["run"]?.string) {
+            let run = args["run"]?.string, waits = args["wait"]?.bool == true
+            if waits, let driver = lend.driver, run == driver, lend.drive.isUsers {
+                return try await lend.inbox.waitForHandBack(client: client, call: try args.required("call")) { waitingChanged(lend) }
+            }
+            switch TabDrive.act(lend.drive, allowed: lend.mode == .actions, driver: lend.driver, caller: run) {
             case .success(let drive):
                 start(lend, drive)
-                return [:]
+                guard lend.handedBack, run == lend.driver else { return [:] }
+                lend.handedBack = false
+                // An agent that sends no wait can't pass the hand back on, so its step runs.
+                return waits ? handedBackReply(lend) : [:]
             case .failure(let refusal):
                 throw failure(refusal, lend)
             }
@@ -307,7 +387,10 @@ final class Lends {
             let wait = AgentInbox.waitSeconds(args)
             switch TabDrive.ask(lend.drive, summary, driver: lend.driver, caller: args["run"]?.string) {
             case .success(let drive):
-                if let reply = lend.inbox.takeMissed("approval", summary) { return reply }
+                if let reply = lend.inbox.takeMissed("approval", summary) {
+                    lend.handedBack = false
+                    return reply
+                }
                 if let page = lend.page, !driven(page).agentStaged { throw AgentHost.lost }
                 return try await ask(lend, drive, summary: summary, wait: wait, client: client, call: args["call"]?.string)
             case .failure(.readOnly), .failure(.otherChat):
@@ -354,7 +437,16 @@ final class Lends {
     }
 
     func drop(_ failure: ControlFailure, where matches: (AskWaiter) -> Bool) {
-        for lend in all.values { lend.inbox.drop(failure, where: matches) }
+        for lend in all.values where lend.inbox.drop(failure, where: matches) { waitingChanged(lend) }
+    }
+
+    private func heldFailure(_ lend: Lend) -> ControlFailure {
+        switch lend.drive {
+        case .asking(let summary): failure(.waiting(summary), lend)
+        case .taken: failure(.takenOver, lend)
+        case .reading, .driving:
+            ControlFailure("paused", lend.did.map { "\($0) on \(lend.name), so nothing ran" } ?? "the user had \(lend.name) and handed it back, so nothing ran")
+        }
     }
 
     private func failure(_ refusal: TabDrive.Refusal, _ lend: Lend) -> ControlFailure {
@@ -366,8 +458,8 @@ final class Lends {
             return ControlFailure("read_only", "\(name) is lent to an Ask Claude chat, so only that chat acts in it and only snapshot and screenshot work here.")
         case .waiting(let summary):
             return ControlFailure("paused", "\(name) waits on the user's OK for \"\(summary)\", so nothing ran. It runs again when the user clicks the outlined control or presses Reject.")
-        case .takenBack:
-            return ControlFailure("taken_back", "the user took \(name) back by clicking or typing in it, so nothing ran. Snapshot and screenshot still read it. Don't act in it again this turn, and tell the user what you did and what is left.")
+        case .takenOver:
+            return ControlFailure("paused", "the user took over \(name) in Hush, so nothing ran. Snapshot and screenshot still read it, and it stays paused until the user hands it back.")
         }
     }
 

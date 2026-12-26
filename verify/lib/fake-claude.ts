@@ -218,7 +218,7 @@ async function drive(how?: string) {
   put("approve.json", JSON.stringify(await call("approve", ask)));
   await go();
   const refused = await call("execute", { task: lend, code: "return await page.title()" });
-  emit({ type: "result", subtype: "success", is_error: false, result: await say(`Stopped there, ${refused.split(". ")[0]}`),
+  emit({ type: "result", subtype: "success", is_error: false, result: await say(`Stopped there, ${refused.split("\n")[0]!.split(". ")[0]}`),
          total_cost_usd: 0.01, duration_ms: 1200 });
   agent.stdin.end();
   await agent.exited;

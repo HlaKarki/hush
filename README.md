@@ -27,7 +27,7 @@ These need [Claude Code](https://claude.com/claude-code) on your Mac.
 | --- | --- |
 | Ask Claude | Press Cmd+E to open a panel beside the page and ask about what you are looking at. Hush lends Claude the shown tab to read, and you can add more tabs to the chat. |
 | Tasks | Claude Code, or any MCP client, runs a browser job in one of your Spaces through hush-agent. A task's pages stay hidden, use that Space's sign-ins and reach only the hosts on the task's allow list. |
-| Lend a tab | Press Cmd+Shift+L to lend Claude the tab you are on. A lent tab is read-only until you allow Claude to act, and your own click or key in the page takes it back. |
+| Lend a tab | Press Cmd+Shift+L to lend Claude the tab you are on. A lent tab is read-only until you allow Claude to act. While an Ask Claude chat works in your tab, your clicks and keys stay out of the page until you press Take over, and Claude waits until you press Hand back. |
 | Handoff | At a sign-in, a 2FA code, a passkey or a captcha, Claude stops and asks you to do the step. |
 | Approve | Before a click that sends, posts, pays or deletes, Claude fills everything in and points at the button. Your own click is the final check. |
 

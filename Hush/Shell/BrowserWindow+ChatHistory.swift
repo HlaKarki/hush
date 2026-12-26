@@ -237,8 +237,12 @@ extension BrowserWindow {
         let task = runs.tasks(of: run.name).first
         let open = originOpen(run) || page != nil
         let script = run.script.flatMap { id in runs.savedScripts.first { $0.id == id } }
-        return SidebarAgent(name: run.name, color: spaceColor(run.space), paused: task?.paused != nil, ask: task?.ask?.kind,
-                            waiting: task?.waiting ?? false, wantsOK: app.waitingAsk?.ask.run == run.name, shown: task.map { claudeTask == $0.record.name } ?? false, used: run.used,
+        // The chat works in the user's tab as well as in a task of its own, and either one can wait on the user.
+        let lend = agents.lends.all.values.first { $0.driver == run.name }
+        var asksOK = app.waitingAsk?.ask.run == run.name
+        if case .asking? = lend?.drive { asksOK = true }
+        return SidebarAgent(name: run.name, color: spaceColor(run.space), paused: task?.paused != nil || lend?.drive == .taken, ask: task?.ask?.kind,
+                            waiting: task?.waiting == true || lend?.waiting == true, wantsOK: asksOK, shown: task.map { claudeTask == $0.record.name } ?? false, used: run.used,
                             run: SidebarRun(title: run.shownTitle, state: run.model.state,
                                             hasTask: task != nil, answer: run.model.answer, canRetry: open && runs.canRetry(run.name),
                                             canReplay: run.script != nil && !run.actedInTab && run.model.state != .running,

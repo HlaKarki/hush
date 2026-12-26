@@ -135,15 +135,18 @@ extension AppController {
             "lends": .array(agents.lends.all.values.sorted { $0.name < $1.name }.map { lend in
                 ["name": JSON(lend.name), "space": JSON(lend.space), "tab": JSON(lend.tab), "page": JSON(lend.page != nil),
                  "mode": JSON(lend.mode.rawValue), "driver": JSON(lend.driver), "drive": JSON(Self.driveName(lend.drive)),
-                 "doing": JSON(lend.doing)]
+                 "doing": JSON(lend.doing), "waiting": JSON(lend.waiting)]
             }),
             "drives": .array((subject.stage?.driveViews ?? []).map { drive in
                 let content = subject.window?.contentView
                 let pill = drive.view.pill
                 return ["lend": JSON(drive.lend), "frame": content.map { Self.frame(drive.view, in: $0) } ?? .null,
                         "title": JSON(pill.title.stringValue), "detail": JSON(pill.detail.stringValue), "edge": JSON(SpaceColor.hex(drive.view.edge)), "glowDraws": JSON(drive.view.glowDraws),
+                        "glows": JSON(drive.view.look?.glows ?? false), "hint": JSON(pill.hinted), "said": JSON(pill.said),
                         "pill": content.map { Self.frame(pill, in: $0) } ?? .null,
-                        "button": ["title": JSON(pill.button.title), "frame": content.map { Self.frame(pill.button, in: $0) } ?? .null]]
+                        "button": ["title": JSON(pill.button.title), "lit": JSON(pill.button.role == .primary), "fill": Self.colorName(pill.button.solid),
+                                   "frame": content.map { Self.frame(pill.button, in: $0) } ?? .null],
+                        "stop": pill.stop.isHidden ? .null : ["title": JSON(pill.stop.title), "frame": content.map { Self.frame(pill.stop, in: $0) } ?? .null]]
             }),
             "runs": .array(runs.all.map { run in
                 ["name": JSON(run.name), "job": JSON(run.model.job), "state": JSON(run.model.state.rawValue), "live": JSON(run.model.live),
@@ -534,7 +537,7 @@ extension AppController {
                     "renaming": JSON(row.renaming), "ring": JSON(row.titleRings), "close": shellFrame(row.closeButton),
                     "closeShown": JSON(!row.closeButton.isHidden), "closeSymbol": JSON(row.button.symbol), "closeTip": JSON(row.closeButton.toolTip),
                     "lent": JSON(row.lentBadge.isHidden ? nil : row.lentBadge.image?.accessibilityDescription),
-                    "lentTip": JSON(row.lentBadge.toolTip), "picked": JSON(row.picked), "active": JSON(row.selected), "raised": JSON(row.raised),
+                    "lentTip": JSON(row.lentBadge.toolTip), "label": JSON(row.accessibilityLabel()), "picked": JSON(row.picked), "active": JSON(row.selected), "raised": JSON(row.raised),
                     "audio": JSON(row.audio?.rawValue), "audioButton": row.audioButton.isHidden ? .null : shellFrame(row.audioButton),
                     "doing": JSON(row.doingShown)]
         }

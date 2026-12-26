@@ -10,6 +10,9 @@ struct SidebarRow: Equatable {
     var acts = false
     // A chat acts in the tab for one turn without the user's Allow Claude to Act, so the badge shows it and the menu's check doesn't.
     var drives = false
+    // What the chat in the tab waits on the user for, which the row's orange dot says.
+    var waits: String? = nil
+    var handTitle: String? = nil
     var doing: String? = nil
     var audio: TabAudio? = nil
     var away = false
@@ -17,6 +20,17 @@ struct SidebarRow: Equatable {
     var tip: String? = nil
     // The Space a favorite's tab lives in, since its tile shows in every Space.
     var home: String? = nil
+}
+
+extension TabDrive {
+    // The menus' words for the pill's Take over and Hand back.
+    var handTitle: String? {
+        switch self {
+        case .driving: "Take Over from Claude"
+        case .taken: "Hand Back to Claude"
+        case .reading, .asking: nil
+        }
+    }
 }
 
 struct SidebarFolder: Equatable {
@@ -47,7 +61,7 @@ struct SidebarAgent: Equatable {
     let ask: AgentHost.Ask.Kind?
     // A call waits for the user to hand the page back.
     var waiting = false
-    // Claude's ask to change the user's Spaces came from this chat and waits on the user.
+    // This chat's ask for the user's OK, for a click in their tab or a change to their Spaces, waits on them.
     var wantsOK = false
     let shown: Bool
     let used: Date
@@ -183,6 +197,7 @@ protocol SidebarActions: AnyObject {
     func dissolve(_ id: String)
     func toggleLend(tab id: String)
     func toggleLendActions(tab id: String)
+    func toggleDrive(tab id: String)
     func resetPermissions(tab id: String)
     func toggleMute(tab id: String)
     func downloadAction(_ id: String, _ action: DownloadAction)

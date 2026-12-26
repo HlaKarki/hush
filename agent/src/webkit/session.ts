@@ -559,10 +559,8 @@ export class WebKitSession implements Wire {
       const asked = await this.asking(summary);
       // An answered ask has nothing left to stage, and the user's click may have moved the page past the ref.
       if (asked !== "answered") {
-        // An armed stage on the user's tab already waits on the user, so only a new one asks Hush whether the chat may still act.
-        if (this.started.lent) await this.act();
-        // A task already waiting on this OK would hold the act until the user answers, so only another one asks.
-        else if (asked !== "waiting") await this.act(call);
+        // A task or tab already waiting on this OK would hold the act until the user answers, so only another one asks.
+        if (asked !== "waiting") await this.act(call);
         const old = this.staged;
         await this.stage(entry, ref).catch(async error => {
           // Arming takes the old outline off first, so an ask that still waits gets it back.
@@ -579,7 +577,7 @@ export class WebKitSession implements Wire {
       // An ask stays on the user's screen after a cancel, a wait that ran out or a newer ask, so the outline stays too.
       if (!(error instanceof Cancelled || (error instanceof ControlError && ["approval_pending", "ask_replaced"].includes(error.code)))) await this.unstage();
       // The user can take the page between the act and the ask, so this waits for the hand back like the act would.
-      if (error instanceof ControlError && error.code === "paused" && !this.started.lent) await this.act(call, entry);
+      if (error instanceof ControlError && error.code === "paused") await this.act(call, entry);
       if (error instanceof ControlError && (error.code === "paused" || error.code === "approval_lost")) {
         throw new ToolError(error.code, error.reason, await this.proof(), await this.drain());
       }

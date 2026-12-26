@@ -197,7 +197,7 @@ extension BrowserWindow {
             if !zap.undo() { NSSound.beep() }
             return
         }
-        if shieldFocused { return claudeHint("undo") }
+        if app.little == nil, let shield = window?.firstResponder as? ClaudeShield { return shield.undo(sender) }
         if undoReopens { return reopen(nil) }
         NSApp.sendAction(Self.undoAction, to: nil, from: sender)
     }
@@ -237,6 +237,7 @@ extension BrowserWindow {
     @objc func toggleLend(_ sender: Any?) {
         if claudeTask != nil { return claudePause() }
         guard let id = front?.id else { return }
+        if let lend = agents.lends.lend(forTab: id), lend.drive.hasPill { return toggleDrive(lend.name) }
         toggleLend(tab: id)
     }
 
@@ -255,6 +256,13 @@ extension BrowserWindow {
     func toggleLendActions(tab id: String) {
         guard let page = tabs(holding: id)?.pages[id], let lend = agents.lends.lend(for: page) else { return }
         agents.lends.setActions(lend.name, lend.mode != .actions)
+    }
+
+    // Take over in the row's menu shows the tab too, as it does with Claude's own page.
+    func toggleDrive(tab id: String) {
+        guard let lend = agents.lends.lend(forTab: id) else { return }
+        if lend.drive == .driving, !shownPanes.contains(where: { $0 === lend.page }) { pick(id) }
+        toggleDrive(lend.name)
     }
 
     func resetPermissions(tab id: String) {

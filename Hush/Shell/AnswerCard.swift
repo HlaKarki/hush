@@ -325,7 +325,7 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         let canContinue = row.run?.imported != true && !run.model.replays && run.model.session != nil
         field.isHidden = !isRunning && !followUps && canContinue
         field.isEnabled = canSend
-        let waiting = isRunning && (row.ask != nil || row.wantsOK || row.paused)
+        let waiting = isRunning && (row.ask != nil || row.wantsOK || row.waiting)
         field.placeholderString = canSend ? Self.canSendText : isRunning ? (waiting ? Self.waitingText : Self.workingText)
             : row.run?.imported == true ? Self.importedText : run.model.replays ? (canRetry ? Self.replayRetryText : Self.replayText)
             : run.model.session == nil ? Self.neverStartedText : Self.canSendText

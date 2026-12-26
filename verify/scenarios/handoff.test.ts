@@ -746,7 +746,8 @@ test("calls made while the user has the page wait, the strip and the row say Cla
   await Bun.sleep(500);
   const waiting = await hush.state();
   expect(task(waiting, "form")).toMatchObject({ waiting: true, state: "paused",
-    card: { bar: { needsYou: true, address: "Claude is waiting for it", button: "Hand back", buttonFill: "systemOrangeColor" } } });
+    card: { bar: { needsYou: true, address: "Claude is waiting for it", button: "Hand back", buttonFill: "systemOrangeColor",
+      said: "Claude is waiting for this page." } } });
   expect(claudeRow(waiting, "form")).toMatchObject({ needsYou: true, tip: "Claude is waiting for you", label: "form, Claude is waiting for you" });
   expect(waiting.toolbar.ask).toMatchObject({ dot: "orange", label: "Ask Claude ⌘E\nform needs you" });
   await panel("form").capture("waiting");

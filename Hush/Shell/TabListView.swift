@@ -252,7 +252,7 @@ final class TabListView: NSView {
             }()
             tile.set(title: item.tip ?? item.title, icon: item.icon, selected: item.id == next.active)
             tile.setAudio(item.audio)
-            tile.setLent(item.lent, acts: item.acts || item.drives)
+            tile.setLent(item.lent, acts: item.acts || item.drives, waits: item.waits)
         }
         folderLines = Dictionary(next.shelf.filter { $0.kind != .tab }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         looks = Dictionary(next.folders.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -299,7 +299,7 @@ final class TabListView: NSView {
 
     private func configure(_ row: TabRowView, _ item: SidebarRow) {
         row.set(title: item.title, tip: item.tip, icon: item.icon, selected: item.id == model.active)
-        row.setLent(item.lent, acts: item.acts || item.drives)
+        row.setLent(item.lent, acts: item.acts || item.drives, waits: item.waits)
         row.setDoing(item.doing)
         row.setAudio(item.audio)
         row.setAway(item.away)

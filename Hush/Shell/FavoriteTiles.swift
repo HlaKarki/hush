@@ -97,7 +97,8 @@ final class FavoriteTile: NSView {
     override var wantsUpdateLayer: Bool { true }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityLabel() -> String? { title }
+    private var waits: String?
+    override func accessibilityLabel() -> String? { [title, waits].compactMap(\.self).joined(separator: ", ") }
     override func isAccessibilitySelected() -> Bool { selected }
     override func accessibilityPerformPress() -> Bool { onPress?() ?? false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -134,10 +135,12 @@ final class FavoriteTile: NSView {
         audioButton.isHidden = next == nil
     }
 
-    func setLent(_ name: String?, acts: Bool) {
-        let badge = TabBadge.lent(name, acts: acts, small: true)
+    func setLent(_ name: String?, acts: Bool, waits: String?) {
+        let badge = TabBadge.lent(name, acts: acts, waits: waits, small: true)
+        self.waits = waits
         lentBadge.image = badge.image
         lentBadge.toolTip = badge.tip
+        lentBadge.contentTintColor = badge.tint
         lentBadge.isHidden = name == nil
     }
 

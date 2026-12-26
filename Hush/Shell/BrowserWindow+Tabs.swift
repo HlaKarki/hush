@@ -121,6 +121,7 @@ extension BrowserWindow {
         shownPanes = panes
         clearFindOfStrips()
         refreshDrives(animated: false)
+        agents.lends.userMoved()
         for pane in panes {
             pane.markVisible()
             if pane.pip?.byHush == true { pane.endPiP(stopPlayback: false) }
@@ -163,7 +164,7 @@ extension BrowserWindow {
         }
         guard let view else { return }
         guard let pane = shownPanes.first(where: { view.isDescendant(of: $0.hostView) }) else { return }
-        // The size bar and the margin around the frame are the user's own, so a click or a key there leaves Claude working in the tab.
+        // The size bar and the margin around the frame aren't the page, so a click or a key there isn't one in it.
         if event.type == .keyDown {
             if let chrome = pane.screenChrome, view.isDescendant(of: chrome) { return }
         } else if !pane.shownFrame.contains(pane.hostView.convert(event.locationInWindow, from: nil)) {
@@ -175,33 +176,51 @@ extension BrowserWindow {
            !(0xF700...0xF8FF).contains(scalar.value) {
             pane.typed = (ProcessInfo.processInfo.systemUptime, pane.url)
         }
-        agents.lends.touched(pane)
     }
 
     func refreshDrives(animated: Bool = true) {
-        let shown = agents.lends.all.values.filter { lend in lend.drive.shows && shownPanes.contains { $0 === lend.page } }
+        let shown = agents.lends.all.values.filter { lend in lend.drive.hasPill && shownPanes.contains { $0 === lend.page } }
         stage?.showDrives(shown.compactMap { lend in
             guard let page = lend.page else { return nil }
             let name = lend.name
-            if case .asking(let summary) = lend.drive {
-                return PageStage.Drive(lend: name, page: page,
-                                       look: .init(title: summary, detail: "Click the outlined control in the page to do it.", button: "Reject"),
-                                       press: { [weak self] in self?.agents.lends.answer(name, yes: false) })
+            let look: DriveOverlay.Look = switch lend.drive {
+            case .asking(let summary): .asking(summary)
+            case .taken: .yours(waiting: lend.waiting)
+            default: .working
             }
-            return PageStage.Drive(lend: name, page: page,
-                                   look: .init(title: "Claude is working in this tab", detail: "Click or type in the page to take it back", button: "Stop"),
-                                   press: { [weak self] in
+            return PageStage.Drive(lend: name, page: page, look: look,
+                                   press: { [weak self] in self?.pressDrive(name) },
+                                   stop: { [weak self] in
                                        guard let self, let run = agents.lends.all[name]?.driver else { return }
                                        runs.stop(run)
-                                   })
+                                   },
+                                   tried: { [weak self] what in self?.driveHint(name, what) })
         }, animated: animated)
     }
 
+    // The pill's main button rejects while Claude asks for the OK, and otherwise takes the tab over or hands it back.
+    private func pressDrive(_ name: String) {
+        if case .asking? = agents.lends.all[name]?.drive { return agents.lends.answer(name, yes: false) }
+        toggleDrive(name)
+    }
+
+    // Taking the tab over puts the keyboard in its page, as on Claude's own page.
+    func toggleDrive(_ name: String) {
+        agents.lends.toggle(name)
+        guard let lend = agents.lends.all[name], lend.drive == .taken, let pane = lend.page,
+              shownPanes.contains(where: { $0 === pane }) else { return }
+        focusPane(pane)
+        focusPage()
+    }
+
     func paneClicked(_ event: NSEvent) {
-        guard shownPanes.count > 1, let window, event.window === window, let current,
-              let hit = window.contentView?.hitTest(event.locationInWindow),
-              let pane = shownPanes.first(where: { hit.isDescendant(of: $0.hostView) }), pane !== page,
-              let id = current.id(of: pane) else { return }
+        guard let window, event.window === window, let hit = window.contentView?.hitTest(event.locationInWindow),
+              let pane = shownPanes.first(where: { hit.isDescendant(of: $0.hostView) }) ?? stage?.drivenPage(under: hit) else { return }
+        focusPane(pane)
+    }
+
+    private func focusPane(_ pane: HushPage) {
+        guard shownPanes.count > 1, pane !== page, let current, let id = current.id(of: pane) else { return }
         current.select(id)
         show(pane)
     }
@@ -262,6 +281,7 @@ extension BrowserWindow {
         for gone in leaving { app.tabSleep.hidden(gone) }
         shownPanes = []
         refreshDrives(animated: false)
+        agents.lends.userMoved()
         page?.dialogs = nil
         permissionPrompt?.show(for: nil)
         stage?.show([], focused: nil)

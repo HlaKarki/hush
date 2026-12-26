@@ -1,5 +1,5 @@
 // What Claude is doing in a tab that an Ask Claude chat lent: reading it, acting in it in view, waiting on the user's OK, or
-// shut out because the user took the tab back.
+// waiting until the user hands it back.
 public enum TabDrive: Equatable, Sendable {
     case reading
     case driving
@@ -10,19 +10,30 @@ public enum TabDrive: Equatable, Sendable {
         case readOnly
         case otherChat
         case waiting(String)
-        case takenBack
+        case takenOver
     }
 
-    // The glow and the pill show from Claude's first act, so a question that only reads the page changes nothing the user sees.
-    public var shows: Bool {
+    public var glows: Bool {
         switch self {
         case .driving, .asking: true
         case .reading, .taken: false
         }
     }
 
-    // The user clicks the outlined control to give the OK, so a click while an OK waits takes nothing back.
-    public var touched: TabDrive { self == .driving ? .taken : self }
+    // It shows from Claude's first act, so a question that only reads the page changes nothing the user sees.
+    public var hasPill: Bool { self != .reading }
+
+    public var isUsers: Bool {
+        switch self {
+        case .asking, .taken: true
+        case .reading, .driving: false
+        }
+    }
+
+    // The user clicks the outlined control to give the OK, so there is nothing to take over while one waits.
+    public var takenOver: TabDrive { self == .driving ? .taken : self }
+
+    public var handedBack: TabDrive { self == .taken ? .driving : self }
 
     public var answered: TabDrive {
         if case .asking = self { return .driving }
@@ -38,7 +49,7 @@ public enum TabDrive: Equatable, Sendable {
         switch drive {
         case .reading, .driving: return .success(.driving)
         case .asking(let summary): return .failure(.waiting(summary))
-        case .taken: return .failure(.takenBack)
+        case .taken: return .failure(.takenOver)
         }
     }
 
@@ -50,7 +61,7 @@ public enum TabDrive: Equatable, Sendable {
         case .driving: return .success(.asking(summary))
         case .asking(let current): return current == summary ? .success(drive) : .failure(.waiting(current))
         case .reading: return .failure(.readOnly)
-        case .taken: return .failure(.takenBack)
+        case .taken: return .failure(.takenOver)
         }
     }
 }

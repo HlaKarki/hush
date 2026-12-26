@@ -23,9 +23,7 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
     }
 
     static let baseHeight: CGFloat = 40
-    private static let hintFor: TimeInterval = 3
     private static let hintTitle = "Claude has this page"
-    private static let hintLine = "Take over to click or type"
     private static let titleFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     private static let addressFont = NSFont.systemFont(ofSize: 13)
 
@@ -44,9 +42,8 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
     private let line = NSView()
     private(set) var info = Info()
     private(set) var askShown = false
-    // What the user just tried on Claude's page, while the strip answers it.
-    private(set) var hinted: String?
-    private var hintEnds: DispatchWorkItem?
+    private let hints = ClaudeHint()
+    var hinted: String? { hints.tried }
 
     var onPause: (() -> Void)?
     var onBack: (() -> Void)?
@@ -101,6 +98,12 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         for button in [done, cancel, reject] as [NSView] { button.isHidden = true }
         line.isHidden = true
         setAccessibilityElement(false)
+        hints.onChange = { [weak self] shown in
+            guard let self else { return }
+            paint()
+            needsLayout = true
+            if shown { said = speak([Self.hintTitle, ClaudeHint.line]) }
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -153,10 +156,10 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         if info.ended {
             if !was.ended { say("Claude is done.") }
         } else if info.held {
-            if !was.held { say("You have this page.") }
+            if !was.held { say("You have this page.") } else if info.waiting, !was.waiting { say("Claude is waiting for this page.") }
         } else if info.kind != nil {
             guard info.kind != was.kind || info.message != was.message else { return }
-            say((["Claude needs you."] + [info.message, info.instruction].compactMap(\.self)).joined(separator: " "))
+            said = speak(["Claude needs you."] + [info.message, info.instruction].compactMap(\.self))
         } else if was.held || was.kind != nil {
             say("\(Self.hintTitle).")
         }
@@ -189,47 +192,20 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
 
     // The hint takes the title's and the address's own places and lights the button in its place, so nothing in the strip moves.
     private func paint() {
-        let hints = hinted != nil
         nameTitle()
-        address.stringValue = hints ? Self.hintLine : info.address
-        address.toolTip = hints || info.address.isEmpty ? nil : info.address
-        let role: DialogPanel.Role = hints || info.held || info.ended ? .primary : .plain
+        address.stringValue = hinted == nil ? info.address : ClaudeHint.line
+        address.toolTip = hinted != nil || info.address.isEmpty ? nil : info.address
+        let role: DialogPanel.Role = hinted != nil || info.held || info.ended ? .primary : .plain
         if pause.role != role { pause.role = role }
     }
 
-    // Answers whether this is a new try, so a run of clicks speaks and logs once.
-    func hint(_ what: String) -> Bool {
-        let new = hinted != what
-        let first = hinted == nil
-        hinted = what
-        hintEnds?.cancel()
-        let ends = DispatchWorkItem { [weak self] in self?.endHint() }
-        hintEnds = ends
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hintFor, execute: ends)
-        guard first else { return new }
-        paint()
-        needsLayout = true
-        say("\(Self.hintTitle). \(Self.hintLine).")
-        return new
-    }
+    func hint(_ what: String) -> Bool { hints.show(what) }
+
+    func endHint() { hints.end() }
 
     // The last thing VoiceOver was given to speak.
     private(set) var said: String?
-    private func say(_ words: String) {
-        said = words
-        guard let window else { return }
-        NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
-            .announcement: words, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-    }
-
-    func endHint() {
-        hintEnds?.cancel()
-        hintEnds = nil
-        guard hinted != nil else { return }
-        hinted = nil
-        paint()
-        needsLayout = true
-    }
+    private func say(_ lines: String...) { said = speak(lines) }
 
     func showPages(_ titles: [String], shown: Int?) {
         picker.isHidden = titles.count < 2

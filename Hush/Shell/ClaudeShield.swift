@@ -5,8 +5,51 @@ import HushCore
 // user's but their keyboard hasn't gone in, and nothing after that.
 enum ClaudeCover { case all, keys, none }
 
-// Lies over Claude's page while nobody has taken the task over, so the user's clicks and keys never reach the page. A scroll goes
-// through. Claude's own input goes straight to the web view, so it works on under this.
+// The few seconds a bar answers a click or a key on a page that Claude has.
+@MainActor
+final class ClaudeHint {
+    static let line = "Take over to click or type"
+    private static let lasts: TimeInterval = 3
+    // What the user just tried, while the hint shows.
+    private(set) var tried: String?
+    private var ends: DispatchWorkItem?
+    var onChange: ((_ shown: Bool) -> Void)?
+
+    // Answers whether this is a new try, so a run of clicks speaks and logs once.
+    func show(_ what: String) -> Bool {
+        let was = tried
+        tried = what
+        ends?.cancel()
+        let ends = DispatchWorkItem { [weak self] in self?.end() }
+        self.ends = ends
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lasts, execute: ends)
+        if was == nil { onChange?(true) }
+        return was != what
+    }
+
+    func end() {
+        ends?.cancel()
+        ends = nil
+        guard tried != nil else { return }
+        tried = nil
+        onChange?(false)
+    }
+}
+
+extension NSView {
+    // For words that change on screen while VoiceOver is somewhere else. It runs a line into the next one unless the line ends.
+    func speak(_ lines: [String]) -> String {
+        let words = lines.map { line in line.last.map(".!?".contains) == false ? line + "." : line }.joined(separator: " ")
+        if let window {
+            NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+                .announcement: words, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
+        return words
+    }
+}
+
+// Lies over a page while only Claude may touch it, so the user's clicks and keys never reach it. A scroll goes through. Claude's
+// own input goes straight to the web view, so it works on under this.
 @MainActor
 final class ClaudeShield: NSView {
     weak var page: HushPage? {

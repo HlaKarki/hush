@@ -611,7 +611,7 @@ public enum ClaudeLaunch {
         if let lend {
             lines.append("The user lent you the tab they were looking at as task \(lend). Read it with snapshot or screenshot. "
                 + "When the job is about that page or its site, act in it with execute, so the user watches it happen. "
-                + "The user's click or key in the page takes the tab back, and then you stop acting in it and say what is left. "
+                + "The user can take the tab over. Your next step then waits until they hand it back and does not run, so look at the page again before you go on. "
                 + "For other sites, start a task of your own, so the user keeps their page. "
                 + "Before anything that sends, posts, pays or deletes, ask with approve.")
         }

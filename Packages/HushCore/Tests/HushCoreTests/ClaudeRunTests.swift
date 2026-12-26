@@ -753,7 +753,7 @@ private func events(_ line: String) -> [ClaudeEvent] { ClaudeStream.events(Data(
         let lent = ClaudeLaunch.prompt(space: "General", lend: "lent-1")
         #expect(!lent.contains("read-only"))
         #expect(lent.contains("act in it with execute"))
-        #expect(lent.contains("takes the tab back"))
+        #expect(lent.contains("Your next step then waits until they hand it back"))
         #expect(lent.contains("start a task of your own"))
         #expect(lent.contains("approve"))
     }

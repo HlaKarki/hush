@@ -56,6 +56,8 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
         let page: HushPage
         let look: DriveOverlay.Look
         let press: () -> Void
+        let stop: () -> Void
+        let tried: (String) -> Void
     }
     private struct ShownDrive {
         weak var page: HushPage?
@@ -99,12 +101,17 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
     var pageHost: NSView? { claudePage?.hostView ?? page?.hostView }
     var focusHost: NSView? {
         if claudePage != nil, claudeView.cover != .none { return claudeView.shield.made }
-        return claudePage?.hostView ?? overlay.dialog?.hostView ?? page?.hostView
+        return claudePage?.hostView ?? overlay.dialog?.hostView ?? driveShield ?? page?.hostView
+    }
+    private var driveShield: ClaudeShield? {
+        drives.values.first { $0.page === page && $0.view.shield.cover != .none }?.view.shield
     }
     var panes: [HushPage] { paneRefs.compactMap(\.page) }
 
     // The same panes again only move the focus, so no page view leaves the window.
     func show(_ next: [HushPage], focused: HushPage?) {
+        for gone in panes where !next.contains(where: { $0 === gone }) { gone.onShownMoved = nil }
+        for pane in next { pane.onShownMoved = { [weak self] in self?.placeOverPage() } }
         paneRefs = next.map { Pane(page: $0) }
         page = focused
         arrange()
@@ -162,9 +169,16 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
 
     // The user's own click in the page is what puts their keyboard there.
     func keysWent(to responder: NSResponder?) {
-        guard claudeView.cover == .keys, let host = claudePage?.hostView,
-              (responder as? NSView)?.isDescendant(of: host) == true else { return }
-        coverClaudePage(.none)
+        guard let view = responder as? NSView else { return }
+        if claudeView.cover == .keys, let host = claudePage?.hostView, view.isDescendant(of: host) { coverClaudePage(.none) }
+        for shown in drives.values where shown.view.shield.cover == .keys {
+            if let page = shown.page, Self.holds(page, view) { cover(page, in: shown.view, .none) }
+        }
+    }
+
+    // The size bar sits in the page's view and stays the user's, so a key or a click there isn't one in the page.
+    private static func holds(_ page: HushPage, _ view: NSView) -> Bool {
+        view.isDescendant(of: page.hostView) && page.screenChrome.map { view.isDescendant(of: $0) } != true
     }
 
     private func coverClaudePage(_ next: ClaudeCover) {
@@ -287,6 +301,7 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
         for (lend, shown) in drives where !next.contains(where: { $0.lend == lend && $0.page === shown.page }) {
             drives[lend] = nil
             let view = shown.view
+            cover(shown.page, in: view, .none)
             if animated {
                 Motion.exit(view, name: "drive", duration: 0.15) { view.removeFromSuperview() }
             } else {
@@ -294,25 +309,48 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
             }
         }
         for drive in next {
-            if let shown = drives[drive.lend] {
-                shown.view.show(drive.look, press: drive.press)
-                shown.view.isHidden = showsClaudePage
-                continue
+            let known = drives[drive.lend]?.view
+            let view = known ?? DriveOverlay()
+            view.pill.button.onClick = drive.press
+            view.pill.stop.onClick = drive.stop
+            view.shield.onTry = drive.tried
+            view.shield.onEnter = { [weak self, weak view, weak page = drive.page] in
+                if let view { self?.cover(page, in: view, .none) }
             }
-            let view = DriveOverlay()
-            view.show(drive.look, press: drive.press)
-            card.addSubview(view, positioned: .below, relativeTo: pick.slot)
-            drives[drive.lend] = ShownDrive(page: drive.page, view: view)
             view.isHidden = showsClaudePage
+            if known == nil {
+                card.addSubview(view, positioned: .below, relativeTo: pick.slot)
+                drives[drive.lend] = ShownDrive(page: drive.page, view: view)
+            }
+            // A click that let the user's keys in lasts as long as the look, so a refresh with the same one leaves the cover alone.
+            if view.look != drive.look {
+                view.show(drive.look)
+                cover(drive.page, in: view, drive.look.cover)
+            }
+            guard known == nil else { continue }
             placeDrives()
             if animated { Motion.enter(view, name: "drive", scale: 0.95, duration: 0.18, grow: view.pill) }
         }
     }
 
+    private func cover(_ page: HushPage?, in view: DriveOverlay, _ next: ClaudeCover) {
+        guard view.shield.cover != next else { return }
+        let at = mainWindow?.firstResponder as? NSView
+        let focused = at.map { at in at.isDescendant(of: view) || page.map { Self.holds($0, at) } == true } ?? false
+        view.shield.page = page
+        view.shield.cover = next
+        page?.ignoresPointer = next == .all
+        if focused { onFocusBack?() }
+    }
+
+    func drivenPage(under view: NSView) -> HushPage? { drives.values.first { $0.view.shield === view }?.page }
+
     private func placeDrives() {
         for shown in drives.values {
-            guard let host = shown.page?.hostView, let card = shown.view.superview else { continue }
+            guard let page = shown.page, let card = shown.view.superview else { continue }
+            let host = page.hostView
             shown.view.frame = host.superview.map { $0.convert(host.frame, to: card) } ?? card.bounds
+            shown.view.shield.frame = host.convert(page.shownFrame, to: shown.view)
             shown.view.layoutSubtreeIfNeeded()
         }
     }
@@ -349,8 +387,6 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
     func startPick() {
         guard let host = page?.hostView else { return }
         pick.view.start(over: host)
-        page?.onShownMoved = { [weak self] in self?.placeOverPage() }
-        pick.view.onStopped = { [weak page] in page?.onShownMoved = nil }
         placeOverPage()
     }
 

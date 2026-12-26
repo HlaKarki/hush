@@ -14,6 +14,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - You can end a task of Claude's with the X on its row or End Task in the row's menu. Hush asks first only while Claude is working, and Claude hears that you ended it.
 - When Claude finishes while you have its page open, the page stays and says "Claude is done". Close puts it away. A page you only watched closes when you leave it, and one you took over waits for you, marked Done in the sidebar.
 - A task whose Claude session is gone leaves the sidebar after 10 minutes, even one you took over, and a finished task no longer keeps Hush from updating by itself.
+- A tab an Ask Claude chat works in ignores your clicks and keys too, until you press Take over on its pill or ⌘⇧L. Claude then waits until you hand the tab back, where before a stray click ended its work there. The tab's row shows an orange dot while Claude waits for you or wants your OK.
 
 ### Fixed
 

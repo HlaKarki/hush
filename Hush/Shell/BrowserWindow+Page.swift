@@ -249,7 +249,8 @@ extension BrowserWindow {
         if appAsk?.focus() == true || openDialog?.focus() == true { return }
         // The engine can answer a close after the user opened the command bar, so the tab it shows next leaves the bar its keys.
         if commandBar?.isHidden == false { return }
-        guard let host = stage?.focusHost, let target = window?.focusPage(in: host), claudeTask == nil, page?.hasFocus != true else { return }
+        guard let host = stage?.focusHost, let target = window?.focusPage(in: host), claudeTask == nil, !(target is ClaudeShield),
+              page?.hasFocus != true else { return }
         Log.line("the page didn't take the focus, responder \(type(of: target))")
     }
 

@@ -8,12 +8,12 @@ type SpaceTabs = {
 };
 type HistoryRow = { url: string; title: string; visits: number; last: number };
 
-// drive is the tab of the Ask Claude chat that is asking, and taken is that tab once the user took it back.
+// drive is the tab of the Ask Claude chat that is asking, and taken is that tab while the user has it.
 export function lentAccess(mode: string | null | undefined): string {
   switch (mode) {
     case "actions": return "actions allowed";
-    case "drive": return "yours to act in until the user takes it back";
-    case "taken": return "read-only since the user took it back";
+    case "drive": return "yours to act in";
+    case "taken": return "the user has it, so your next step waits until they hand it back";
     default: return "read-only";
   }
 }

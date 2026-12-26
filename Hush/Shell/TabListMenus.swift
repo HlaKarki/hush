@@ -86,6 +86,9 @@ extension TabListView {
             menu.addItem(.separator())
         }
         if offersClaude {
+            if let title = row?.handTitle {
+                menu.addItem(ClosureItem(title) { [weak self] in self?.sidebar?.actions?.toggleDrive(tab: id) })
+            }
             menu.addItem(ClosureItem(row?.lent == nil ? "Lend to Claude" : "Stop Lending") { [weak self] in self?.sidebar?.actions?.toggleLend(tab: id) })
             if row?.lent != nil {
                 let acts = ClosureItem("Allow Claude to Act") { [weak self] in self?.sidebar?.actions?.toggleLendActions(tab: id) }

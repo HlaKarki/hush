@@ -91,7 +91,12 @@ extension BrowserWindow {
                 item.title = task.paused == nil || task.ask != nil ? "Take Over Claude's Page" : "Hand Back to Claude"
                 return task.ask == nil && !task.isDone
             }
-            item.title = page.flatMap { agents.lends.lend(for: $0) } == nil ? "Lend Tab to Claude" : "Stop Lending Tab"
+            let lend = page.flatMap { agents.lends.lend(for: $0) }
+            if let drive = lend?.drive, drive.hasPill {
+                item.title = drive.handTitle ?? "Take Over from Claude"
+                return drive.handTitle != nil
+            }
+            item.title = lend == nil ? "Lend Tab to Claude" : "Stop Lending Tab"
             return page != nil
         case #selector(app.makeDefaultBrowser(_:)):
             let isDefault = AppController.isDefaultBrowser

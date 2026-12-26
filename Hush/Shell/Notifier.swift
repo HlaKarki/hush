@@ -70,6 +70,11 @@ final class Notifier {
                        body: "Hand the page back when you're done with it."), sound: true)
     }
 
+    func post(waiting run: String, question: String) {
+        deliver(Posted(target: .chat(run), title: "Claude is waiting for you", subtitle: question,
+                       body: "Hand the tab back when you're done with it."), sound: true)
+    }
+
     // A chat that acts in the user's own tab asks there, so its banner opens the chat and the tab with it.
     func post(ok run: String, question: String, summary: String) {
         deliver(Posted(target: .chat(run), title: "Claude wants your OK", subtitle: question, body: summary), sound: true)

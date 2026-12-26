@@ -662,7 +662,10 @@ test("a page that crashes while the user has it says so, gives the task back, an
   expect(s.toast).toMatchObject({ shown: true, text: "Claude's page crashed, so Hush closed it" });
   expect(s.tasks.some((t: any) => t.shownInCard)).toBe(false);
   expect(rowOf(s, "fell")).toMatchObject({ mark: null, needsYou: false });
-  expect((await mcp.tool("execute", { task: "fell", code: "return 7" })).text).toStartWith("handed_back:");
+  const next = (await mcp.tool("execute", { task: "fell", code: "return 7" })).text;
+  expect(next).toStartWith("handed_back: the page the user had is gone, so nothing ran\n");
+  expect(next).toContain(" crashed, so Hush closed it");
+  expect(next).not.toContain("the user closed it");
   expect((await mcp.tool("task_end", { task: "fell" })).text).toBe("ended fell");
 
   await started("fell-asked");
@@ -673,9 +676,20 @@ test("a page that crashes while the user has it says so, gives the task back, an
   const lost = await ask;
   expect(lost.isError).toBe(true);
   expect(lost.text).toStartWith("handoff_lost: the page closed before the user finished");
+  expect(lost.text).toContain(" crashed, so Hush closed it");
   const after = await hush.waitFor("nothing asked", s => named(s, "fell-asked")?.handoff === null);
   expect(rowOf(after, "fell-asked")).toMatchObject({ needsYou: false });
   expect((await mcp.tool("task_end", { task: "fell-asked" })).text).toBe("ended fell-asked");
+
+  // With no call left to hear it, the next step does, and runs nothing.
+  await started("fell-late");
+  expect((await mcp.tool("handoff", { task: "fell-late", message: "Sign in.", wait_s: 1 })).text).toStartWith("handoff_pending: ");
+  await hush.call("debug.kill", { task: "fell-late" });
+  await hush.waitFor("the late ask gone", s => named(s, "fell-late")?.handoff === null);
+  const told = (await mcp.tool("execute", { task: "fell-late", code: "return 7" })).text;
+  expect(told).toStartWith("handed_back: the page for the handoff \"Sign in.\" closed before the user finished, so nothing ran\n");
+  expect(told).toContain("  the handoff's page closed before the user finished, so open it again");
+  expect((await mcp.tool("task_end", { task: "fell-late" })).text).toBe("ended fell-late");
 });
 
 test("the strip speaks an ask that comes to the shown page, then who has the page once it's answered, and an ended task takes its outline with it", async () => {

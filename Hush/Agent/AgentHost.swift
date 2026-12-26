@@ -170,9 +170,7 @@ final class AgentHost {
             return [:]
         case "task.act":
             let task = try liveTask(try args.required("name"))
-            if args["wait"]?.bool == true {
-                return try await act(task, client: client, call: args["call"]?.string, tracked: args["tracked"]?.bool == true)
-            }
+            if args["wait"]?.bool == true { return try await act(task, client: client, call: try args.required("call")) }
             // An agent that asks without wait expects to hear at once.
             if task.paused != nil { throw pausedFailure(task) }
             // This is all the word an older agent gets of a hand back, so its later steps run.
@@ -533,15 +531,11 @@ final class AgentHost {
     }
 
     // A step planned before the user had the page would run on a changed one, so the agent hears of the hand back first.
-    private func act(_ task: LiveTask, client: Int, call: String?, tracked: Bool) async throws -> JSON {
+    private func act(_ task: LiveTask, client: Int, call: String) async throws -> JSON {
         try checkHolder(task, client)
-        if tracked, let call {
-            let wasIdle = task.calls.isEmpty
-            task.calls.insert(RunningCall(client: client, id: call))
-            if wasIdle { onChange?() }
-        } else {
-            task.inCall = true
-        }
+        let wasIdle = task.calls.isEmpty
+        task.calls.insert(RunningCall(client: client, id: call))
+        if wasIdle { onChange?() }
         if task.paused != nil {
             return try await task.inbox.waitForHandBack(client: client, call: call) { waitingChanged(task) }
         }
@@ -651,6 +645,7 @@ final class AgentHost {
     private func emptied(_ task: LiveTask) {
         lose(task, .handoff)
         guard task.paused != nil else { return }
+        task.did = "the page the user had is gone"
         if !task.inbox.awaitsHandBack { task.handedBack = true }
         resume(task)
     }
@@ -664,6 +659,7 @@ final class AgentHost {
         task.did = kind == .approval
             ? "the outlined control for \"\(ask.text)\" left its page before the user answered"
             : "the page for the handoff \"\(ask.text)\" closed before the user finished"
+        task.handedBack = waiters.isEmpty
         if waiters.isEmpty { report(task, ["type": JSON(event)]) } else { log(task.record.name, ["event": JSON(event)]) }
         onAsk?(task.record.name, spaceName(task), nil)
         resume(task, quietly: true)

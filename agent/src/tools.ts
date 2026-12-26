@@ -445,20 +445,12 @@ export class Tools {
         case "execute": {
           const session = await this.session(want(args, "task"));
           if (typeof args.code !== "string") throw new ToolError("bad_args", "code must be a string");
-          try {
-            return executed(await session.execute(args.code, typeof args.timeout_ms === "number" ? args.timeout_ms : undefined, call));
-          } finally {
-            session.ended(call);
-          }
+          return executed(await session.execute(args.code, typeof args.timeout_ms === "number" ? args.timeout_ms : undefined, call).finally(() => session.ended(call)));
         }
         case "dialog": {
           const session = await this.session(want(args, "task"));
           if (typeof args.accept !== "boolean") throw new ToolError("bad_args", "accept must be true or false");
-          try {
-            return executed(await session.dialog(args.accept, typeof args.text === "string" ? args.text : undefined, args.page, call));
-          } finally {
-            session.ended(call);
-          }
+          return executed(await session.dialog(args.accept, typeof args.text === "string" ? args.text : undefined, args.page, call).finally(() => session.ended(call)));
         }
         case "handoff": {
           const session = await this.session(want(args, "task"));
@@ -753,6 +745,7 @@ function eventLines(events: TaskEvent[]): string[] {
       case "paused": return `  the user took over the task in Hush, so ${whileHeld}`;
       case "resumed": return "  the user handed the task back, so it runs again";
       case "handoff": return event.answer === "done" ? "  the user finished the handoff, so the task runs again"
+        : event.answer === "lost" ? "  the handoff's page closed before the user finished, so open it again and call handoff again if the step still needs the user"
         : "  the user cancelled the handoff, so stop that step and tell the user what you needed";
       case "approval": return event.answer === "approved" ? "  the user did the step you staged"
         : event.answer === "lost" ? `  ${stageLost}`

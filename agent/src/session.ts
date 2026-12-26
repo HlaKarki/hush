@@ -21,7 +21,7 @@ export type TaskEvent =
   | { type: "finished"; ok: boolean; value?: string; error?: string }
   | { type: "paused"; reason: string }
   | { type: "resumed" }
-  | { type: "handoff"; answer: "done" | "cancelled" }
+  | { type: "handoff"; answer: "done" | "cancelled" | "lost" }
   | { type: "approval"; answer: "approved" | "rejected" | "lost" }
   | { type: "dropped"; count: number };
 

@@ -460,7 +460,7 @@ export class WebKitSession implements Wire {
   private async waitForHandBack(call: Call): Promise<HandBack | undefined> {
     // Hush tells of a hand back once, so a call that can't pass it on must not ask.
     if (call.cancelled) throw new Cancelled();
-    const asked: Promise<HandBack | undefined> = this.control.call("task.act", withRun({ name: this.name, wait: true, call: call.id, tracked: true }), 0)
+    const asked: Promise<HandBack | undefined> = this.control.call("task.act", withRun({ name: this.name, wait: true, call: call.id }), 0)
       .then(reply => (reply?.handed_back ? reply : undefined));
     let back: HandBack | undefined;
     try {
@@ -484,12 +484,12 @@ export class WebKitSession implements Wire {
     this.handBacks++;
   }
 
-  // An older Hush has no task.unwait and never waits, so a refusal here means nothing.
   // Hush takes a call as running from its first task.act until this, so the tool that made it says when it ends.
   ended(call?: Call) {
     if (call) this.unwait(call.id);
   }
 
+  // An older Hush has no task.unwait and never waits, so a refusal here means nothing.
   private unwait(id: string) {
     this.control.call("task.unwait", { call: id }).catch(() => {});
   }
@@ -499,8 +499,10 @@ export class WebKitSession implements Wire {
     // The user may have picked another of the task's pages, so the result shows the one they had.
     const had = page ? this.byAgent.get(page) : undefined;
     if (had) this.current = had;
-    const gone = planned?.page.closed ? `\npage ${planned.id} is gone, the user closed it` : "";
-    return new ToolError("handed_back", head + gone, await this.proof(), await this.drain());
+    const proof = await this.proof(), events = await this.drain();
+    // A crash closes the page too, and its own event names the page.
+    const closed = planned?.page.closed && !events.some(event => event.type === "crashed");
+    return new ToolError("handed_back", head + (closed ? `\npage ${planned.id} is gone, the user closed it` : ""), proof, events);
   }
 
   // An answer reads the page fresh, so only the scripts already running have to stop.
@@ -536,7 +538,10 @@ export class WebKitSession implements Wire {
 
   async handoff(message: string, waitS?: number, call?: Call): Promise<{ answer: "done" | "cancelled"; proof: Proof; events: TaskEvent[] }> {
     this.check();
-    const reply = await this.ask("task.handoff", { name: this.name, message }, waitS, call);
+    const reply = await this.ask("task.handoff", { name: this.name, message }, waitS, call).catch(async error => {
+      if (error instanceof ControlError && error.code === "handoff_lost") throw new ToolError(error.code, error.reason, undefined, await this.drain());
+      throw error;
+    });
     this.gaveBack();
     return { answer: reply.answer === "done" ? "done" : "cancelled", proof: await this.proof(), events: await this.drain() };
   }
@@ -692,7 +697,8 @@ export class WebKitSession implements Wire {
         return this.push({ type: "resumed" });
       case "handoff_done":
       case "handoff_cancelled":
-        return this.push({ type: "handoff", answer: event.type === "handoff_done" ? "done" : "cancelled" });
+      case "handoff_lost":
+        return this.push({ type: "handoff", answer: event.type === "handoff_done" ? "done" : event.type === "handoff_lost" ? "lost" : "cancelled" });
       case "approval_done":
       case "approval_rejected":
       case "approval_lost":

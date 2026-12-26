@@ -9,6 +9,8 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - Claude typing in its page no longer moves your keyboard there, so what you type in the Ask panel beside it stays in the panel.
 - Claude no longer loses its place in a field when you click away from the page or its page comes into view.
 - Claude no longer gives up on a task when its Space takes more than 15 seconds to open on a busy Mac.
+- Claude can empty a field and select all of it with ⌘A. Both failed on every page.
+- A shortcut Claude presses no longer runs one of your extensions.
 
 ## 2026-12-15
 

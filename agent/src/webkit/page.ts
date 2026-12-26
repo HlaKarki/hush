@@ -84,8 +84,8 @@ const keys: Record<string, [string, number]> = {
 const letterCodes = "asdfhgzxcv_bqweryt123465=97-80]ou[ip_lj'k;\\,/nm.";
 const codeFor = (char: string) => Math.max(0, letterCodes.indexOf(char.toLowerCase()));
 const modNames: Record<string, string> = { Meta: "cmd", Control: "ctrl", Shift: "shift", Alt: "opt", ControlOrMeta: "cmd" };
-// An agent's window has no menu for Cmd keys to reach, so the editing ones go as the menu's selectors.
-const cmdSelectors: Record<string, string> = { a: "selectAll:", c: "copy:", v: "paste:", x: "cut:", z: "undo:" };
+// A page leaves these Command keys to the app's menu, which an agent's key never reaches.
+const menuKeys = ["a", "c", "v", "x", "z"];
 
 // Names the method code asked for that WebKit has no way to serve, rather than letting it read as undefined.
 export function strict<T extends object>(target: T, what: string): T {
@@ -427,17 +427,22 @@ export class Page {
       const parts = combo.split("+");
       const key = parts.length > 1 && parts.at(-1) === "" ? "+" : parts.pop()!;
       const mods = parts.filter(Boolean).map(part => modNames[part] ?? part.toLowerCase());
-      const action = mods.includes("cmd") ? (key.toLowerCase() === "z" && mods.includes("shift") ? "redo:" : cmdSelectors[key.toLowerCase()]) : undefined;
-      if (action) {
-        await this.call("input", { kind: "selector", name: action });
-        return;
-      }
       const [chars, code] = keys[key] ?? [key.length === 1 ? key : "", codeFor(key)];
       const shifted = mods.includes("shift") || (key.length === 1 && key !== key.toLowerCase());
-      const before = await this.inputCount("keyup", this.focusFrame);
+      const menuKey = mods.includes("cmd") && menuKeys.includes(key.toLowerCase());
+      const frame = this.focusFrame;
+      if (menuKey) await this.hush(frame, "globalThis.__hushInput.keydown = null").catch(() => {});
+      const before = await this.inputCount("keyup", frame);
       await this.call("input", { kind: "key", chars: mods.includes("shift") ? chars.toUpperCase() : chars, unmod: chars.toLowerCase(), code,
                                  mods: shifted && !mods.includes("shift") ? [...mods, "shift"] : mods });
-      await this.inputSettled("keyup", before, this.focusFrame);
+      await this.inputSettled("keyup", before, frame);
+      if (!menuKey || await this.hush(frame, "return globalThis.__hushInput.keydown?.defaultPrevented ?? false").catch(() => true)) return;
+      if (key.toLowerCase() === "a") {
+        await this.call("input", { kind: "selector", selector: "selectAll:" });
+        return;
+      }
+      throw new MissingError(`${combo} did nothing. The page has no shortcut for it, and Hush keeps an agent off the user's clipboard and undo, ` +
+        "so read text with innerText() or inputValue() and write it with insertText() or fill()");
     },
     type: async (text: string) => { for (const char of text) await this.keyboard.press(char === "\n" ? "Enter" : char); },
     insertText: async (text: string) => {
@@ -777,7 +782,7 @@ export class Locator {
     if (result !== "needsinput") return;
     // Playwright types through the platform after selecting the old text, and Hush's insertText is that path.
     if (value) await this.host.keyboard.insertText(value);
-    else await this.host.call("input", { kind: "selector", name: "deleteBackward:" });
+    else await this.host.call("input", { kind: "selector", selector: "deleteBackward:" });
   }
 
   async clear() { return this.fill(""); }

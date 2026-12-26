@@ -33,6 +33,8 @@ final class HushApplication: NSApplication {
     var onKeyBack: ((NSEvent) -> Bool)?
 
     override func sendEvent(_ event: NSEvent) {
+        // A key of Claude's that its page didn't use comes back here too, where it would run the user's shortcuts or land in the user's field.
+        if event.type == .keyDown, HushPage.sentByAgent(event) { return }
         Tracer.input(event)
         if event.type == .flagsChanged { onFlagsChanged?(event) }
         if event.type == .keyDown, onKeyBack?(event) == true { return }

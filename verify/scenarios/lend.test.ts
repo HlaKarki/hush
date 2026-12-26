@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
@@ -263,6 +263,31 @@ test("Allow Claude to Act lets execute click, and Claude's right click and typin
   const dark = await mcp.tool("execute", { task: "lent-1", code: "await page.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches, null, { timeout: 5000 }); return true" });
   expect(dark.text).toStartWith("value: true");
   await hush.call("debug.appearance", process.env.HUSH_APPEARANCE ? { name: process.env.HUSH_APPEARANCE } : {});
+});
+
+// WebKit hands a key the page leaves alone back to the app, where the user's own key would run a menu item or an extension's shortcut.
+test("Claude's shortcuts stay in the page: Cmd+A selects there, copy and undo say why they did nothing, and one the page leaves alone runs nothing of the user's", async () => {
+  const folder = join(hush.dir, "keys-extension");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Hush Keys", version: "1.0",
+    action: { default_popup: "popup.html" }, commands: { _execute_action: { suggested_key: { default: "Ctrl+Shift+Y" } } } }));
+  writeFileSync(join(folder, "popup.html"), "<!doctype html><title>Keys Popup</title>");
+  const { id } = await hush.call("debug.extension", { path: folder });
+  await hush.waitFor("its button", s => s.extensions.actions.some((a: any) => a.id === id));
+  await hush.call("debug.clipboard", { text: "the user's" });
+
+  const ran = await mcp.tool("execute", { task: "lent-1", code: `const press = combo => page.keyboard.press(combo).then(() => "ran", error => error.message.split(".")[0]);
+    await page.fill("#in", "old"); await page.evaluate(() => { keys.length = 0; });
+    const out = [await press("Meta+a")]; await page.keyboard.insertText("new"); out.push(await page.inputValue("#in"));
+    out.push(await press("Meta+a"), await press("Meta+c"), await press("Meta+z"));
+    await page.evaluate(() => document.querySelector("#in").addEventListener("keydown", e => { if (e.key === "z") e.preventDefault(); }));
+    out.push(await press("Meta+z")); await page.fill("#in", "").catch(error => out.push(error.message)); out.push("[" + await page.inputValue("#in") + "]");
+    return [...out, await press("Meta+Shift+y"), await page.evaluate(() => keys.join("").toLowerCase())].join(" | ")` });
+  // An extension's run reaches the window after the page heard the key, so a check that nothing ran waits past that.
+  await Bun.sleep(1200);
+  const after = await hush.state();
+  expect({ said: ran.text.split("\n")[0], popup: after.extensions.popup?.title ?? null, clipboard: after.clipboard }).toEqual({
+    said: "value: ran | new | ran | Meta+c did nothing | Meta+z did nothing | ran | [] | ran | aaczzy", popup: null, clipboard: "the user's" });
 });
 
 // Chromium asks for a page's menu only once the page has handled the press, so a page slow over its mousedown asks late.

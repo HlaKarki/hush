@@ -63,6 +63,8 @@ ${source}
   // WebKit hands a click or key to the page after Hush's call returns, so the driver waits on these counts.
   const input = globalThis.__hushInput = { mouseup: 0, click: 0, keyup: 0, input: 0, contextmenu: 0 };
   for (const type of Object.keys(input)) window.addEventListener(type, event => { if (event.isTrusted) input[type]++; }, true);
+  // This listener runs before the page's own, so the driver reads later whether the page took the key.
+  window.addEventListener("keydown", event => { if (event.isTrusted) input.keydown = event; }, true);
   const post = body => { try { window.webkit.messageHandlers.hush.postMessage(body); } catch {} };
   // A capturing listener also hears an image or script that failed to load, which targets its own element.
   window.addEventListener("error", event => { if (event.target === window) post({ type: "pageerror", world: "hush", message: event.message,

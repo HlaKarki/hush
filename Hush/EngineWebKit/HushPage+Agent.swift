@@ -897,6 +897,9 @@ extension HushPage: AgentDriven {
         }
     }
 
+    private static let agentKeys = NSHashTable<NSEvent>.weakObjects()
+    static func sentByAgent(_ key: NSEvent) -> Bool { agentKeys.contains(key) }
+
     private func input(_ args: [String: JSON]) async throws -> JSON {
         let kind = try args.required("kind")
         let web = try liveView
@@ -939,6 +942,7 @@ extension HushPage: AgentDriven {
                                                    isARepeat: false, keyCode: code) else {
                     throw ControlFailure("input_failed", "NSEvent refused the key \(chars)")
                 }
+                Self.agentKeys.add(event)
                 deliver(event)
             }
             return ["sent": true]
@@ -951,8 +955,8 @@ extension HushPage: AgentDriven {
             return ["sent": true]
         case "selector":
             focusView()
-            let name = try args.required("name")
-            return ["sent": JSON(web.tryToPerform(NSSelectorFromString(name), with: nil))]
+            let selector = try args.required("selector")
+            return ["sent": JSON(web.tryToPerform(NSSelectorFromString(selector), with: nil))]
         default:
             throw ControlFailure("bad_args", "args.kind must be click, down, up, drag, move, key, insert or selector")
         }

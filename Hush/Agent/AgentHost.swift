@@ -319,7 +319,8 @@ final class AgentHost {
         }
         if !take { try checkHolder(task, client, hint: ", pass take: true to take it over") }
         if let holder = task.holder, holder != client {
-            task.inbox.takeHandBackWaiters().finish(.failure(ControlFailure("task_held", "another agent session holds task \(task.record.name)")))
+            let waiters = task.inbox.takeWaiters() + task.inbox.takeHandBackWaiters()
+            waiters.finish(.failure(ControlFailure("task_held", "another agent session holds task \(task.record.name)")))
             waitingChanged(task)
         }
         task.holder = client

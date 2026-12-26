@@ -1116,6 +1116,20 @@ test("a waiting call goes with its agent, and fails when another session takes t
     await press("left");
     expect((await settled(mine, "the new session's call")).text).toStartWith(handedBack);
     expect((await taker.tool("task_end", { task: "left" })).isError).toBe(false);
+
+    // A handoff's call goes the same way, and the handoff itself stays up for the session that took the task.
+    expect((await start("moved", "/compose", taker)).isError).toBe(false);
+    const asked = taker.tool("handoff", { task: "moved", message: signIn });
+    await hush.waitFor("the handoff", s => task(s, "moved").reason === "handoff");
+    expect((await mcp.tool("task_start", { name: "moved", space: "general", allow, take: true })).isError).toBe(false);
+    expect((await settled(asked, "the handoff of the session that lost the task")).text).toStartWith("task_held: another agent session holds task moved");
+    const heir = mcp.tool("handoff", { task: "moved", message: signIn });
+    await Bun.sleep(500);
+    expect(task(await hush.state(), "moved").handoff).toBe(signIn);
+    await panel("moved").open();
+    await panel("moved").click(...center((await bar("moved")).done));
+    expect((await settled(heir, "the new session's handoff")).text).toStartWith("done: ");
+    expect((await mcp.tool("task_end", { task: "moved" })).isError).toBe(false);
   } finally {
     leaver.kill();
     taker.kill();

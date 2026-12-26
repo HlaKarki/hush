@@ -84,7 +84,7 @@ test("a staged build waits while the user is there, while a private window is op
   hush = await Hush.launch("update", { args, bundle: target });
   dir = hush.dir;
   let s = await hush.waitFor("Hello", s => s.page?.title === "Hello");
-  expect(s.update).toEqual({ waiting: null, state: "none" });
+  expect(s.update).toEqual({ waiting: null, state: "none", busy: [] });
   // scripts/install-webkit stages this layout only for a Hush that says it reads it.
   expect(Bun.spawnSync(["/usr/libexec/PlistBuddy", "-c", "Print :HushUpdateLayout", join(target, "Contents/Info.plist")]).stdout.toString().trim()).toBe("2");
   expect(running()).toBe(0);
@@ -122,7 +122,7 @@ test.skipIf(signed)("a build signed without a team refuses a staged build with t
   await hush.waitFor("Second", s => s.page?.title === "Second");
   expect(await say(away)).toBe("applying, Hush comes back hidden");
   const s = await hush.waitFor("the refusal", s => s.update.state.startsWith("refused"));
-  expect(s.update).toEqual({ waiting: null, state: `refused ${commit}: hush-update has no signing team` });
+  expect(s.update).toEqual({ waiting: null, state: `refused ${commit}: hush-update has no signing team`, busy: [] });
   expect(hush.alive()).toBe(true);
   expect(statSync(target).ino).toBe(before);
   expect(folders("next", "applying", "failed")).toEqual(["failed.noindex"]);
@@ -155,7 +155,7 @@ test.skipIf(!signed)("with the user away the build goes in, and the next launch 
     && s.little[0]?.title === "Little");
   expect(titles(s)).toEqual(["Second", "Third"]);
   expect(s.little.map((l: any) => [l.space, l.url])).toEqual([["general", fixtures.url("/little")]]);
-  expect(s.update).toEqual({ waiting: null, state: "none" });
+  expect(s.update).toEqual({ waiting: null, state: "none", busy: [] });
   expect(hush.log()).toContain(`update: now on ${commit}`);
   expect(s.toast?.shown ?? false).toBe(false);
   expect(read("last.json").reported).toBe(true);
@@ -175,7 +175,7 @@ test.skipIf(!signed)("a build whose files changed after signing is refused, and 
   await hush.waitFor("the build to be seen", s => s.update.waiting === commit);
   expect(await say(away)).toBe("applying, Hush comes back hidden");
   const s = await hush.waitFor("the refusal", s => s.update.state.startsWith("refused"));
-  expect(s.update).toEqual({ waiting: null, state: expect.stringContaining(`refused ${commit}: the staged build's signature doesn't hold`) });
+  expect(s.update).toEqual({ waiting: null, state: expect.stringContaining(`refused ${commit}: the staged build's signature doesn't hold`), busy: [] });
   expect(hush.alive()).toBe(true);
   expect(statSync(target).ino).toBe(before);
   expect(folders("next", "applying", "failed")).toEqual(["failed.noindex"]);
@@ -191,7 +191,7 @@ test.skipIf(!signed)("a build that names another app's id is refused, so no app 
   await hush.waitFor("the build to be seen", s => s.update.waiting === commit);
   expect(await say(away)).toBe("applying, Hush comes back hidden");
   const s = await hush.waitFor("the refusal", s => s.update.state.startsWith("refused"));
-  expect(s.update).toEqual({ waiting: null, state: expect.stringContaining(`refused ${commit}: the staged build is ${theirs}, another app`) });
+  expect(s.update).toEqual({ waiting: null, state: expect.stringContaining(`refused ${commit}: the staged build is ${theirs}, another app`), busy: [] });
   expect(hush.alive()).toBe(true);
   expect(statSync(target).ino).toBe(before);
   expect(folders("next", "applying", "failed")).toEqual(["failed.noindex"]);

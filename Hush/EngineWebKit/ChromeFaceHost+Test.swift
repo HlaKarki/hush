@@ -61,6 +61,10 @@ extension ChromeFaceHost {
             idle.stand(idle: (asked["idle"] as? NSNumber)?.doubleValue ?? 0, locked: asked["locked"] as? Bool == true)
             lookIdle()
             reply(nil, nil)
+        case "test.lock":
+            let name = asked["locked"] as? Bool == true ? idle.lockNames.locked : idle.lockNames.unlocked
+            DistributedNotificationCenter.default().postNotificationName(name, object: nil, userInfo: nil, deliverImmediately: true)
+            reply(nil, nil)
         default:
             return false
         }

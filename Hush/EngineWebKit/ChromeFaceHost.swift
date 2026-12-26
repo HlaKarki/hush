@@ -122,7 +122,7 @@ final class ChromeFaceHost {
     var revealed: [String: [String]] = [:]
     let settingsFile: URL?
     var settings = ExtensionSettings()
-    lazy var idle = FaceIdle { [weak self] in self?.lookIdle() }
+    lazy var idle = FaceIdle(testing: testing) { [weak self] in self?.lookIdle() }
     var nextSocket = 0
     private var ruleCounts: [String: (stamp: RuleStamp, count: Int)] = [:]
 

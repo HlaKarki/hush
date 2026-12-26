@@ -378,6 +378,15 @@ test("chrome.idle answers from the Mac's idle time and lock, and onStateChanged 
   expect(await heardFrom(mark)).toEqual([["idle", "idle"]]);
   await ask("stand", { idle: 0, locked: false });
   await until("active again", async () => (await heardFrom(mark)).length === 2);
+
+  // macOS tells Hush of a lock with a notice every app hears, so the test instance follows names of its own.
+  mark = await heardCount();
+  await say(page, "test.lock", { locked: true });
+  await until("the notice of a lock", async () => (await heardFrom(mark)).length === 1);
+  expect(await ask("idle", 15)).toBe("locked");
+  await say(page, "test.lock", { locked: false });
+  await until("the notice of an unlock", async () => (await heardFrom(mark)).length === 2);
+  expect(await heardFrom(mark)).toEqual([["idle", "locked"], ["idle", "active"]]);
 });
 
 test("the worker's last idle listener going stops Hush's idle timer, and a new one starts it", async () => {

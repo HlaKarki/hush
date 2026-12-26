@@ -844,6 +844,37 @@ test("a call made during a handoff waits for Done too, with no second notificati
   expect((await mcp.tool("task_end", { task: "form" })).isError).toBe(false);
 });
 
+test("a script that ran past its timeout runs nothing more once the user has finished a handoff or an approval", async () => {
+  expect((await start("late", "/compose")).isError).toBe(false);
+  const outlive = async () => {
+    const done = Bun.sleep(6500);
+    const code = `await new Promise(r => setTimeout(r, 6000)); ${mark}`;
+    expect((await mcp.tool("execute", { task: "late", code, timeout_ms: 200 })).text).toStartWith("timeout: ");
+    // Wrapped, since a bare promise would be awaited here and the script would wake before the ask.
+    return { done };
+  };
+  const afterHandoff = await outlive();
+  const handoff = mcp.tool("handoff", { task: "late", message: signIn });
+  await hush.waitFor("the handoff", s => task(s, "late").reason === "handoff");
+  await panel("late").open();
+  await panel("late").click(...center((await bar("late")).done));
+  expect((await settled(handoff, "the handoff")).text).toStartWith("done: ");
+  await afterHandoff.done;
+  expect((await run("late", title)).text).toStartWith("value: Compose");
+
+  const ref = (await mcp.tool("snapshot", { task: "late", full: true })).text.match(/button "Send".*?\[ref=(e\d+)\]/)![1]!;
+  const afterApproval = await outlive();
+  const approval = mcp.tool("approve", { task: "late", summary: send, ref });
+  await hush.waitFor("the approval", s => task(s, "late").reason === "approval");
+  await panel("late").open();
+  const { x, y, w, h } = task(await hush.state(), "late").card.frame;
+  await panel("late").click(x + w / 2, y + h * 0.75);
+  expect((await settled(approval, "the approval")).text).toStartWith("approved: ");
+  await afterApproval.done;
+  expect((await run("late", title)).text).toStartWith("value: Sent");
+  expect((await mcp.tool("task_end", { task: "late" })).isError).toBe(false);
+});
+
 test("a page the user closed while holding it is named as gone", async () => {
   expect((await start("closer", "/popup")).isError).toBe(false);
   expect((await run("closer", `const [next] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);

@@ -497,6 +497,12 @@ export class WebKitSession implements Wire {
     return new ToolError("handed_back", head + gone, await this.proof(), await this.drain());
   }
 
+  // An answer reads the page fresh, so only the scripts already running have to stop.
+  private gaveBack() {
+    this.handBacks++;
+    this.owed = undefined;
+  }
+
   private refuseStopped() {
     const script = this.scripts.getStore();
     if (!script) return;
@@ -525,6 +531,7 @@ export class WebKitSession implements Wire {
   async handoff(message: string, waitS?: number, call?: Call): Promise<{ answer: "done" | "cancelled"; proof: Proof; events: TaskEvent[] }> {
     this.check();
     const reply = await this.ask("task.handoff", { name: this.name, message }, waitS, call);
+    this.gaveBack();
     return { answer: reply.answer === "done" ? "done" : "cancelled", proof: await this.proof(), events: await this.drain() };
   }
 
@@ -569,6 +576,7 @@ export class WebKitSession implements Wire {
       if (error instanceof ControlError) throw new ToolError(error.code, error.reason, undefined, await this.drain());
       throw error;
     }
+    this.gaveBack();
     await this.unstage();
     if (reply.answer === "approved") await entry.page.settleNavigation(seq);
     return { answer: reply.answer === "approved" ? "approved" : "rejected", proof: await this.proof(), events: await this.drain() };

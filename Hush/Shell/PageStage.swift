@@ -93,7 +93,10 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
     }
 
     var pageHost: NSView? { claudePage?.hostView ?? page?.hostView }
-    var focusHost: NSView? { claudePage?.hostView ?? overlay.dialog?.hostView ?? page?.hostView }
+    var focusHost: NSView? {
+        if claudePage != nil, claudeView.shielded { return claudeView.shield.made }
+        return claudePage?.hostView ?? overlay.dialog?.hostView ?? page?.hostView
+    }
     var panes: [HushPage] { paneRefs.compactMap(\.page) }
 
     // The same panes again only move the focus, so no page view leaves the window.
@@ -127,7 +130,7 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
     // The user needs to act on a task's page, so it shows in the card under its strip while the tab's panes wait hidden.
     // It answers false when the page went away before the task could lend it, and the tab then stays as it was.
     @discardableResult
-    func showClaudePage(_ page: HushPage, task: AgentWindow, focus: Bool) -> Bool {
+    func showClaudePage(_ page: HushPage, task: AgentWindow, focus: Bool, shielded: Bool) -> Bool {
         if claudeWindow !== task || claudePage !== page {
             if let old = claudeWindow, old !== task { old.takeBack(wakeFor: nil, quiet: true) }
             guard task.lend(page, to: self) else { return false }
@@ -139,18 +142,37 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
             _ = hangPrompt.made?.show(host: nil, hung: false)
             setClaudeCovered(true)
         }
+        shieldClaudePage(shielded)
         claudeView.layoutSubtreeIfNeeded()
-        if focus { _ = mainWindow?.focusPage(in: page.hostView) }
+        if focus, let host = focusHost { _ = mainWindow?.focusPage(in: host) }
         return true
+    }
+
+    // Until the user takes the task over only Claude may touch its page, and the keyboard stays with whoever has it.
+    func shieldClaudePage(_ up: Bool) {
+        guard let claudePage, claudeView.shielded != up else { return }
+        let focused = claudeFocused
+        let shield = claudeView.shield.view
+        shield.page = claudePage
+        shield.isHidden = !up
+        claudePage.ignoresPointer = up
+        if focused, let host = focusHost { _ = mainWindow?.focusPage(in: host) }
+    }
+
+    private var claudeFocused: Bool {
+        (mainWindow?.firstResponder as? NSView).map { $0.isDescendant(of: claudeView.pageArea) } ?? false
     }
 
     // The card shows one of the task's pages while the task's own window keeps the others.
     func adoptClaudePage(_ page: HushPage) {
+        if claudePage !== page { claudePage?.ignoresPointer = false }
         claudePage = page
         claudeView.isHidden = false
         let host = page.hostView
         host.removeFromSuperview()
-        claudeView.pageArea.addSubview(host)
+        claudeView.pageArea.addSubview(host, positioned: .below, relativeTo: claudeView.shield.slot)
+        page.ignoresPointer = claudeView.shielded
+        claudeView.shield.made?.page = page
         host.frame = claudeView.pageArea.bounds
         host.autoresizingMask = [.width, .height]
         host.isHidden = false
@@ -170,9 +192,13 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
     // new page already belongs to another task.
     func letGoClaudePage(_ task: AgentWindow, quiet: Bool = false) {
         guard claudeWindow === task else { return }
-        let focused = (mainWindow?.firstResponder as? NSView).map { $0.isDescendant(of: claudeView.pageArea) } ?? false
+        let focused = claudeFocused
+        claudePage?.ignoresPointer = false
         claudePage?.hostView.removeFromSuperview()
         claudePage = nil
+        claudeView.shield.made?.page = nil
+        claudeView.shield.made?.isHidden = true
+        claudeBar.endHint()
         claudeWindow = nil
         claudeView.isHidden = true
         split.isHidden = false
@@ -205,12 +231,6 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
             for shown in drives.values { shown.view.isHidden = false }
             placeOverPage()
         }
-    }
-
-    // A click or key aimed at the task's page, so the window knows whose task the user took over.
-    func claudePageHit(_ hit: NSView?) -> HushPage? {
-        guard let hit, let page = claudePage, hit === page.hostView || hit.isDescendant(of: page.hostView) else { return nil }
-        return page
     }
 
     func refreshClaudeBar(_ info: ClaudePageBar.Info, pages: [String], shown: Int?) {

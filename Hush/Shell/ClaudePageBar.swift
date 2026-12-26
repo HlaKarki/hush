@@ -12,11 +12,16 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         var instruction: String?
         var frame: String?
         var pause: String?
+        // The user took the task over, so the page is theirs until they hand it back.
+        var held = false
         var address = ""
         var doing: String?
     }
 
     static let baseHeight: CGFloat = 40
+    private static let hintFor: TimeInterval = 3
+    private static let hintTitle = "Claude has this page"
+    private static let hintLine = "Take over to click or type"
     private static let titleFont = NSFont.systemFont(ofSize: 13, weight: .medium)
     private static let addressFont = NSFont.systemFont(ofSize: 13)
 
@@ -24,7 +29,7 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
     let title = NSTextField(labelWithString: "Claude's page")
     let address = NSTextField(labelWithString: "")
     let picker = MenuButton()
-    let pause = DialogButton(title: "Pause", role: .plain, compact: true)
+    let pause = DialogButton(title: "Take over", role: .plain, compact: true)
     let back = DialogButton(title: "Back to your tab", role: .plain, compact: true)
     let message = NSTextField(labelWithString: "")
     let note = NSTextField(labelWithString: "")
@@ -35,6 +40,9 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
     private let line = NSView()
     private(set) var info = Info()
     private(set) var askShown = false
+    // What the user just tried on Claude's page, while the strip answers it.
+    private(set) var hinted: String?
+    private var hintEnds: DispatchWorkItem?
 
     var onPause: (() -> Void)?
     var onBack: (() -> Void)?
@@ -104,10 +112,14 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         dot.color = next.needsYou ? .systemOrange : .secondaryLabelColor
         line.isHidden = !next.needsYou
         picker.isHidden = picker.items.numberOfItems < 2
-        pause.title = next.pause ?? "Pause"
+        let press = next.pause ?? "Take over"
+        if pause.title != press || pause.toolTip == nil {
+            pause.title = press
+            pause.toolTip = MenuCommands.tip(press, #selector(AppController.toggleLend(_:)))
+        }
         pause.isHidden = next.pause == nil || ask
-        title.stringValue = next.doing ?? "Claude's page"
-        title.toolTip = next.doing
+        if next.held || next.needsYou { endHint() }
+        paint()
         message.stringValue = next.message ?? ""
         message.toolTip = next.message
         message.isHidden = !ask
@@ -121,10 +133,49 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         done.isHidden = !(ask && handoff)
         cancel.isHidden = !(ask && handoff)
         reject.isHidden = !(ask && next.kind == .approval)
-        address.stringValue = next.address
-        address.toolTip = next.address.isEmpty ? nil : next.address
         if changed { needsLayout = true }
         needsDisplay = true
+    }
+
+    private var doing: String? { hinted == nil && !info.held ? info.doing : nil }
+
+    // The hint takes the title's and the address's own places and lights the button in its place, so nothing in the strip moves.
+    private func paint() {
+        let hints = hinted != nil
+        title.stringValue = hints ? Self.hintTitle : info.held ? "You have this page" : doing ?? "Claude's page"
+        title.toolTip = doing
+        address.stringValue = hints ? Self.hintLine : info.address
+        address.toolTip = hints || info.address.isEmpty ? nil : info.address
+        let role: DialogPanel.Role = hints || info.held ? .primary : .plain
+        if pause.role != role { pause.role = role }
+    }
+
+    // Answers whether this is a new try, so a run of clicks speaks and logs once.
+    func hint(_ what: String) -> Bool {
+        let new = hinted != what
+        let first = hinted == nil
+        hinted = what
+        hintEnds?.cancel()
+        let ends = DispatchWorkItem { [weak self] in self?.endHint() }
+        hintEnds = ends
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.hintFor, execute: ends)
+        guard first else { return new }
+        paint()
+        needsLayout = true
+        if let window {
+            NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+                .announcement: "\(Self.hintTitle). \(Self.hintLine).", .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        }
+        return new
+    }
+
+    func endHint() {
+        hintEnds?.cancel()
+        hintEnds = nil
+        guard hinted != nil else { return }
+        hinted = nil
+        paint()
+        needsLayout = true
     }
 
     func showPages(_ titles: [String], shown: Int?) {
@@ -173,7 +224,7 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         let titleWidth = ceil(title.cell?.cellSize.width ?? title.intrinsicContentSize.width)
         let titleX = dot.frame.maxX + 8
         // Claude's line can run long, so it takes at most half the room and the address keeps the rest.
-        let titleRoom = info.doing == nil ? titleWidth : min(titleWidth, max(0, (right - titleX) / 2))
+        let titleRoom = doing == nil ? titleWidth : min(titleWidth, max(0, (right - titleX) / 2))
         title.frame = NSRect(x: titleX, y: (Self.baseHeight - titleHeight) / 2, width: titleRoom, height: titleHeight)
         let addressHeight = address.intrinsicContentSize.height
         // The cell draws its text 2 pt in, so the address ends 2 pt before the button to keep its text at the edge.
@@ -210,12 +261,22 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
 final class ClaudePageView: NSView {
     let bar = ClaudePageBar()
     let pageArea = NSView()
+    var onTry: ((String) -> Void)?
+    var rowMenu: (() -> NSMenu?)?
+    lazy var shield = Later<ClaudeShield>({ ClaudeShield(frame: .zero) }, placed: { [weak self] made in
+        guard let self else { return }
+        made.frame = pageArea.bounds
+        made.onTry = { [weak self] what in self?.onTry?(what) }
+        made.rowMenu = { [weak self] in self?.rowMenu?() }
+    })
+    var shielded: Bool { shield.made?.isHidden == false }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         addSubview(pageArea)
         addSubview(bar)
+        pageArea.addSubview(shield.slot)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

@@ -679,9 +679,10 @@ test("a click on the Ask row starts a job whose task folds into its row, its han
   await closePanel();
   s = await openPanel();
   expect(s.answerCard).toMatchObject({ run: "ask:2", text: "" });
-  await hush.chatMenu("ask:2", "Pause");
-  s = await hush.waitFor("t1 paused", s => run(s, "ask:2")?.state === "running" && s.tasks[0]?.state === "paused"
-    && s.answerCard.status === "Paused");
+  await hush.chatMenu("ask:2", "Take Over");
+  // The page comes up with it, since a page taken over out of sight would leave the user nothing to use.
+  s = await hush.waitFor("t1 the user's", s => run(s, "ask:2")?.state === "running" && s.tasks[0]?.state === "paused"
+    && s.tasks[0].shownInCard && s.answerCard.status === "You have the page");
   // The menu leaves the dropdown open over the chat, and a click on the running chat's row opens the chat and shows its task.
   expect(s.answerCard.historyMenu).not.toBeNull();
   expect(s.answerCard).toMatchObject({ run: "ask:2", canSend: false });

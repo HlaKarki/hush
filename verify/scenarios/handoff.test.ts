@@ -188,8 +188,12 @@ test("an approval outlines the control, the user's click on it is the OK and the
   const answered = await Promise.race([call, Bun.sleep(10_000).then(() => { throw new Error("The user's click never answered the approve call") })]);
   expect(answered.text).toStartWith(`approved: the user clicked it: ${send}\npage p1: Sent: See you at 3`);
   const after = await hush.waitFor("the task running", s => task(s, "mail")?.state === "running");
-  expect(task(after, "mail")).toMatchObject({ approval: null, shownInCard: true, card: { bar: { needsYou: false, button: "Pause" } } });
+  expect(task(after, "mail")).toMatchObject({ approval: null, shownInCard: true, card: { bar: { needsYou: false, button: "Take over" } } });
   expect(after.notifications).toEqual([]);
+  // A second click often follows the user's OK, and by then the page is Claude's again.
+  await panel("mail").click(area.x + area.w / 2, area.y + area.h * 0.75);
+  const again = await hush.waitFor("the hint", s => task(s, "mail")?.card?.bar.hint === "click");
+  expect(task(again, "mail").state).toBe("running");
   expect(row(await hush.chatList(), "mail")).toMatchObject({ needsYou: false, mark: "task", spins: false });
 
   // The answer already told the agent, and the outline went with the stage.

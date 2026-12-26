@@ -733,7 +733,7 @@ function eventLines(events: TaskEvent[]): string[] {
       case "finished": return event.ok ? `  the paused code finished${event.value === undefined ? "" : `: ${event.value}`}`
         : `  the paused code failed: ${event.error}`;
       case "dropped": return `  ${event.count} older events dropped`;
-      case "paused": return `  the user ${event.reason === "user" ? "paused" : "took over"} the task in Hush, so ${heldTools} refuse until the user hands it back`;
+      case "paused": return `  the user took over the task in Hush, so ${heldTools} refuse until the user hands it back`;
       case "resumed": return "  the user handed the task back, so it runs again";
       case "handoff": return event.answer === "done" ? "  the user finished the handoff, so the task runs again"
         : "  the user cancelled the handoff, so stop that step and tell the user what you needed";

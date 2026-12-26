@@ -573,9 +573,7 @@ extension AppController {
     }
 
     var input: FakeInput {
-        FakeInput(window: main.window, littles: littles) { [self] hit in
-            if let page = main.stage?.claudePageHit(hit) { main.claudeTouched(page) }
-        }
+        FakeInput(window: main.window, littles: littles)
     }
 
     func shellFrame(_ view: NSView) -> JSON { subject.window?.contentView.map { Self.frame(view, in: $0) } ?? .null }

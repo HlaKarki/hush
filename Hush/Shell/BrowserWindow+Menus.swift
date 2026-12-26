@@ -28,6 +28,10 @@ extension BrowserWindow {
             item.title = "Undo Zap"
             return zap.count > 0
         }
+        if shieldFocused {
+            item.title = "Undo"
+            return true
+        }
         if undoReopens {
             item.title = "Undo Close Tab"
             return current?.recentlyClosed(1).isEmpty == false
@@ -83,6 +87,10 @@ extension BrowserWindow {
             return front != nil
         case #selector(duplicateShownTab(_:)): return front != nil
         case #selector(toggleLend(_:)):
+            if let task = claudeTask.flatMap({ agents.live[$0] }) {
+                item.title = task.paused == nil || task.ask != nil ? "Take Over Claude's Page" : "Hand Back to Claude"
+                return task.ask == nil
+            }
             item.title = page.flatMap { agents.lends.lend(for: $0) } == nil ? "Lend Tab to Claude" : "Stop Lending Tab"
             return page != nil
         case #selector(app.makeDefaultBrowser(_:)):

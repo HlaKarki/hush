@@ -267,7 +267,9 @@ extension AppController {
                     guard subject.claudeTask == task.record.name, let stage = subject.stage, stage.claudeWindow === task.window else { return .null }
                     let bar = stage.claudeBar
                     return [ "frame": shellFrame(stage.claudeView.pageArea),
+                             "pointer": JSON(stage.claudePage?.hearsPointer ?? false),
                              "bar": ["title": JSON(bar.title.stringValue), "titleCut": JSON(bar.titleCut), "address": JSON(bar.address.stringValue),
+                                     "hint": JSON(bar.hinted), "lit": JSON(bar.pause.role == .primary),
                                      "frame": shellFrame(bar),
                                      "needsYou": JSON(bar.info.needsYou),
                                      "button": bar.pause.isHidden ? .null : JSON(bar.pause.title),
@@ -591,7 +593,7 @@ extension AppController {
                     "rows": .array(sidebar.claudeRows.items.compactMap { item in
                         sidebar.claudeRows.rows[item.task].map { row in
                             ["task": JSON(item.task), "title": JSON(item.title), "needsYou": JSON(item.needsYou),
-                             "shown": JSON(item.shown), "working": JSON(item.working), "doing": JSON(row.doingShown),
+                             "shown": JSON(item.shown), "working": JSON(item.working), "doing": JSON(row.doingShown), "mark": JSON(row.detailShown),
                              "spins": JSON(sidebar.claudeRows.spinners[item.task].map { !$0.isHidden && $0.spins } ?? false), "frame": shellFrame(row)]
                         }
                     })],
@@ -1116,6 +1118,7 @@ extension AppController {
                 button.isHiddenOrHasHiddenAncestor ? nil : (button.image?.accessibilityDescription ?? button.accessibilityLabel() ?? button.title, tip)
             }
         }
+        pairs += dialogButtons(in: content).filter { !$0.isHiddenOrHasHiddenAncestor }.compactMap { button in button.toolTip.map { (button.title, $0) } }
         if let bar = find(ExtensionBar.self, in: content), !bar.isHiddenOrHasHiddenAncestor { pairs.append(("Extensions", bar.more.toolTip ?? "")) }
         if let list = find(ExtensionList.self, in: content), list.shown {
             pairs += [list.manage, list.store].filter { !$0.isHidden }.map { ($0.label.stringValue, $0.toolTip ?? "") }
@@ -1137,6 +1140,10 @@ extension AppController {
 
     static func buttons(in view: NSView) -> [NSButton] {
         view.subviews.flatMap { sub -> [NSButton] in (sub as? NSButton).map { [$0] } ?? buttons(in: sub) }
+    }
+
+    static func dialogButtons(in view: NSView) -> [DialogButton] {
+        view.subviews.flatMap { sub -> [DialogButton] in (sub as? DialogButton).map { [$0] } ?? dialogButtons(in: sub) }
     }
 
     static func fillButtons(in view: NSView) -> [FirstClickButton] {

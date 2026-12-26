@@ -5,7 +5,6 @@ import HushCore
 struct FakeInput {
     let window: NSWindow?
     let littles: [LittleWindow]
-    let onClick: (NSView?) -> Void
 
     func key(_ key: String, modifiers: [String], in panel: NSWindow? = nil) throws -> JSON {
         guard let main = panel ?? window else { throw ControlFailure("no_window", "there is no window for key events") }
@@ -196,8 +195,6 @@ struct FakeInput {
                 }
                 return event
             }
-            // A click on Claude's page is the user's own, so it takes the task over and goes to the page as any tab's click does.
-            onClick(hit)
             if hold > 0, hit is NSControl || hit is NSTextView {
                 // A tracking loop inside a main queue job, as this verb is, never runs the main queue, so the click goes from the run loop as the user's does.
                 // A plain NSTextField returns from its mouse down at once and acts on the up later, so the verb answers once the up has landed.
@@ -377,6 +374,7 @@ enum KeyCodes {
         "return": (36, "\r"), "tab": (48, "\t"), "space": (49, " "), "delete": (51, "\u{7f}"),
         "escape": (53, "\u{1b}"), "left": (123, "\u{f702}"), "right": (124, "\u{f703}"),
         "down": (125, "\u{f701}"), "up": (126, "\u{f700}"), "forwarddelete": (117, "\u{f728}"),
+        "home": (115, "\u{f729}"), "end": (119, "\u{f72b}"), "pageup": (116, "\u{f72c}"), "pagedown": (121, "\u{f72d}"),
     ]
 
     // Menus match a made event's Shift loosely (Ctrl+2 hits a Ctrl+Shift+2 item), so shortcuts get the event the

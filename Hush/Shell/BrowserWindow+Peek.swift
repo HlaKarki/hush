@@ -233,9 +233,9 @@ extension BrowserWindow {
         shell.peekSidebar(false)
     }
 
-    @objc func reloadPage(_ sender: Any?) { if !inWindow({ $0.reload() }) { page?.reload() } }
-    @objc func forceReloadPage(_ sender: Any?) { if !inWindow({ $0.reload(bypassingCache: true) }) { page?.reload(bypassingCache: true) } }
-    @objc func stopLoading(_ sender: Any?) { if !inWindow({ $0.stop() }) { page?.stop() } }
+    @objc func reloadPage(_ sender: Any?) { if !inWindow("reload", { $0.reload() }) { page?.reload() } }
+    @objc func forceReloadPage(_ sender: Any?) { if !inWindow("reload", { $0.reload(bypassingCache: true) }) { page?.reload(bypassingCache: true) } }
+    @objc func stopLoading(_ sender: Any?) { if !inWindow("stop", { $0.stop() }) { page?.stop() } }
     @objc func toggleDevTools(_ sender: Any?) { page?.toggleDevTools() }
     @objc func showConsole(_ sender: Any?) { page?.openDevTools(.console) }
     @objc func inspectElements(_ sender: Any?) { page?.openDevTools(.inspect) }
@@ -264,7 +264,7 @@ extension BrowserWindow {
     }
 
     @objc func goBack(_ sender: Any?) {
-        if inWindow({ $0.goBack() }) { return }
+        if inWindow("back", { $0.goBack() }) { return }
         if page?.canGoBack == true { page?.goBack() } else { returnToOpener() }
     }
 
@@ -280,7 +280,7 @@ extension BrowserWindow {
         guard let id = current?.list.active, let opener = openerOfShownTab else { return }
         closeAfterEvent(id, showing: opener)
     }
-    @objc func goForward(_ sender: Any?) { if !inWindow({ $0.goForward() }) { page?.goForward() } }
+    @objc func goForward(_ sender: Any?) { if !inWindow("forward", { $0.goForward() }) { page?.goForward() } }
 
     func unarchive(_ id: String) {
         guard let tabs = current, tabs.unarchive(id) else { return NSSound.beep() }

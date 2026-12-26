@@ -110,6 +110,6 @@ final class SidebarModelBuilder {
         let title = task.run.flatMap { host.runs.run($0)?.shownTitle } ?? task.record.name
         let working = task.working && task.ask == nil && task.paused == nil
         return SidebarClaudeRow(task: task.record.name, title: title, needsYou: task.ask != nil, shown: host.claudeTask == task.record.name,
-                                working: working, doing: working ? task.doing : nil)
+                                working: working, doing: working ? task.doing : nil, yours: task.paused != nil && task.ask == nil)
     }
 }

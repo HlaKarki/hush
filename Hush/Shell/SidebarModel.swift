@@ -74,7 +74,7 @@ extension SidebarAgent {
         case .stopped?: ("stop.circle.fill", "Stopped", .secondaryLabelColor, false)
         case .running?, nil:
             ask != nil || wantsOK ? ("hand.raised.fill", "Needs you", .systemOrange, false)
-                : paused ? ("pause.circle.fill", "Paused", color, false)
+                : paused ? ("pause.circle.fill", "You have the page", color, false)
                 : run != nil || working ? ("progress.indicator", "Running", color, true) : ("circle.fill", "Running", color, false)
         }
     }
@@ -113,6 +113,8 @@ struct SidebarClaudeRow: Equatable {
     let shown: Bool
     let working: Bool
     var doing: String? = nil
+    // The user took the page over and hasn't handed it back.
+    var yours = false
 }
 
 struct SidebarModel: Equatable {

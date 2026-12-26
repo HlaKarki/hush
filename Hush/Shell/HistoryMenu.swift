@@ -375,7 +375,7 @@ final class ChatHistoryRow: NSView {
             .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
         failed.contentTintColor = .systemRed
         failed.setAccessibilityElement(false)
-        paused.image = NSImage(systemSymbolName: "pause.circle", accessibilityDescription: "Paused")?
+        paused.image = NSImage(systemSymbolName: "pause.circle", accessibilityDescription: "You have the page")?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
         paused.contentTintColor = .secondaryLabelColor
         paused.setAccessibilityElement(false)

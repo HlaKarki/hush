@@ -512,6 +512,8 @@ final class BrowserWindow: NSObject, SidebarSource {
         stage?.onFocusBack = { [weak self] in self?.focusPage() }
         stage?.claudeBar.onBack = { [weak self] in self?.leaveClaudePage() }
         stage?.claudeBar.onPause = { [weak self] in self?.claudePause() }
+        stage?.claudeView.onTry = { [weak self] what in self?.claudeHint(what) }
+        stage?.claudeView.rowMenu = { [weak self] in self?.claudeTask.flatMap { self?.claudeRowMenu($0) } }
         stage?.claudeBar.onDone = { [weak self] in self?.claudeAnswer(yes: true) }
         stage?.claudeBar.onCancel = { [weak self] in self?.claudeAnswer(yes: false) }
         stage?.claudeBar.onReject = { [weak self] in self?.claudeAnswer(yes: false) }

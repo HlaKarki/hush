@@ -183,7 +183,9 @@ final class TabRowView: NSView, NSTextFieldDelegate {
 
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func accessibilityLabel() -> String? { label.stringValue }
+    // Said instead of the title, for a row whose mark says more than the title does.
+    var spoken: String?
+    override func accessibilityLabel() -> String? { spoken ?? label.stringValue }
     override func isAccessibilitySelected() -> Bool { selected || picked }
     override func accessibilityPerformPress() -> Bool { onPress?() ?? false }
 
@@ -196,6 +198,7 @@ final class TabRowView: NSView, NSTextFieldDelegate {
 
     var title: String { label.stringValue }
     var doingShown: String? { doingLabel.isHidden ? nil : doingLabel.stringValue }
+    var detailShown: String? { detail.isHidden ? nil : detail.stringValue }
     var titleFades: Bool { label.fades }
     var titleShows: Bool { label.frame.width > 0 }
     var titleRings: Bool { label.focusRingType != .none }
@@ -299,11 +302,12 @@ final class TabRowView: NSView, NSTextFieldDelegate {
         needsLayout = true
     }
 
-    func setDetail(_ text: String, tip: String) {
-        detail.isHidden = false
-        detail.stringValue = text
+    func setDetail(_ text: String?, tip: String?) {
         givenTip = tip
         showTip()
+        guard text != detailShown else { return }
+        detail.isHidden = text == nil
+        detail.stringValue = text ?? ""
         needsLayout = true
     }
 
@@ -454,7 +458,9 @@ final class TabRowView: NSView, NSTextFieldDelegate {
         // A label's intrinsic width leaves out its cell's text inset, so size the detail from its cell or the last letter clips.
         let detailWidth = detail.isHidden ? 0 : ceil(detail.cell?.cellSize.width ?? 0)
         let badges: CGFloat = (lentBadge.isHidden ? 0 : 20) + (audioButton.isHidden ? 0 : 20)
-        let trailing = (narrow && closeButton.isHidden ? 6 : 30) + badges
+        // A row with no X ends its detail near the edge, since the X's room would only leave a hole there.
+        let edge: CGFloat = closeButton.superview == nil && !detail.isHidden ? 12 : 30
+        let trailing = (narrow && closeButton.isHidden ? 6 : edge) + badges
         // A split cell keeps its few points for the title, so only a full row shows the slash.
         let mark: CGFloat = home != nil && !narrow ? ceil(slash?.cell?.cellSize.width ?? 0) + 2 : 0
         slash?.isHidden = mark == 0
@@ -473,7 +479,7 @@ final class TabRowView: NSView, NSTextFieldDelegate {
         let homeFrame = icon.frame.insetBy(dx: -4, dy: -4)
         homeButton?.frame = mark == 0 ? homeFrame : NSRect(x: homeFrame.minX, y: homeFrame.minY, width: lead + mark - homeFrame.minX, height: homeFrame.height)
         showTip()
-        detail.frame = NSRect(x: bounds.width - 30 - detailWidth, y: (bounds.height - detail.intrinsicContentSize.height) / 2,
+        detail.frame = NSRect(x: bounds.width - edge - detailWidth, y: (bounds.height - detail.intrinsicContentSize.height) / 2,
                               width: detailWidth, height: detail.intrinsicContentSize.height)
         lentBadge.frame = NSRect(x: bounds.width - 46, y: (bounds.height - 16) / 2, width: 16, height: 16)
         closeButton.frame = NSRect(x: bounds.width - 26, y: (bounds.height - 20) / 2, width: 20, height: 20)

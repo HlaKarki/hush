@@ -56,7 +56,7 @@ extension BrowserWindow {
             // A page opened beside a chat leaves the user's keys where they were, so the card never takes their typing away.
             let keep = focus ? nil : window?.firstResponder as? NSView
             claudeTask = name
-            guard stage.showClaudePage(page, task: task.window, focus: focus) else {
+            guard stage.showClaudePage(page, task: task.window, focus: focus, shielded: task.paused == nil) else {
                 claudeTask = nil
                 claudeTaskChanged()
                 return
@@ -70,12 +70,6 @@ extension BrowserWindow {
         } else {
             show()
         }
-    }
-
-    // A debug click on Claude's page is the user's own, so the task pauses as a real click does.
-    func claudeTouched(_ page: HushPage) {
-        guard let name = claudeTask, let task = agents.live[name], page === task.window.shown else { return }
-        agents.touch(task)
     }
 
     // The tab's prompt and find bar wait under Claude's page, and come back when the user returns.
@@ -156,12 +150,14 @@ extension BrowserWindow {
                                       message: inChat ? nil : ask?.text,
                                       instruction: inChat || ask?.kind != .approval ? nil : NeedsYouCard.approvalHint,
                                       frame: inChat ? nil : ask?.frame,
-                                      pause: ask != nil ? nil : (task.paused == nil ? "Pause" : "Hand back"),
+                                      pause: ask != nil ? nil : (task.paused == nil ? "Take over" : "Hand back"),
+                                      held: ask == nil && task.paused != nil,
                                       address: place,
                                       doing: task.working && ask == nil && task.paused == nil ? task.doing : nil)
         } ?? ClaudePageBar.Info()
         let names = task.window.pages.map(Self.pageTitle)
         stage.refreshClaudeBar(page, pages: names, shown: task.window.pages.firstIndex { $0 === shown })
+        stage.shieldClaudePage(task.paused == nil)
     }
 
     // A menu item doesn't truncate, so a long page title would make the whole menu that wide.
@@ -171,8 +167,15 @@ extension BrowserWindow {
     }
 
     func claudePause() {
-        guard let name = claudeTask else { return }
+        guard let name = claudeTask, let task = agents.live[name], task.ask == nil else { return }
+        if task.paused == nil { takeOver(name) } else { agents.togglePause(name) }
+    }
+
+    // Someone who takes a page over wants to use it, so it comes up if it isn't in the card and it gets the keyboard.
+    func takeOver(_ name: String) {
         agents.togglePause(name)
+        guard let task = agents.live[name], !task.window.pages.isEmpty else { return }
+        if claudeTask == name { focusPage() } else { showClaudePage(task: name, panel: false) }
     }
 
     func claudeAnswer(yes: Bool) {

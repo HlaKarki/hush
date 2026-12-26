@@ -78,11 +78,11 @@ extension BrowserWindow {
             let pause = switch live.map({ $0.ask?.kind }) ?? agent.ask {
             case .handoff: "Done"
             case .approval: "Reject"
-            case nil: (live.map { $0.paused != nil } ?? agent.paused) ? "Hand Back" : "Pause"
+            case nil: (live.map { $0.paused != nil } ?? agent.paused) ? "Hand Back" : "Take Over"
             }
             menu.addItem(ClosureItem(pause) { [weak self] in
                 guard let self, let task = task() else { return }
-                agents.togglePause(task)
+                if let live = agents.live[task], live.ask == nil, live.paused == nil { takeOver(task) } else { agents.togglePause(task) }
             })
         }
         if let run = agent.run {

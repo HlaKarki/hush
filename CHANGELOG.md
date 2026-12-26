@@ -4,6 +4,12 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 
 ## 2026-12-26
 
+### Changed
+
+- Claude's page ignores your clicks and keys while Claude has it, so a stray click no longer stops Claude. The strip above it says so and lights Take over, which gives you the page. Scrolling and Copy Link still work.
+- Take over and Hand back are one button, and ⌘⇧L does the same from the keyboard. Pause is gone, since Take over does what it did.
+- The strip and the row say who has the page: "You have this page", with Yours on the row.
+
 ### Fixed
 
 - Claude typing in its page no longer moves your keyboard there, so what you type in the Ask panel beside it stays in the panel.

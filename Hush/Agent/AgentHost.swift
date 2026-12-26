@@ -14,7 +14,7 @@ final class AgentHost {
         var unclaimed: DispatchWorkItem?
         // What hush-agent can't see through a page, like a navigation Hush stopped, waits here for task.events.
         let inbox = AgentInbox()
-        // Why the user holds the task, "touched", "user", "handoff" or "approval". Hush refuses the agent's actions until the user
+        // Why the user holds the task, "user", "handoff" or "approval". Hush refuses the agent's actions until the user
         // hands it back.
         var paused: String?
         // What the agent asked of the user, while the task waits on the user's answer.
@@ -451,11 +451,6 @@ final class AgentHost {
         spaces.find(task.record.space)?.name ?? task.record.space
     }
 
-    // The user's reload, Back or Forward on Claude's page changes the page under the agent, the same as a click in it.
-    func touch(_ task: LiveTask) {
-        pause(task, reason: "touched")
-    }
-
     private func pause(_ task: LiveTask, reason: String) {
         guard task.paused == nil else { return }
         task.paused = reason
@@ -479,8 +474,7 @@ final class AgentHost {
         if let summary = task.approval {
             return ControlFailure("paused", "Task \(name) waits on the user's OK for \"\(summary)\", so nothing ran. It runs again when the user clicks the outlined control or presses Reject.")
         }
-        let who = task.paused == "user" ? "the user paused task \(name) in Hush" : "the user took over task \(name) in Hush"
-        return ControlFailure("paused", "\(who), so nothing ran. It stays paused until the user hands it back, and task_list shows when it runs again.")
+        return ControlFailure("paused", "the user took over task \(name) in Hush, so nothing ran. It stays paused until the user hands it back, and task_list shows when it runs again.")
     }
 
     private func suspend(_ task: LiveTask, reason: String) {

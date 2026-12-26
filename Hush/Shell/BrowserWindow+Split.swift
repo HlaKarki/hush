@@ -196,9 +196,13 @@ extension BrowserWindow {
             if !zap.undo() { NSSound.beep() }
             return
         }
+        if shieldFocused { return claudeHint("undo") }
         if undoReopens { return reopen(nil) }
         NSApp.sendAction(Self.undoAction, to: nil, from: sender)
     }
+
+    // The shield takes no text, so without this Cmd+Z over Claude's page would reopen a tab the user isn't looking at.
+    var shieldFocused: Bool { app.little == nil && window?.firstResponder is ClaudeShield }
 
     // A page view answers as a requestor for typed text only while one of its fields, password ones too, has focus.
     var undoReopens: Bool {
@@ -228,7 +232,9 @@ extension BrowserWindow {
         duplicateTab(id)
     }
 
+    // One key gives a page to Claude and takes it back, whether that page is the user's tab or Claude's own.
     @objc func toggleLend(_ sender: Any?) {
+        if claudeTask != nil { return claudePause() }
         guard let id = front?.id else { return }
         toggleLend(tab: id)
     }

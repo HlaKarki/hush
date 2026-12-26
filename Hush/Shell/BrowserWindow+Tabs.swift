@@ -162,11 +162,6 @@ extension BrowserWindow {
             view = window.contentView?.hitTest(event.locationInWindow)
         }
         guard let view else { return }
-        // The user's own click or key on Claude's page takes the task over.
-        if let name = claudeTask, let task = agents.live[name], let page = stage?.claudePageHit(view), page === task.window.shown {
-            agents.touch(task)
-            return
-        }
         guard let pane = shownPanes.first(where: { view.isDescendant(of: $0.hostView) }) else { return }
         // The size bar and the margin around the frame are the user's own, so a click or a key there leaves Claude working in the tab.
         if event.type == .keyDown {

@@ -33,6 +33,20 @@ final class PageWebView: WKWebView, HoldsOffFocus {
     var reachesAll = false
     var agentCalls = 0
     var holdsOffFocus: Bool { agentCalls > 0 }
+    private var pointerAreas: [NSTrackingArea] = []
+    // WebKit hears the pointer through tracking areas even under another view, so they come off while only Claude may touch the page.
+    var ignoresPointer = false {
+        didSet {
+            guard ignoresPointer != oldValue else { return }
+            if ignoresPointer {
+                pointerAreas = trackingAreas.filter { $0.owner !== self }
+                pointerAreas.forEach(removeTrackingArea)
+            } else {
+                pointerAreas.forEach(addTrackingArea)
+                pointerAreas = []
+            }
+        }
+    }
     // A test instance starts no native drag at all, since one would follow the user's real pointer.
     static var refusesDrags = false
     static var silent = false

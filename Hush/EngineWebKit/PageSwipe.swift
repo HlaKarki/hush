@@ -121,6 +121,20 @@ extension PageWebView {
     }
 }
 
+enum PageScroll: String {
+    case pageUp = "scrollPageUp:", pageDown = "scrollPageDown:", lineUp = "scrollLineUp:", lineDown = "scrollLineDown:"
+    case top = "scrollToBeginningOfDocument:", bottom = "scrollToEndOfDocument:"
+}
+
+// What a view laid over the page needs from it, so the user can look around a page that only Claude may touch.
+extension HushPage {
+    func scroll(_ way: PageScroll) { _ = web?.perform(NSSelectorFromString(way.rawValue), with: nil) }
+    func canSwipe(_ way: HistorySwipe.Direction) -> Bool { (web as? PageWebView)?.swipeCan(way) ?? false }
+    static func fingers(_ event: NSEvent) -> CGPoint? { PageWebView.fingers(event) }
+    var dropTypes: [NSPasteboard.PasteboardType] { web?.registeredDraggedTypes ?? [] }
+    var hearsPointer: Bool { web.map { view in view.trackingAreas.contains { $0.owner !== view } } ?? false }
+}
+
 extension HushPage {
     func swipe(_ way: HistorySwipe.Direction) {
         switch way {

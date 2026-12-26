@@ -49,6 +49,7 @@ final class HushPage: NSObject {
     private var buildSoon: DispatchWorkItem?
     // The site's zoom, which the profile keeps per host. What the page shows is `zoom`.
     var zoomFactor: CGFloat = 1
+    var ignoresPointer = false { didSet { (web as? PageWebView)?.ignoresPointer = ignoresPointer } }
     var screen: ScreenMode?
     var screenLayout: ScreenLayout?
     var screenChrome: PageScreenChrome?
@@ -213,6 +214,7 @@ final class HushPage: NSObject {
         WebKitSPI.setAddsVisitedLinks.set(made, (profile.isOffRecord(self) ? 0 : 1) as UInt)
         settleBackdrop(made, committed: nil)
         web = made
+        made.ignoresPointer = ignoresPointer
         seat(made)
         applyAgent(reload: false)
         SiteNoteCenter.shared.watch(made, page: self)

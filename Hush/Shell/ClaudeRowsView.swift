@@ -70,8 +70,9 @@ final class ClaudeRowsView: NSView {
                 return made
             }()
             row.set(title: item.title, icon: NSImage(systemSymbolName: "bubble.left", accessibilityDescription: nil), selected: item.shown)
+            row.setDetail(item.yours ? "Yours" : nil, tip: item.yours ? "You have this page. Hand it back when you're done." : nil)
             row.setDoing(item.doing, marked: false)
-            row.setAccessibilityLabel(item.title)
+            row.spoken = item.yours ? "\(item.title), you have this page" : nil
             dots[item.task]?.color = item.needsYou ? .systemOrange : nil
             spinners[item.task]?.isHidden = !item.working
             spinners[item.task]?.spins = item.working

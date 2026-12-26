@@ -152,9 +152,11 @@ test("a handoff that runs out comes back pending, asking again doesn't notify tw
   const after = await hush.waitFor("the task running and back on the tab", s => task(s)?.state === "running" && !task(s)?.shownInCard);
   expect(after.notifications).toEqual([]);
 
-  const ran = await mcp.tool("execute", { task: "signin", code: "return 1" });
-  expect(ran.isError).toBe(false);
-  expect(ran.text).toContain("events:\n  the user cancelled the handoff, so stop that step and tell the user what you needed");
+  // No call heard the Cancel, so the next step hears it first and runs nothing.
+  const told = await mcp.tool("execute", { task: "signin", code: "return 1" });
+  expect(told.text).toStartWith(handedBack);
+  expect(told.text).toContain("events:\n  the user cancelled the handoff, so stop that step and tell the user what you needed");
+  expect((await mcp.tool("execute", { task: "signin", code: "return 1" })).text).toStartWith("value: 1\n");
   expect(logged()).toEqual(["handoff", "handoff_done", "handoff", "handoff_cancelled"]);
 });
 
@@ -227,9 +229,10 @@ test("an approval that runs out comes back pending, and Reject arrives as an eve
   const after = await hush.waitFor("the task running and back", s => task(s, "mail")?.state === "running" && !task(s, "mail")?.shownInCard);
   expect(after.notifications).toEqual([]);
 
-  const ran = await mcp.tool("execute", { task: "mail", code: "return await page.title()" });
-  expect(ran.text).toStartWith("value: Compose");
-  expect(ran.text).toContain("events:\n  the user rejected the step you staged, so don't do it and tell the user");
+  const told = await mcp.tool("execute", { task: "mail", code: "return await page.title()" });
+  expect(told.text).toStartWith(handedBack);
+  expect(told.text).toContain("events:\n  the user rejected the step you staged, so don't do it and tell the user");
+  expect((await mcp.tool("execute", { task: "mail", code: "return await page.title()" })).text).toStartWith("value: Compose");
   expect((await mcp.tool("execute", { task: "mail", code: outline })).text).toStartWith("value: |\n");
   // Off the card, the page takes back the size the agent gave it.
   const size = await mcp.tool("execute", { task: "mail", code: `await page.waitForFunction(() => innerWidth === 900 && innerHeight === 700, null, { timeout: 5000 });

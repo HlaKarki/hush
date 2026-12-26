@@ -45,7 +45,7 @@ final class AgentHost {
         var waiting: Bool { paused == "user" && inbox.awaitsHandBack }
         // Stays true until the hold ends, so the user gets one notice per hold.
         fileprivate var toldWaiting = false
-        // The user handed the page back while no call waited, so the next step hears of it instead of running.
+        // The user gave the page back and no call heard it, so the next step hears of it instead of running.
         fileprivate var handedBack = false
         // Set from an act to the drain that ends the call, so a Hand back while Claude is inside one says nothing.
         fileprivate var inCall = false
@@ -663,11 +663,8 @@ final class AgentHost {
         }
         let event = "\(ask.kind.rawValue)_\(yes ? "done" : word)"
         let reply: JSON = ["answer": JSON(word), "url": JSON(url)]
-        if waiters.isEmpty {
-            task.inbox.miss(ask.kind.rawValue, ask.text, event: event, reply: reply)
-        } else {
-            task.handedBack = false
-        }
+        if waiters.isEmpty { task.inbox.miss(ask.kind.rawValue, ask.text, event: event, reply: reply) }
+        task.handedBack = waiters.isEmpty
         log(name, ["event": JSON(event)])
         if task.holder == nil { clearStage(task) }
         onAsk?(name, spaceName(task), nil)

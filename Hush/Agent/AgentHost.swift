@@ -45,6 +45,8 @@ final class AgentHost {
     private(set) var live: [String: LiveTask] = [:]
     // A start reads the saved record before its profile loads and joins live only after, so an end in between would be undone.
     private var starting: [String: Int] = [:]
+    // A start joins live only after its profile loads, so a client that leaves before then is noted here and its start gives up.
+    private var gone: Set<Int> = []
     let lends: Lends
     private var dialogTimers: [ObjectIdentifier: DispatchWorkItem] = [:]
     // hush-agent answers dialogs through a wk verb. One that never does would freeze its page, so Hush cancels it. An agent
@@ -181,6 +183,7 @@ final class AgentHost {
         defer {
             starting[name, default: 1] -= 1
             if starting[name] == 0 { starting[name] = nil }
+            if starting.isEmpty { gone = [] }
         }
         let saved: TaskRecord?
         do { saved = try TaskStore.read(name, root: root) } catch {
@@ -193,6 +196,7 @@ final class AgentHost {
             throw ControlFailure("space_mismatch", "task \(name) belongs to the \(saved.space) Space")
         }
         let profile = try await spaces.profileForAgent(of: space)
+        guard !gone.contains(client) else { throw ControlFailure("client_gone", "the agent that asked for task \(name) left before it started") }
         // Another start for this name may have finished while the profile loaded.
         if let task = live[name] { return try await rejoin(task, space: space, allow: allow, client: client, take: take, run: run) }
 
@@ -347,6 +351,7 @@ final class AgentHost {
 
     // A task whose agent went away keeps running for a while, so a restarted hush-agent can pick it up as it was.
     func clientClosed(_ client: Int) {
+        if !starting.isEmpty { gone.insert(client) }
         for task in live.values where task.holder == client {
             task.holder = nil
             armUnclaimed(task)

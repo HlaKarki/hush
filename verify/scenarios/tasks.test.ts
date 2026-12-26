@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
+import { ControlClient } from "../../agent/src/control";
 
 // S3 start or resume a task, with S2's suspend: a task runs in its Space's profile in a window nobody sees, its
 // tabs and popups stay there, and its pages come back after Hush restarts.
@@ -60,6 +61,19 @@ test("bad names, bad allow entries, unknown Spaces and a second Space for one ta
   expect(await code({ name: "x", space: "campus", allow: ["example.edu", "example.edu/grades"] })).toBe("bad_allow");
   expect(await code({ name: "grades", space: "personal", allow: [] })).toBe("space_mismatch");
   expect(await hush.call("task.end", { name: "nope" }).then(() => "no error", (e: any) => e.code)).toBe("unknown_task");
+});
+
+test("an agent that leaves while its task's Space still loads starts nothing there", async () => {
+  expect((await hush.call("spaces.list")).find((s: any) => s.id === "personal").loaded).toBe(false);
+  const agent = await ControlClient.connect(join(hush.dir, "control.sock"));
+  agent.call("task.start", { name: "left", space: "personal", allow: ["*"] }).catch(() => {});
+  await Bun.sleep(1);
+  agent.close();
+  // This start waits on the same load behind the first, so its answer says the first one is over too.
+  await hush.call("task.start", { name: "stayed", space: "personal", allow: ["*"] });
+  expect((await hush.call("task.list")).map((t: any) => t.name).sort()).toEqual(["grades", "stayed"]);
+  expect(existsSync(join(hush.dir, "tasks", "left"))).toBe(false);
+  await hush.call("task.end", { name: "stayed" });
 });
 
 test("a tab and a window.open popup from a task page stay in the task's hidden window", async () => {

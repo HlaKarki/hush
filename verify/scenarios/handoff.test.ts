@@ -989,6 +989,37 @@ test("a dialog on a page the user has is theirs, waits while they are on another
   await hush.key("escape");
   await titled("sheet", "answer false");
   await press("sheet");
+
+  // Its dialog stops every page of one web process, so one asking behind the pop-up comes into the card.
+  const behind = (message: string, ms: number) => `window.open('/second'); setTimeout(() => document.title = confirm('${message}') ? '${message} yes' : '${message} no', ${ms})`;
+  await run("sheet", mark);
+  const front = async () => task(await hush.state(), "sheet").pages.map((p: any) => p.shown);
+  expect((await halves("sheet", behind("Behind?", 600), behind("Unwatched?", 1500))).isError).toBe(false);
+  await take("sheet");
+  await tap("sheet", "top");
+  await asked("Behind?");
+  expect(await front()).toEqual([true, false]);
+  // The user can leave it for the pop-up, and a hand back keeps the card on the page they were on.
+  await panel("sheet").menu(...center((await bar("sheet")).pickerFrame), "Second");
+  await hush.waitFor("the pop-up picked", s => s.sheet === null && task(s, "sheet").pages[1].shown);
+  await panel("sheet").click(...center((await bar("sheet")).buttonFrame));
+  await hush.waitFor("the page handed back", s => task(s, "sheet").state === "running");
+  await Bun.sleep(300);
+  expect(await front()).toEqual([false, true]);
+  await panel("sheet").click(...center((await bar("sheet")).buttonFrame));
+  await asked("Behind?");
+  expect(await front()).toEqual([true, false]);
+  await hush.key("return");
+  await titled("sheet", "Behind? yes");
+
+  const asks = confirms();
+  await tap("sheet", "bottom");
+  await leave("sheet");
+  await hush.waitFor("the confirm nobody watches", () => confirms() > asks);
+  await panel("sheet").open();
+  await asked("Unwatched?");
+  await hush.key("return");
+  await titled("sheet", "Unwatched? yes");
   expect((await mcp.tool("task_end", { task: "sheet" })).isError).toBe(false);
 });
 

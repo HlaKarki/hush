@@ -702,6 +702,7 @@ final class HushPage: NSObject {
 
     // A page's window.print() holds its script until the preview ends, so a page with a print up counts as holding a dialog.
     var holdsDialog: Bool { openDialog != nil || webDialog != nil || !signIns.isEmpty }
+    var holdsScriptDialog: Bool { presented.map { [.alert, .confirm, .prompt].contains($0.dialog.kind) } ?? false }
 
     // Sleep drops the web view and its process and keeps the page's state, so the page comes back where it was when it shows.
     // A page with text typed into a field stays awake, the way Chromium refuses to discard one with form edits.

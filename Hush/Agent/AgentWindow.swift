@@ -43,9 +43,10 @@ final class AgentPanel: NSPanel {
     override func performClose(_ sender: Any?) {}
 }
 
-// A page with no presenter answers its dialog No at once, so one on a page the user has waits here until they are on it.
+// A page with no presenter answers its dialog No at once, so a page the user has holds it here until the card shows that page.
 private final class WaitingDialogs: PageDialogPresenter {
-    func present(_ dialog: PageDialog, from page: HushPage, reply: @escaping (PageDialogAnswer) -> Void) {}
+    var onAsk: ((HushPage) -> Void)?
+    func present(_ dialog: PageDialog, from page: HushPage, reply: @escaping (PageDialogAnswer) -> Void) { onAsk?(page) }
     func dismissDialog(from page: HushPage) {}
     func withdraw(from page: HushPage) {}
 }
@@ -61,6 +62,7 @@ final class AgentWindow {
     private weak var stage: PageStage?
     private weak var dialogs: PageDialogPresenter?
     private let waiting = WaitingDialogs()
+    private var handing = false
     // The prompt of the window that last showed the task, so an ask on a page the user has waits for them to come back to it.
     private weak var asker: PagePermissionPresenter?
     var onPagesChanged: (() -> Void)?
@@ -99,6 +101,11 @@ final class AgentWindow {
         panel.contentView = content
         self.dialogs = dialogs
         browser = engine.makeBrowser(profile, window: panel, id: id)
+        // A page the user just left is handed here again, so only a new ask brings its page into the card.
+        waiting.onAsk = { [weak self] page in
+            guard let self, !handing else { return }
+            surface(page)
+        }
         // Tabs and popups an agent page opens arrive here, because the page asks for them in its own browser.
         browser.onNewPage = { [weak self] page, _, _, _ in
             guard let self else { return }
@@ -131,7 +138,22 @@ final class AgentWindow {
 
     // A task's pages ask whoever has them, so every change of hands and every move in or out of the card comes through here.
     func settleHands() {
+        handAll()
+        surface()
+    }
+
+    private func handAll() {
         for page in pages { hand(page) }
+    }
+
+    // A script dialog stops every page of its web process, so its page can't wait behind the shown one.
+    // It runs a turn later because the page asks from inside WebKit's call and coming up swaps its presenter.
+    private func surface(_ asked: HushPage? = nil) {
+        DispatchQueue.main.async { [weak self, weak asked] in
+            guard let self, isInCard, usersHave(), shown?.holdsScriptDialog != true,
+                  let page = pages.first(where: { $0 !== self.shown && $0.holdsScriptDialog && (asked == nil || $0 === asked) }) else { return }
+            reveal(page)
+        }
     }
 
     private func hand(_ page: HushPage) {
@@ -140,7 +162,11 @@ final class AgentWindow {
         if page.isUsers, !users { page.dropSignIns(.rejectProtectionSpace) }
         page.isUsers = users
         let answers: PageDialogPresenter? = !users ? dialogs : page === shown && isInCard ? stage?.claudeDialogs() : waiting
-        if page.dialogs !== answers { page.dialogs = answers }
+        if page.dialogs !== answers {
+            handing = true
+            page.dialogs = answers
+            handing = false
+        }
         let asks = users ? asker : nil
         guard page.permissions !== asks else { return }
         page.dropAsks()
@@ -162,10 +188,12 @@ final class AgentWindow {
     @discardableResult
     func lend(_ page: HushPage, to stage: PageStage) -> Bool {
         guard pages.contains(where: { $0 === page }) else { return false }
+        let opening = !isInCard
         self.stage = stage
         asker = stage.asker
         bring(page, to: stage)
         lease(leased)
+        if opening { surface() }
         onPagesChanged?()
         return true
     }
@@ -188,7 +216,7 @@ final class AgentWindow {
         guard let from = stage else { return }
         stage = nil
         shown = nil
-        settleHands()
+        handAll()
         from.letGoClaudePage(self, quiet: quiet)
     }
 
@@ -204,7 +232,7 @@ final class AgentWindow {
         shown = page
         onShown?(page)
         // A question the old page asks leaves with it, so the keyboard it held is free for the new page.
-        settleHands()
+        handAll()
         // The new page comes in first, since a page that leaves the card takes the user's keyboard with it.
         stage.adoptClaudePage(page)
         if let old, old !== page { hold(old) }

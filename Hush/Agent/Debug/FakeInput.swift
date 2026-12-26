@@ -49,6 +49,29 @@ struct FakeInput {
         return ["key": JSON(key), "clicked": JSON(clicked)]
     }
 
+    // AppKit ends an undo step after each event it takes off its queue, and fake input never sits there, so an empty event goes through it.
+    static func passEvent() async {
+        let mark = Int.random(in: 1...Int(Int32.max))
+        guard let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: 0, context: nil, subtype: 0, data1: mark, data2: 0) else { return }
+        var monitor: Any?
+        await withCheckedContinuation { passed in
+            var waiting: CheckedContinuation<Void, Never>? = passed
+            let done: @MainActor @Sendable () -> Void = {
+                waiting?.resume()
+                waiting = nil
+            }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .applicationDefined) { taken in
+                if taken.data1 == mark { done() }
+                return taken
+            }
+            NSApp.postEvent(event, atStart: false)
+            // A nested loop like a menu's leaves the event in the queue.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: done)
+        }
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
+
     static func modifierFlags(_ names: [String]) throws -> NSEvent.ModifierFlags {
         var flags: NSEvent.ModifierFlags = []
         for name in names {

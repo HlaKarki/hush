@@ -1147,10 +1147,13 @@ test("an approve repeated after its wait ran out reads the click the user alread
   const ref = (await mcp.tool("snapshot", { task: "twice", full: true })).text.match(/button "File" \[ref=(e\d+)\]/)![1]!;
   const ask = { task: "twice", summary: send, ref, wait_s: 1 };
   expect((await mcp.tool("approve", ask)).text).toStartWith("approval_pending: ");
+  // A stale ref leaves the outline and the ask as they were, so the user's click still counts.
+  expect((await mcp.tool("approve", { ...ask, ref: "e999" })).text).toStartWith("bad_ref: e999 isn't a visible control");
   await panel("twice").open();
   const { x, y, w, h } = task(await hush.state(), "twice").card.frame;
   await panel("twice").click(x + w / 2, y + h * 0.75);
   await hush.waitFor("the page filed", s => task(s, "twice").pages[0].title === "Filed");
+  await hush.waitFor("the click heard", s => task(s, "twice").approval === null, 5000);
   // The call that ran out is over, so a Hand back with nothing waiting says so.
   await hush.waitFor("the last toast gone", s => !s.toast?.shown);
   await take("twice");

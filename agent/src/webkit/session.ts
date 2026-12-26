@@ -545,8 +545,12 @@ export class WebKitSession implements Wire {
         if (this.started.lent) await this.act();
         // A task already waiting on this OK would hold the act until the user answers, so only another one asks.
         else if (asked !== "waiting") await this.act(call);
-        await this.unstage();
-        await this.stage(entry, ref);
+        const old = this.staged;
+        await this.stage(entry, ref).catch(async error => {
+          // Arming takes the old outline off first, so an ask that still waits gets it back.
+          if (old && !this.staged && asked === "waiting") await this.stage(old.entry, old.ref).catch(() => {});
+          throw error;
+        });
       }
     }
     const seq = this.feed.seq;
@@ -589,6 +593,8 @@ export class WebKitSession implements Wire {
     const missing = async (why: string) => new ToolError("bad_ref", `${ref} ${why}, so take a new snapshot and pass the ref of the control the user should click`,
       await this.proof(), await this.drain());
     if (!(await locator.isVisible().catch(() => false))) throw await missing(`isn't a visible control on ${entry.id}`);
+    // Off before the mark, since taking an outline off the same control would take the new mark with it.
+    await this.unstage();
     await locator.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
     const mark = randomUUID();
     const marked = await locator.mark(mark).catch(() => null);

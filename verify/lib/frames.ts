@@ -9,6 +9,10 @@ export async function cover(hush: Hush, covered: boolean) {
   if (occluded !== covered) throw new Error(`debug.occlusion left the window ${occluded ? "covered" : "shown"}`);
 }
 
+// WebKit tells Hush about a new selection or a focused field in the page's next frame, so a key or a click that needs it waits for two.
+export const twoFrames = (page: { evaluate: Function }): Promise<void> =>
+  page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+
 // The wait runs in the harness, since a covered page's own timers slow down.
 export async function drawn(hush: Hush, args: { tab?: string; page?: number }, ms = 400) {
   const count = async () => (await hush.call("debug.eval", { ...args, js: `

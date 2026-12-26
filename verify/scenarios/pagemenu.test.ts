@@ -3,6 +3,7 @@ import { Hush, expectQuit } from "../lib/hush";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { serveFixtures } from "../lib/fixtures";
+import { twoFrames } from "../lib/frames";
 import type { Page } from "playwright-core";
 
 // S26 the page's right-click menu: Hush drops the items it can't serve, and an item picked while the menu is open
@@ -67,18 +68,18 @@ test("a misspelled word's menu keeps the suggestions and Add to Dictionary and l
 test("Opt+Cmd+U opens the page's source in a new tab of the Space that shows, with the page as its opener", async () => {
   const before = await hush.state();
   const page = new URL(before.page.url);
-  const source = `view-source:${page.href}`;
+  const source = `view-source:${page.href}`, title = `view-source:${page.host}${page.pathname}`;
   const loads = fixtures.userAgents(page.pathname).length;
   await hush.key("u", "cmd", "opt");
-  const after = await hush.waitFor("the source tab", s => s.page?.url === source && !s.page.loading);
+  const active = (s: any) => s.tabs.general.open.find((t: any) => t.id === s.tabs.general.active);
+  const after = await hush.waitFor("the source tab", s => s.page?.url === source && active(s)?.title === title && !s.page.loading);
   // WebKit's source is a second fetch of the page, so it sends the page's own agent and never CFNetwork's with the app's name.
   const agents = fixtures.userAgents(page.pathname);
   expect(agents.length).toBe(loads + 1);
   expect(new Set(agents)).toEqual(new Set([agents[0]]));
   expect(after.space).toBe(before.space);
   expect(after.tabs.general.open).toHaveLength(before.tabs.general.open.length + 1);
-  const tab = after.tabs.general.open.find((t: any) => t.id === after.tabs.general.active);
-  expect(tab).toMatchObject({ url: source, title: `view-source:${page.host}${page.pathname}`, opener: before.tabs.general.active });
+  expect(active(after)).toMatchObject({ url: source, opener: before.tabs.general.active });
   await hush.capture("source");
 });
 
@@ -225,6 +226,7 @@ async function menusPoint(page: Page, id: string, select = ""): Promise<[number,
     text.selectNodeContents(part);
     return (part.firstChild ? text : part).getBoundingClientRect().toJSON();
   }, [id, select]);
+  await twoFrames(page);
   return [pane.x + r.x + Math.min(30, r.width / 2), pane.y + r.y + r.height / 2];
 }
 
@@ -248,11 +250,10 @@ test("a link's menu inside a selection adds Copy, Copy Link to Highlight, Print 
   let s = await menuOf(await menusPoint(page, "inlink", "inpara"), linkMenu, "Copy");
   expect(s.pageMenu.items).toEqual(["Open Link in New Tab", "Open Link in Split View", "Open Link in Private Window", "", "Save Link As…", "Copy Link Address", "",
     "Copy", "Copy Link to Highlight", "Print…", "", "Inspect", "", "Speech"]);
-  s = await hush.waitFor("the selection copied", s => s.clipboard !== "before");
-  expect(s.clipboard).toBe(selected);
+  await hush.waitFor("the selection copied", s => s.clipboard === selected);
   await menuOf(await menusPoint(page, "inlink", "inpara"), linkMenu, "Copy Link to Highlight");
-  s = await hush.waitFor("the highlight's link copied", s => s.clipboard !== selected);
-  expect(s.clipboard).toBe(`${url}#:~:text=words%20before%20the%20inner%20link%20and%20words%20after`);
+  const highlight = `${url}#:~:text=words%20before%20the%20inner%20link%20and%20words%20after`;
+  s = await hush.waitFor("the highlight's link copied", s => s.clipboard === highlight);
   // Chromium prints a selection picked from its menu alone.
   await menuOf(await menusPoint(page, "inlink", "inpara"), linkMenu, "Print…");
   s = await hush.waitFor("the selection's preview", s => s.webDialog.shown?.preview?.pages > 0);
@@ -280,8 +281,7 @@ test("an image's menu copies the image's address and searches Google for the ima
   let s = await menuOf(await menusPoint(page, "img"), imageMenu, "Copy Image Address");
   const items: string[] = s.pageMenu.items;
   expect(items.slice(items.indexOf("Copy Image"), items.indexOf("Copy Image") + 3)).toEqual(["Copy Image", "Copy Image Address", "Search Google for Image"]);
-  s = await hush.waitFor("the image's address copied", s => s.clipboard !== "before");
-  expect(s.clipboard).toBe(image);
+  s = await hush.waitFor("the image's address copied", s => s.clipboard === image);
   const tabs = s.tabs.general.open.length;
   await menuOf(await menusPoint(page, "img"), imageMenu, "Search Google for Image");
   const search = `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(image)}`;
@@ -329,6 +329,7 @@ test("a field's menu has Undo, Redo, Paste and Match Style and Select All in Chr
   }
   await hush.click(x, y);
   await hush.waitFor("the keyboard back in the page", s => s.responder.inPage);
+  await twoFrames(page);
   const undone = async () => {
     await hush.key("z", "cmd");
     await page.waitForFunction(() => document.querySelector("input")!.value === "", undefined, { timeout: 5000 });
@@ -344,5 +345,6 @@ test("a field's menu has Undo, Redo, Paste and Match Style and Select All in Chr
   await hush.waitFor("the field's tab again", s => s.page?.url?.includes("/menus"));
   await hush.click(x, y);
   await hush.waitFor("the keyboard in the page once more", s => s.responder.inPage);
+  await twoFrames(page);
   await undone();
 });

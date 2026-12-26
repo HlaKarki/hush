@@ -738,7 +738,7 @@ const becomes = async (what: string, name: string, js: string, right: (value: an
     await Bun.sleep(50);
     value = await inPage(name, js);
   }
-  expect({ what, value, right: right(value) }).toEqual({ what, value, right: true });
+  if (!right(value)) throw new Error(`${what} never came, the page answers ${JSON.stringify(value)}`);
 };
 
 test("the scroll keys and the trackpad move whatever scrolls in Claude's page, an inner box or a frame too, and still do once the user had it", async () => {
@@ -780,7 +780,8 @@ test("the scroll keys and the trackpad move whatever scrolls in Claude's page, a
 
 test("the keyboard goes into Claude's page only when the user puts it there, and never to a question left on their own tab under it", async () => {
   await started("typed");
-  await ran("typed", `await page.goto(${JSON.stringify(fixtures.url("/compose"))}); await page.evaluate(() => document.querySelector("button").focus())`);
+  await ran("typed", `await page.goto(${JSON.stringify(fixtures.url("/compose"))}); await page.locator("textarea").click(); await page.keyboard.type("Der");
+    await page.keyboard.press("ArrowLeft"); await page.keyboard.type("a"); await page.evaluate(() => document.querySelector("button").focus())`);
   const { x, y, w, h } = named(await shown("typed"), "typed").card.frame;
   expect((await mcp.tool("task_end", { task: "typed" })).text).toBe("ended typed");
   const done = await hush.waitFor("the page Done", s => named(s, "typed")?.state === "done");
@@ -791,8 +792,18 @@ test("the keyboard goes into Claude's page only when the user puts it there, and
   await hush.click(x + w / 2, y + h / 4);
   await hush.waitFor("the keyboard in the page", s => s.responder.inPage);
   await hush.key("x");
-  await becomes("the user's letter in the page", "typed", "return document.querySelector('textarea').value", value => value === "x");
+  const letter = "return document.querySelector('textarea').value";
+  await becomes("the user's letter in the page", "typed", letter, value => value === "Dearx");
   expect(await inPage("typed", "return document.title")).toBe("Compose");
+  // The page came here from the task's own window, and what Claude typed there can still be undone, one edit at a time.
+  for (const left of ["Dear", "Der", ""]) {
+    await hush.key("z", "cmd");
+    await becomes(`"${left}" after Cmd+Z`, "typed", letter, value => value === left);
+  }
+  for (const left of ["Der", "Dear", "Dearx"]) {
+    await hush.key("z", "cmd", "shift");
+    await becomes(`"${left}" after Cmd+Shift+Z`, "typed", letter, value => value === left);
+  }
   await backToTab();
 
   await hush.newTab(fixtures.url("/confirm?under"));

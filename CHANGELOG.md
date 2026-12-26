@@ -34,6 +34,9 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - When a chat needs you while you have another of Claude's pages open, that page stays in front and the chat asks in the panel.
 - When a page of Claude's crashes while you have it, Hush says so and Claude carries on. The task used to wait for a page that was gone.
 - A right click on Back or Forward over a page of Claude's lists that page's history. It listed the history of your own tab behind it.
+- ⌘Z in a page still works after you look at another tab and come back. It did nothing there before.
+- On a page Claude filled in, ⌘Z takes back one of Claude's edits at a time once you have the page.
+- ⌘Z in the address field or the Ask panel no longer undoes what you typed in the page.
 
 ## 2026-12-15
 

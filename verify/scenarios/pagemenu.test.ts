@@ -316,4 +316,33 @@ test("a field's menu has Undo, Redo, Paste and Match Style and Select All in Chr
   s = await menuOf(end, items => items.includes("Paste"), "Undo");
   await page.waitForFunction(() => document.querySelector("input")!.value === "");
   expect(await field()).toEqual({ value: "", start: 0, end: 0 });
+  await menuOf(end, items => items.includes("Paste"), "Redo");
+  await page.waitForFunction(() => document.querySelector("input")!.value === "abc def");
+
+  // The address field sits in the same window as the page, and its Cmd+Z stays its own.
+  await hush.key("l", "cmd");
+  await hush.waitFor("the address field", s => s.responder.inAddress);
+  for (const shift of [[], ["shift"]] as "shift"[][]) {
+    await hush.key("z", "cmd", ...shift);
+    await Bun.sleep(300);
+    expect((await field()).value).toBe("abc def");
+  }
+  await hush.click(x, y);
+  await hush.waitFor("the keyboard back in the page", s => s.responder.inPage);
+  const undone = async () => {
+    await hush.key("z", "cmd");
+    await page.waitForFunction(() => document.querySelector("input")!.value === "", undefined, { timeout: 5000 });
+    await hush.key("z", "cmd", "shift");
+    await page.waitForFunction(() => document.querySelector("input")!.value === "abc def", undefined, { timeout: 5000 });
+  };
+  await undone();
+
+  // The page's edits outlast a look at another tab.
+  await hush.newTab(fixtures.url("/hello"));
+  await hush.waitFor("another tab", s => s.page?.title === "Hello" && !s.page.loading);
+  await hush.key("w", "cmd");
+  await hush.waitFor("the field's tab again", s => s.page?.url?.includes("/menus"));
+  await hush.click(x, y);
+  await hush.waitFor("the keyboard in the page once more", s => s.responder.inPage);
+  await undone();
 });

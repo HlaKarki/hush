@@ -88,6 +88,49 @@ final class PageWebView: WKWebView, HoldsOffFocus {
         return super.responds(to: selector)
     }
 
+    // A window has one undo manager for everything in it, so a page's edits in there would answer Cmd+Z from the address field.
+    private lazy var edits = Edits(of: self)
+    override var undoManager: UndoManager? { edits }
+
+    // WebKit clears a page's edits when its view changes windows, and a tab the user leaves does that, so its Cmd+Z would be dead once they come back.
+    override func viewWillMove(toWindow window: NSWindow?) {
+        edits.moving = true
+        defer { edits.moving = false }
+        super.viewWillMove(toWindow: window)
+    }
+
+    private final class Edits: UndoManager {
+        var moving = false
+        private weak var view: PageWebView?
+
+        init(of view: PageWebView) { self.view = view }
+
+        override func removeAllActions(withTarget target: Any) {
+            if !moving { super.removeAllActions(withTarget: target) }
+        }
+
+        // AppKit ends a step with each of the user's events and Claude's edits come without one, so a form Claude filled would all go with one Cmd+Z.
+        override func registerUndo(withTarget target: Any, selector: Selector, object: Any?) {
+            guard let page = view?.owner, page.agentRig != nil, !page.isUsers, !isUndoing, !isRedoing else {
+                return super.registerUndo(withTarget: target, selector: selector, object: object)
+            }
+            groupsByEvent = false
+            beginUndoGrouping()
+            super.registerUndo(withTarget: target, selector: selector, object: object)
+            endUndoGrouping()
+            groupsByEvent = true
+        }
+
+        // WebKit names an edit after it registers it, and a name with no step open would open one.
+        override func setActionName(_ name: String) {
+            if groupingLevel > 0 { super.setActionName(name) }
+        }
+    }
+
+    // WebKit leaves both to the window, which only knows its own manager, so the page's view takes them first.
+    @objc func undo(_ sender: Any?) { edits.undo() }
+    @objc func redo(_ sender: Any?) { edits.redo() }
+
     // WebKit spends a click into an inactive window on raising it where Chromium also clicks the page, and a test window is never key, so the page takes the click as Chromium does.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -157,7 +200,15 @@ final class PageWebView: WKWebView, HoldsOffFocus {
     }
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        item.action == Self.matchStyle ? responds(to: Self.plain) : super.validateUserInterfaceItem(item)
+        switch item.action {
+        case Self.matchStyle: return responds(to: Self.plain)
+        case #selector(undo(_:)): return edits.canUndo
+        case #selector(redo(_:)):
+            // The window writes a field's "Redo Typing" into this item, so the page writes its own over it.
+            (item as? NSMenuItem)?.title = edits.redoMenuItemTitle
+            return edits.canRedo
+        default: return super.validateUserInterfaceItem(item)
+        }
     }
 
     // WebKit starts a drag with the mouse down it kept and a native drag follows the user's pointer, so a drag from the agent's own press never starts.

@@ -438,7 +438,7 @@ export class Page {
       await this.inputSettled("keyup", before, frame);
       if (!menuKey || await this.hush(frame, "return globalThis.__hushInput.keydown?.defaultPrevented ?? false").catch(() => true)) return;
       if (key.toLowerCase() === "a") {
-        await this.call("input", { kind: "selector", selector: "selectAll:" });
+        await this.perform("selectAll:");
         return;
       }
       throw new MissingError(`${combo} did nothing. The page has no shortcut for it, and Hush keeps an agent off the user's clipboard and undo, ` +
@@ -579,6 +579,12 @@ export class Page {
 
   async hush(frame: string | null, body: string, args: Record<string, unknown> = {}): Promise<any> {
     return this.call("js", { body, args, frame: frame ?? undefined });
+  }
+
+  async perform(selector: "selectAll:" | "deleteBackward:") {
+    // The agent runs from its checkout, so it can be newer than the Hush it drives, and an older Hush answers false here.
+    const { sent } = await this.call("input", { kind: "selector", selector });
+    if (!sent) throw new MissingError("this Hush is older than its agent and can't do that yet, so ask the user to update it with Restart to Update in the Hush menu");
   }
 
   async inputCount(type: string, frame: string | null = null): Promise<number> {
@@ -782,7 +788,7 @@ export class Locator {
     if (result !== "needsinput") return;
     // Playwright types through the platform after selecting the old text, and Hush's insertText is that path.
     if (value) await this.host.keyboard.insertText(value);
-    else await this.host.call("input", { kind: "selector", selector: "deleteBackward:" });
+    else await this.host.perform("deleteBackward:");
   }
 
   async clear() { return this.fill(""); }

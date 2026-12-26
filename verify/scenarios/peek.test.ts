@@ -543,19 +543,23 @@ test("task_end leaves a page the user looks at open as Done: they can use it, no
   expect(rowOf(left, "looked")).toBeUndefined();
 });
 
-test("a page the user took over stays as Done once they leave it, and Close, ⌘W or its row's X closes it", async () => {
-  for (const [name, close] of [
-    ["kept-close", async () => hush.click(...center(strip(await shown("kept-close"), "kept-close").buttonFrame))],
-    ["kept-key", async () => { await shown("kept-key"); await hush.key("w", "cmd"); }],
-    ["kept-x", async () => {
+test("a page the user took over, or a sign-in they opened, stays as Done once they leave it, and Close, ⌘W or its row's X closes it", async () => {
+  const asks = async (name: string) =>
+    expect((await mcp.tool("handoff", { task: name, message: "Sign in.", wait_s: 1 })).text).toStartWith("handoff_pending");
+  for (const [name, have, close] of [
+    ["kept-close", () => takenOver("kept-close"), async () => hush.click(...center(strip(await shown("kept-close"), "kept-close").buttonFrame))],
+    ["kept-key", () => takenOver("kept-key"), async () => { await shown("kept-key"); await hush.key("w", "cmd"); }],
+    ["kept-asked", async () => { await takenOver("kept-asked"); await backToTab(); await asks("kept-asked"); await shown("kept-asked"); },
+      async () => { await shown("kept-asked"); await hush.key("w", "cmd"); }],
+    ["kept-x", async () => { await asks("kept-x"); await shown("kept-x"); }, async () => {
       await hush.hover(...center(rowOf(await hush.state(), "kept-x").frame));
       const s = await hush.waitFor("the row's X", s => rowOf(s, "kept-x")?.close);
       expect(s.tips).toContainEqual(["Close", "Close"]);
       await hush.click(...center(rowOf(s, "kept-x").close));
     }],
-  ] as [string, () => Promise<unknown>][]) {
+  ] as [string, () => Promise<unknown>, () => Promise<unknown>][]) {
     await started(name);
-    await takenOver(name);
+    await have();
     await backToTab();
     const pages = (await hush.state()).counts.pages;
     expect((await mcp.tool("task_end", { task: name })).text).toBe(`ended ${name}`);
@@ -607,12 +611,95 @@ test("the X on a task's row ends it at once while Claude rests and asks first wh
   await hush.key("escape");
   const kept = await hush.waitFor("the question gone", s => s.ask === null);
   expect(rowOf(kept, "busy")).toMatchObject({ working: true });
-  const button = (await cross()).ask.buttons[0];
-  await hush.click(...center(button.frame));
+
+  // No shortcut reaches Claude's page while the question is up.
+  await shown("busy");
+  await cross();
+  await hush.key("l", "cmd", "shift");
+  await hush.key("w", "cmd");
+  const still = await hush.state();
+  expect(still.ask?.title).toBe("End busy?");
+  expect(named(still, "busy")).toMatchObject({ state: "running", shownInCard: true });
+  await hush.key("escape");
+  await backToTab();
+
+  // The question comes up over one that the user's own tab asks, and leaves that one as it was.
+  await hush.call("debug.eval", { js: `setTimeout(() => { window.answered = confirm("Leave the page?"); }, 0); return 1` });
+  const asks = (s: any) => s.sheet?.message === "Leave the page?" && s.responder.class === "DialogPanel";
+  await hush.waitFor("the tab's own question", asks);
+  await cross();
+  await hush.key("escape");
+  await hush.waitFor("only the tab's question left", s => s.ask === null && asks(s));
+  await hush.click(...center((await cross()).ask.buttons[0].frame));
   await hush.waitFor("the task gone", s => !named(s, "busy") && !rowOf(s, "busy"));
   const said = await script;
   expect(said.isError).toBe(true);
   expect(said.text).toContain("task_closed: the user closed task busy in Hush");
+  await hush.waitFor("the keyboard back in the tab's question", asks);
+  await hush.key("escape");
+  await hush.waitFor("the tab's question answered", s => !s.sheet);
+  expect((await hush.call("debug.eval", { js: "return window.answered" }) as any).value).toBe(false);
+});
+
+test("the question about ending a task goes away when Claude ends that task first", async () => {
+  await started("brief");
+  const script = mcp.tool("execute", { task: "brief", doing: "Reading the form.", code: `
+    for (let i = 0; i < 40; i++) await page.evaluate(() => new Promise(r => setTimeout(r, 50)));` });
+  await hush.waitFor("Claude at work", s => rowOf(s, "brief")?.working === true);
+  await hush.hover(...center(rowOf(await hush.state(), "brief").frame));
+  await hush.click(...center(rowOf(await hush.waitFor("the row's X", s => rowOf(s, "brief")?.close), "brief").close));
+  await hush.waitFor("the question", s => s.ask?.title === "End brief?");
+  expect((await script).isError).toBe(false);
+  expect((await mcp.tool("task_end", { task: "brief" })).text).toBe("ended brief");
+  await hush.waitFor("the question gone with its task", s => s.ask === null && !named(s, "brief"));
+});
+
+test("a page that crashes while the user has it says so, gives the task back, and a sign-in on it ends with its own error", async () => {
+  await started("fell");
+  await takenOver("fell");
+  await hush.call("debug.kill", { task: "fell" });
+  const s = await hush.waitFor("the page gone and the task Claude's", s => named(s, "fell")?.pages.length === 0 && named(s, "fell").reason === null);
+  expect(s.toast).toMatchObject({ shown: true, text: "Claude's page crashed, so Hush closed it" });
+  expect(s.tasks.some((t: any) => t.shownInCard)).toBe(false);
+  expect(rowOf(s, "fell")).toMatchObject({ mark: null, needsYou: false });
+  expect((await mcp.tool("execute", { task: "fell", code: "return 7" })).text).toStartWith("handed_back:");
+  expect((await mcp.tool("task_end", { task: "fell" })).text).toBe("ended fell");
+
+  await started("fell-asked");
+  const ask = mcp.tool("handoff", { task: "fell-asked", message: "Sign in." });
+  await hush.waitFor("the ask", s => named(s, "fell-asked")?.handoff === "Sign in.");
+  await shown("fell-asked");
+  await hush.call("debug.kill", { task: "fell-asked" });
+  const lost = await ask;
+  expect(lost.isError).toBe(true);
+  expect(lost.text).toStartWith("handoff_lost: the page closed before the user finished");
+  const after = await hush.waitFor("nothing asked", s => named(s, "fell-asked")?.handoff === null);
+  expect(rowOf(after, "fell-asked")).toMatchObject({ needsYou: false });
+  expect((await mcp.tool("task_end", { task: "fell-asked" })).text).toBe("ended fell-asked");
+});
+
+test("the strip speaks an ask that comes to the shown page, then who has the page once it's answered, and an ended task takes its outline with it", async () => {
+  await started("spoken");
+  await ran("spoken", `await page.goto(${JSON.stringify(fixtures.url("/compose"))})`);
+  await shown("spoken");
+  const outlined = async () => (await mcp.tool("snapshot", { task: "spoken", full: true })).text.match(/button "Send" \[ref=(e\d+)\]/)![1]!;
+  const ask = mcp.tool("approve", { task: "spoken", summary: "Send the note.", ref: await outlined() });
+  const s = await hush.waitFor("the ask in the strip", s => named(s, "spoken")?.approval === "Send the note." && strip(s, "spoken")?.needsYou);
+  expect(strip(s, "spoken").said).toBe("Claude needs you. Send the note. Click the outlined control on Claude's page to do it.");
+  const area = named(s, "spoken").card.frame;
+  await hush.click(area.x + area.w / 2, area.y + area.h * 0.75);
+  expect((await ask).text).toStartWith("approved");
+  const back = await hush.waitFor("Claude's page again", s => strip(s, "spoken")?.needsYou === false);
+  expect(strip(back, "spoken").said).toBe("Claude has this page.");
+
+  await ran("spoken", `await page.reload()`);
+  expect((await mcp.tool("approve", { task: "spoken", summary: "Send it again.", ref: await outlined(), wait_s: 1 })).text).toStartWith("approval_pending");
+  const marks = () => inPage("spoken", "return document.querySelectorAll('[data-hush-stage]').length");
+  expect(await marks()).toBe(1);
+  expect((await mcp.tool("task_end", { task: "spoken" })).text).toBe("ended spoken");
+  await hush.waitFor("the page Done", s => named(s, "spoken")?.state === "done");
+  expect(await marks()).toBe(0);
+  await backToTab();
 });
 
 const ran = async (name: string, code: string) => expect((await mcp.tool("execute", { task: name, code })).isError).toBe(false);
@@ -645,6 +732,10 @@ test("the scroll keys and the trackpad move whatever scrolls in Claude's page, a
     await becomes(`Space in ${what}`, "moves", `const at = ${box}.scrollTop, rests = window.last === at; window.last = at; return at > 100 && rests`, moved => moved);
     await hush.key("home");
     await becomes(`Home in ${what}`, "moves", `return ${box}.scrollTop`, top => top === 0);
+    // The arrows come before Space's scroll ends, and it still counts.
+    await hush.key("space");
+    for (let i = 0; i < 3; i++) await hush.key("down");
+    await becomes(`Space and three quick arrows in ${what}`, "moves", `const at = ${box}.scrollTop, rests = window.last === at; window.last = at; return rests ? at : 0`, top => top > 500);
   }
 
   await ran("moves", `await page.evaluate(() => { document.body.innerHTML = "<div style='width:9000px;height:9px'></div>" })`);

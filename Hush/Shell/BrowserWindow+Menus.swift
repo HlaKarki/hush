@@ -56,11 +56,11 @@ extension BrowserWindow {
             default: break
             }
         }
+        // The ask dims the window, so a menu command would change what it covers.
+        if appAsk?.showing != nil { return false }
         if let task = claudeTask.flatMap(agents.listed), let answer = claudeAnswers(item.action, shown: task.window.shown) {
             return answer
         }
-        // The ask dims the window, so a menu command would change what it covers.
-        if appAsk?.showing != nil { return false }
         switch item.action {
         case #selector(selectSpace(_:)):
             item.state = spaces.list.indices.contains(item.tag) && spaces.list[item.tag].id == current?.space.id ? .on : .off

@@ -24,6 +24,8 @@ struct Ask {
     var form: NSView?
     // The form can leave the main action nothing to do, so the action dims and takes no key until this says yes.
     var ready: (() -> Bool)?
+    // What the ask is about can end by itself, and the ask goes away with it.
+    var stands: (() -> Bool)?
 
     struct Icons {
         let tint: NSColor
@@ -545,6 +547,10 @@ final class AppAsk: NSObject, NSTextFieldDelegate {
     func refresh() {
         guard let showing else { return }
         view.panel.buttons.first?.isEnabled = showing.ask.ready?() ?? true
+    }
+
+    func recheck() {
+        if showing?.ask.stands?() == false { answer(confirm: false) }
     }
 
     // Puts the keyboard back in the dialog, and says whether one shows.

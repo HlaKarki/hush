@@ -422,6 +422,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             self?.main.refreshAskButton()
             self?.main.refreshClaudePage()
             self?.main.refreshClaudeChrome()
+            self?.main.appAsk?.recheck()
         }
         agents.lends.onChange = { [weak self] in
             self?.main.refreshSidebar()

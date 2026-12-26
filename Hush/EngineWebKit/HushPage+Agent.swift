@@ -213,6 +213,8 @@ extension HushPage: AgentDriven {
 
     var agentStaged: Bool { agentRig?.stage != nil }
 
+    func agentUnstage() { Task { await unstage() } }
+
     var agentStagedFrame: URL? {
         guard let frame = agentRig?.stage?.frame, !frame.isMainFrame else { return nil }
         let origin = frame.securityOrigin
@@ -657,11 +659,20 @@ extension HushPage: AgentDriven {
           if (!rolls(el)) continue;
           const room = el.clientHeight, span = el.scrollHeight - room, style = getComputedStyle(el);
           // A reversed column, as chats use, counts up from its end in negative numbers.
-          const turned = style.display.endsWith("flex") && style.flexDirection === "column-reverse";
-          const from = el.scrollTop + (turned ? span : 0);
+          const base = style.display.endsWith("flex") && style.flexDirection === "column-reverse" ? span : 0;
+          // A new scroll stops one that still moves, so a step pressed then goes on from where that one was going.
+          const going = globalThis.hushScroll?.el === el && performance.now() < globalThis.hushScroll.until;
+          const from = (going ? globalThis.hushScroll.top : el.scrollTop) + base;
           if (down ? from > span - 1 : from < 1) continue;
           const step = line ? 40 : /Page/.test(way) ? Math.max(room * 0.8, room - 40) : el.scrollHeight;
-          el.scrollBy({ top: down ? step : -step, behavior: line ? "instant" : "smooth" });
+          const top = Math.max(0, Math.min(span, from + (down ? step : -step))) - base;
+          const smooth = going || !line;
+          if (smooth) {
+            globalThis.hushScroll = { el, top, until: performance.now() + 500 };
+            globalThis.hushScrolled ??= () => { delete globalThis.hushScroll; };
+            addEventListener("wheel", globalThis.hushScrolled, { capture: true, passive: true });
+          }
+          el.scrollTo({ top, behavior: smooth ? "smooth" : "instant" });
           return { moved: true };
         }
         return {};

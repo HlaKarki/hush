@@ -146,8 +146,8 @@ final class AgentHost {
             return await list(for: args["run"]?.string)
         case "task.end":
             let name: String = try args.required("name")
-            // A page the user sees or holds stays with them.
-            if let task = live[name], task.window.isInCard || task.paused == "user", !task.window.pages.isEmpty { return finish(task) }
+            // A page the user sees or has stays with them.
+            if let task = live[name], task.window.isInCard || task.usersHave, !task.window.pages.isEmpty { return finish(task) }
             return try end(name)
         case "task.doing":
             let task = try liveTask(try args.required("name"))
@@ -204,6 +204,7 @@ final class AgentHost {
             if let reply = takeMissed(task, kind, text) { return reply }
             // The stage's frame can leave before the ask lands, and then the user's click could never answer it.
             if kind == .approval, !task.window.pages.contains(where: { driven($0).agentStaged }) { throw Self.lost }
+            if kind == .handoff, task.window.pages.isEmpty { throw Self.pageLost }
             let frame = kind == .approval ? frameLine(task) : nil
             return try await ask(task, Ask(kind: kind, text: text, frame: frame), wait: wait, client: client, call: args["call"]?.string)
         case "wk.prepare":
@@ -291,6 +292,7 @@ final class AgentHost {
         window.onCrashed = { [weak self, weak task] page, crash in
             guard let self, let task else { return }
             self.report(task, ["type": "crashed", "url": JSON(page.url?.absoluteString ?? "about:blank"), "reason": JSON(crash.rawValue)])
+            if task.usersHave || task.window.isInCard && task.window.shown === page { self.onToast?("Claude's page crashed, so Hush closed it") }
             // The engine is still inside its crash report here, so the close waits a turn.
             DispatchQueue.main.async { page.close() }
         }
@@ -301,7 +303,8 @@ final class AgentHost {
             self.notePages(task)
             self.onChange?()
             // A page that closed or whose process ended never posts its stage's loss, so the ask ends once no page holds the stage.
-            if !task.window.pages.contains(where: { driven($0).agentStaged }) { self.lose(task) }
+            if !task.window.pages.contains(where: { driven($0).agentStaged }) { self.lose(task, .approval) }
+            if task.window.pages.isEmpty { self.emptied(task) }
         }
         drivenIDs[name] = task.window.pages.map { driven($0).agentID }
         save(task)
@@ -392,7 +395,8 @@ final class AgentHost {
 
     private func finish(_ task: LiveTask) -> JSON {
         let name = task.record.name
-        task.kept = task.paused == "user"
+        task.kept = task.usersHave
+        clearStage(task)
         retire(task, ControlFailure("task_closed", "task \(name) ended while this call waited for the user, so nothing ran"))
         task.paused = nil
         task.window.onPagesChanged = { [weak self, weak task] in
@@ -610,18 +614,34 @@ final class AgentHost {
             client: client, call: call)
     }
 
-    // The outlined control's document went away, so the user's click can never answer the ask and the bar drops it.
-    func lose(_ task: LiveTask) {
-        guard let ask = task.ask, ask.kind == .approval else { return }
+    // With no page left there is nothing to hand back or to sign in on, so the task is Claude's again.
+    private func emptied(_ task: LiveTask) {
+        lose(task, .handoff)
+        guard task.paused != nil else { return }
+        if !task.inbox.awaitsHandBack { task.handedBack = true }
+        resume(task)
+    }
+
+    // The page or the outlined control that an ask needs went away, so the user can never answer the ask and the bar drops it.
+    func lose(_ task: LiveTask, _ kind: Ask.Kind) {
+        guard let ask = task.ask, ask.kind == kind else { return }
+        let (event, failure) = kind == .approval ? ("approval_lost", Self.lost) : ("handoff_lost", Self.pageLost)
         let waiters = task.inbox.takeWaiters()
         task.ask = nil
-        if waiters.isEmpty { report(task, ["type": "approval_lost"]) } else { log(task.record.name, ["event": "approval_lost"]) }
+        if waiters.isEmpty { report(task, ["type": JSON(event)]) } else { log(task.record.name, ["event": JSON(event)]) }
         onAsk?(task.record.name, spaceName(task), nil)
         resume(task, quietly: true)
         if task.window.isInCard { task.window.takeBack(wakeFor: awakeFor) }
         leaseForReply(task, waiters)
-        waiters.finish(.failure(Self.lost))
+        waiters.finish(.failure(failure))
     }
+
+    // The agent takes its outline off when it hears the answer, so Hush does it once no agent will hear one.
+    private func clearStage(_ task: LiveTask) {
+        for page in task.window.pages where driven(page).agentStaged { driven(page).agentUnstage() }
+    }
+
+    static let pageLost = ControlFailure("handoff_lost", "the page closed before the user finished, so open it again and call handoff again if the step still needs the user")
 
     static let lost = ControlFailure("approval_lost", "the control you staged is no longer on its page, so take a new snapshot and call approve again if the step still needs the user's OK")
 
@@ -649,6 +669,7 @@ final class AgentHost {
             task.handedBack = false
         }
         log(name, ["event": JSON(event)])
+        if task.holder == nil { clearStage(task) }
         onAsk?(name, spaceName(task), nil)
         resume(task, quietly: true)
         // An approved control stays on Claude's page so the user sees what it did; every other answer takes the user back.
@@ -918,7 +939,7 @@ final class AgentHost {
                 if task.approval != nil { self.answer(task, yes: true) }
                 return
             }
-            if event["type"]?.string == "stage_lost" { return self.lose(task) }
+            if event["type"]?.string == "stage_lost" { return self.lose(task, .approval) }
             // Hush's own reports, like a dialog or an address change, come here without the page the rig adds to its own.
             var event = event
             if event["page"] == nil, let id = driven?.agentID { event["page"] = JSON(id) }

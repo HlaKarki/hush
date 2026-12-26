@@ -19,6 +19,7 @@ protocol AgentDriven: AnyObject {
     func agentBlocked(_ url: URL)
     var agentStaged: Bool { get }
     var agentStagedFrame: URL? { get }
+    func agentUnstage()
     // A test can't send chrome://kill to a hidden tab, so it ends this process the way a crash would, and 0 means none.
     var contentProcess: Int32 { get }
     // WebKit kills a content process for its memory only past several GB, so a test hands WebKit's private report the reason instead.

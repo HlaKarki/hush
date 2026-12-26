@@ -242,8 +242,10 @@ extension BrowserWindow {
     // Hush asks one thing at a time, and a system sheet such as a file chooser also holds the window.
     var askFree: Bool { window?.attachedSheet == nil && appAsk?.showing == nil && openDialog?.showing == nil }
 
-    func showAsk(_ ask: Ask, reply: @escaping (String?) -> Void) {
-        guard askFree, let appAsk else { return NSSound.beep() }
+    // A page's own question can stay open for long, so an ask that has nothing to do with it may come up over it.
+    func showAsk(_ ask: Ask, overDialog: Bool = false, reply: @escaping (String?) -> Void) {
+        let free = overDialog ? window?.attachedSheet == nil && appAsk?.showing == nil : askFree
+        guard free, let appAsk else { return NSSound.beep() }
         closeCommandBar()
         appAsk.show(ask, reply: reply)
     }

@@ -194,7 +194,8 @@ extension BrowserWindow {
         guard let task = agents.live[name], task.atWork else { return agents.endByUser(name) }
         let title = task.run.flatMap { runs.run($0)?.shownTitle } ?? name
         showAsk(Ask(title: "End \(title)?", message: "Claude is still working on it. Ending the task closes its pages.",
-                    confirm: "End Task", destructive: true)) { [weak self] text in
+                    confirm: "End Task", destructive: true, stands: { [weak self, weak task] in task != nil && self?.agents.live[name] === task }),
+                overDialog: true) { [weak self] text in
             if text != nil { self?.agents.endByUser(name) }
         }
     }

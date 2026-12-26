@@ -148,13 +148,16 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         needsDisplay = true
     }
 
-    // Only the strip's words show who has the page, so VoiceOver speaks them when that changes.
+    // Only the strip's words show who has the page and what Claude asks, so VoiceOver speaks them when they change.
     private func tell(from was: Info) {
         if info.ended {
             if !was.ended { say("Claude is done.") }
         } else if info.held {
             if !was.held { say("You have this page.") }
-        } else if was.held, info.kind == nil {
+        } else if info.kind != nil {
+            guard info.kind != was.kind || info.message != was.message else { return }
+            say((["Claude needs you."] + [info.message, info.instruction].compactMap(\.self)).joined(separator: " "))
+        } else if was.held || was.kind != nil {
             say("\(Self.hintTitle).")
         }
     }

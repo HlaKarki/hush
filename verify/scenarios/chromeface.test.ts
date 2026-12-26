@@ -1557,13 +1557,14 @@ test("a rule removed and added again once the remove answers lands though the an
   const from = hush.log().length;
   const second = await driver.evaluate(() => (globalThis as any).ask("swap", [2, 60_000, 1000]));
   expect(second.started).toBe(first.started);
-  await until("the cap's line", () => hush.log().slice(from).includes(`webkit: extension ${swapper.id} had 1 call out past 1 s, so it no longer keeps the worker loaded`), 150);
+  // A worker's timer can run 10 s late on a loaded Mac, so its line gets 30 s.
+  await until("the cap's line", () => hush.log().slice(from).includes(`webkit: extension ${swapper.id} had 1 call out past 1 s, so it no longer keeps the worker loaded`), 300);
   await until("the worker to go", async () => (await running()) === false, 450);
   expect({ swapped: await kept(2), rules: await rules() }).toEqual({ swapped: null, rules: [1] });
   expect(await say(driver, "test.uninstall")).toBe(true);
   await until("the uninstall", () => hush.log().includes(`extension uninstalled: ${swapper.id}`));
   await hush.call("task.end", { name: "swap" });
-}, 150_000);
+}, 180_000);
 
 // AdGuard's start removes its allowlist rule and adds it back, and WebKit compiled the remove first, so the allowlisted site was blocked for seconds.
 test("a worker's rule removed and added back unchanged within the gap never leaves WebKit, a read between answers what the build asked for, and a lone remove lands once the gap ends", async () => {

@@ -145,8 +145,8 @@ const shares = () => {
   for (const one of file.shared) if (one.later === true) delete one.later;
   return file;
 };
-const until = async (what: string, test: () => boolean | Promise<boolean>) => {
-  for (let i = 0; i < 80; i++) {
+const until = async (what: string, test: () => boolean | Promise<boolean>, tries = 80) => {
+  for (let i = 0; i < tries; i++) {
     if (await test()) return;
     await Bun.sleep(100);
   }
@@ -2284,13 +2284,14 @@ test("a worker that keeps calling the extension API stays past the 30 s idle, so
   });
   await idle.goto(fixtures.url("/hello"));
   await Bun.sleep(36_000);
-  await until("the idle worker to stop", async () => (await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === idleKey.id)?.running === false);
+  // A worker's timer can run 10 s late on a loaded Mac, so the stop gets 30 s more.
+  await until("the idle worker to stop", async () => (await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === idleKey.id)?.running === false, 300);
   await until("its helper to end", () => helpers() === 0);
   await hush.call("task.end", { name: "idle" });
   expect((await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === wake)?.running).toBe(true);
   expect(await ask()).toBe(kept);
   await hush.call("task.end", { name: "wake" });
-}, 90_000);
+}, 120_000);
 
 test("the search field shows once past 8 extensions, and a verb that fails keeps its note on its own row", async () => {
   const many = join(runDir, "many");

@@ -34,7 +34,8 @@ const boxes = `(() => { const out = []; const walk = document.createTreeWalker(d
 
 async function marks(name: string) {
   const s = await hush.state();
-  const found: number[][] = await hush.page().evaluate(boxes);
+  // WebKit works out new marks in the page's next frame, so the picture waits for one.
+  const found: number[][] = await hush.page().evaluate(`new Promise(done => requestAnimationFrame(() => done(${boxes})))`);
   const shot = await hush.capture(name);
   const k = readFileSync(shot).readUInt32BE(16) / s.window.frame.w;
   const pane = s.panes[0].frame;

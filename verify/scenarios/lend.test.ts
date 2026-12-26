@@ -394,19 +394,21 @@ test("Claude's right click and drag land in a third site's frame inside another'
   }
 });
 
-// The driver waits up to 2 s to hear that a press landed, so a press it listens for in the wrong frame takes at least that long.
+// The driver waits up to 2 s to hear that a press landed and logs the ones it never heard, which are those it listens for in the wrong frame.
+const unheard = () => readFileSync(join(hush.dir, "tasks", "lent-1", "log.jsonl"), "utf8").trim().split("\n")
+  .map(line => JSON.parse(line)).filter(e => e.event === "unheard").map(e => e.input);
 test.each(["another site's frame", "a frame its page writes"])("Claude's raw clicks, keys, drags and Tab into %s on the lent tab are heard as soon as they land", async kind => {
   const site = kind.startsWith("another") ? fixtures.url("/editor").replace("127.0.0.1", "pay.test") : null;
   // An editor that writes its own frame takes every listener off it, the driver's from an earlier read too.
   const write = `await page.frameLocator("#editor").locator("body").count();
       await page.evaluate(async () => { const html = await (await fetch("/editor")).text(), d = document.querySelector("#editor").contentDocument; d.open(); d.write(html); d.close(); });`;
+  const before = unheard().length;
   try {
     const ran = await mcp.tool("execute", { task: "lent-1", code: `await page.evaluate(src => new Promise(done => {
         const f = document.createElement("iframe"); f.id = "editor"; f.src = src; f.onload = () => done();
         f.style.cssText = "position:fixed;left:40px;top:60px;width:300px;height:100px;border:0"; document.body.append(f); }), ${JSON.stringify(site ?? "about:blank")});
       ${site ? "" : write}
-      const missed = [], step = async (name, act) => { const start = Date.now(); await act().catch(error => missed.push(name + ": " + error.message));
-        if (Date.now() - start >= 2000) missed.push(name + " slow"); };
+      const missed = [], step = (name, act) => act().catch(error => missed.push(name + ": " + error.message));
       await step("click", () => page.mouse.click(190, 110));
       await step("type", () => page.keyboard.type("hi"));
       await step("Cmd+Z", () => page.keyboard.press("Meta+z"));
@@ -414,12 +416,14 @@ test.each(["another site's frame", "a frame its page writes"])("Claude's raw cli
       await step("right click", () => page.mouse.click(190, 110, { button: "right" }));
       const text = page.frameLocator("#editor").locator("#t");
       const out = [await text.inputValue(), await text.evaluate(() => log.join(", "))];
-      await page.focus("#in"); await step("Tab", () => page.keyboard.press("Tab"));
+      // The frame can hear Tab in the millisecond it was sent, which 1 in 12 did on a calm Mac, so one Tab wouldn't show a miss.
+      await step("Tab", async () => { for (let i = 0; i < 20; i++) { await page.focus("#in"); await page.keyboard.press("Tab"); } });
       await step("Cmd+A", () => page.keyboard.press("Meta+a")); await step("type after Tab", () => page.keyboard.type("ab"));
       return JSON.stringify([...out, await text.inputValue(), missed])` });
     expect(ran.isError).toBe(false);
     expect(JSON.parse(ran.text.split("\n")[0]!.replace(/^value: /, ""))).toEqual(["undone",
       "mousedown 0, mouseup 0, mousedown 0, mouseup 0, mousedown 2, contextmenu 2, mouseup 2", "ab", []]);
+    expect(unheard().slice(before)).toEqual([]);
   } finally {
     await mcp.tool("execute", { task: "lent-1", code: `await page.evaluate(() => document.querySelector("#editor")?.remove())` });
   }

@@ -65,7 +65,8 @@ ${source}
   // A press can replace this document before the driver looks, so each kind starts at the load time and the new document counts as an answer.
   const born = Date.now();
   const input = globalThis.__hushInput = { mouseup: born, click: born, keyup: born, input: born, contextmenu: born };
-  const heard = event => { if (event.isTrusted) input[event.type] = Date.now(); };
+  // Two presses can land in one millisecond and the clock can step back, so each one counts as later than the one before.
+  const heard = event => { if (event.isTrusted) input[event.type] = Math.max(Date.now(), input[event.type] + 1); };
   // The keydown listener runs before the page's own, so the driver reads later whether the page took the key.
   const hears = [...Object.keys(input).map(type => [type, heard]), ["keydown", event => { if (event.isTrusted) input.keydown = event; }]];
   for (const [type, listener] of hears) window.addEventListener(type, listener, true);

@@ -62,6 +62,7 @@ export interface Wire {
   newPage(): Promise<Page>;
   nextPage(after: number, ms: number): Promise<Page>;
   dialogFor(page: Page): Promise<WkDialog>;
+  log(entry: Record<string, unknown>): void;
 }
 
 type Point = { x: number; y: number };
@@ -628,10 +629,12 @@ export class Page {
       if (interrupted() || ended()) return true;
       const { last } = await this.inputTargetIn(frame, type, spot);
       if (last > before.last || last < 0) return true;
-      // Tab can move the focus to another frame between its key down and its key up.
-      if ((await this.inputTarget(type, spot, "now")).last > sent) return true;
+      // Tab can move the focus to another frame between its key down and its key up, and that frame can hear the key up in the millisecond it was sent.
+      const { last: now } = await this.inputTarget(type, spot, "now");
+      if (now >= sent && now > before.last) return true;
       await Bun.sleep(15);
     }
+    this.wire.log({ event: "unheard", page: this.id, input: type });
     return false;
   }
 

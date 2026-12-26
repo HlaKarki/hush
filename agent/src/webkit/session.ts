@@ -712,7 +712,7 @@ export class WebKitSession implements Wire {
     this.queue.push(event);
   }
 
-  private log(entry: Record<string, unknown>) {
+  log(entry: Record<string, unknown>) {
     this.control.call("task.log", { name: this.name, entry }).catch(() => {});
   }
 }

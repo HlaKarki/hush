@@ -461,7 +461,7 @@ test("Cmd+W in a private window with no tab showing closes the window, and a pri
 test("a pin the main window moves into a Space only a private window has open reaches that window and survives its next edit", async () => {
   const row = (s: any, title: string) => s.sidebar.rows.find((r: any) => r.title === title);
   await hush.newTab(fixtures.url("/second"));
-  let s = await hush.waitFor("Second open", s => s.page?.title === "Second" && !s.page.loading);
+  let s = await hush.waitFor("Second open", s => s.page?.title === "Second" && !s.page.loading && row(s, "Second") != null);
   await hush.menu(...center(row(s, "Second").frame), "Pin Tab");
   s = await hush.waitFor("Second pinned", s => s.tabs.general.pinned.length === 1);
   const moving = s.tabs.general.pinned[0].id;

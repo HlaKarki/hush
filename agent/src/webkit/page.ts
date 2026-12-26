@@ -84,8 +84,8 @@ const keys: Record<string, [string, number]> = {
 const letterCodes = "asdfhgzxcv_bqweryt123465=97-80]ou[ip_lj'k;\\,/nm.";
 const codeFor = (char: string) => Math.max(0, letterCodes.indexOf(char.toLowerCase()));
 const modNames: Record<string, string> = { Meta: "cmd", Control: "ctrl", Shift: "shift", Alt: "opt", ControlOrMeta: "cmd" };
-// A page leaves these shortcuts to the app's menu, which an agent's key never reaches.
-const menuKeys = ["cmd+a", "cmd+c", "cmd+v", "cmd+x", "cmd+z", "cmd+shift+z"];
+// With Cmd, a page leaves these letters to the app's menu, which an agent's key never reaches.
+const menuKeys = ["c", "v", "x", "z"];
 
 // The agent runs from its checkout, so it can be newer than the Hush it drives, which then refuses a shortcut and answers false to a selector.
 const olderHush = () => new MissingError("this Hush is older than its agent and can't do that yet, so ask the user to update it with Restart to Update in the Hush menu");
@@ -443,18 +443,19 @@ export class Page {
       const [chars, code] = keys[key] ?? [key.length === 1 ? key : "", codeFor(key)];
       // Playwright takes Meta+Z for the Z key alone, and adding Shift would turn that undo into a redo, so only a capital on its own gets one.
       if (!mods.length && key.length === 1 && key !== key.toLowerCase()) mods.push("shift");
-      const menuKey = menuKeys.includes([...mods].sort().join("+") + "+" + key.toLowerCase());
+      const all = mods.join() === "cmd" && key.toLowerCase() === "a";
+      const menuKey = all || (mods.includes("cmd") && menuKeys.includes(key.toLowerCase()));
       const before = await this.inputTarget("keyup", null);
       if (menuKey) await this.hush(before.frame, "globalThis.__hushInput.keydown = null").catch(() => {});
       const lower = chars.toLowerCase();
       const event = { kind: menuKey ? "shortcut" : "key", chars: mods.includes("shift") ? chars.toUpperCase() : lower, unmod: lower, code, mods };
-      await this.inputSettled(before, () => this.call("input", event).catch(error => { throw menuKey && /^bad_args: /.test(error.message) ? olderHush() : error; }));
+      const settled = await this.inputSettled(before, () => this.call("input", event).catch(error => { throw menuKey && /^bad_args: /.test(error.message) ? olderHush() : error; }));
       if (!menuKey) return;
       const claimed = await this.hush(before.frame, "return globalThis.__hushInput.keydown?.defaultPrevented ?? null").catch(() => null);
       if (claimed) return;
-      if (key.toLowerCase() === "a") return this.perform("selectAll:");
-      // With no record of the key, a navigation or a dialog took the page away first, so nothing says it went unclaimed.
-      if (claimed === null) return;
+      if (all) return this.perform("selectAll:");
+      // A wait that ended with no record of the key lost its page to a navigation or a dialog, so nothing says the key went unclaimed.
+      if (claimed === null && settled) return;
       throw new MissingError(`The page didn't claim ${combo}, and Hush runs no copy, cut, paste or undo for an agent. Read the page before you press it again, ` +
         "read text with innerText() or inputValue(), and write it with insertText() or fill()");
     },
@@ -599,7 +600,7 @@ export class Page {
 
   // A click, a Tab or the page's own script can move the focus to another frame, so each press looks from the top for the frame it goes to.
   private async inputTarget(type: string, spot: Point | null, series = "at", frame: string | null = null, depth = 1): Promise<InputTarget> {
-    const here = await this.hush(frame, `${reached}
+    const here = await this.hush(frame, `globalThis.__hushListen?.(); ${reached}
       return { last: globalThis.__hushInput[type], start: el?.contentWindow ? ${contentStart}(el) : null };`, { type, spot }).catch(() => null);
     if (here?.start) {
       const [inside] = await this.call("frames", { parent: frame ?? undefined, names: [series + depth], args: { spot },
@@ -615,8 +616,8 @@ export class Page {
     return { type, spot, frame, last: last ?? -1 };
   }
 
-  // The page handles input after Hush returns, so this waits until it heard it, or until a navigation or a dialog came.
-  private async inputSettled(before: InputTarget, send: () => Promise<unknown>, ended: () => boolean = () => false) {
+  // The page handles input after Hush returns, so this waits until it heard it, or until a navigation or a dialog came. It answers false when neither did.
+  private async inputSettled(before: InputTarget, send: () => Promise<unknown>, ended: () => boolean = () => false): Promise<boolean> {
     const { type, spot, frame } = before;
     const sent = Date.now();
     await send();
@@ -624,13 +625,14 @@ export class Page {
     const until = Date.now() + 2000;
     const interrupted = () => this.wire.feed.since(seq, this.id).some(event => (event.type === "nav" && event.phase !== "policy") || event.type === "dialog");
     while (Date.now() < until) {
-      if (interrupted() || ended()) return;
+      if (interrupted() || ended()) return true;
       const { last } = await this.inputTargetIn(frame, type, spot);
-      if (last > before.last || last < 0) return;
+      if (last > before.last || last < 0) return true;
       // Tab can move the focus to another frame between its key down and its key up.
-      if ((await this.inputTarget(type, spot, "now")).last > sent) return;
+      if ((await this.inputTarget(type, spot, "now")).last > sent) return true;
       await Bun.sleep(15);
     }
+    return false;
   }
 
   // WebKit merges a held move into the one before it until the page took that one, and a script's answer comes back sooner, so each waits a frame's time.

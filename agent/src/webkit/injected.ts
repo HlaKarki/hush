@@ -49,6 +49,7 @@ function build(): { script: string; hook: string } {
     globalThis.MutationObserver = Observer;
     delete globalThis.__hush;
     delete globalThis.__hushInput;
+    delete globalThis.__hushListen;
     delete globalThis.__hushOff;
   };
   const module = {};
@@ -64,9 +65,12 @@ ${source}
   // A press can replace this document before the driver looks, so each kind starts at the load time and the new document counts as an answer.
   const born = Date.now();
   const input = globalThis.__hushInput = { mouseup: born, click: born, keyup: born, input: born, contextmenu: born };
-  for (const type of Object.keys(input)) window.addEventListener(type, event => { if (event.isTrusted) input[type] = Date.now(); }, true);
-  // This listener runs before the page's own, so the driver reads later whether the page took the key.
-  window.addEventListener("keydown", event => { if (event.isTrusted) input.keydown = event; }, true);
+  const heard = event => { if (event.isTrusted) input[event.type] = Date.now(); };
+  // The keydown listener runs before the page's own, so the driver reads later whether the page took the key.
+  const hears = [...Object.keys(input).map(type => [type, heard]), ["keydown", event => { if (event.isTrusted) input.keydown = event; }]];
+  for (const [type, listener] of hears) window.addEventListener(type, listener, true);
+  // A page that writes its own frame takes every listener off it, so the driver puts these back before each press.
+  globalThis.__hushListen = () => { for (const [type, listener] of hears) listen.call(window, type, listener, true); };
   const post = body => { try { window.webkit.messageHandlers.hush.postMessage(body); } catch {} };
   // A capturing listener also hears an image or script that failed to load, which targets its own element.
   window.addEventListener("error", event => { if (event.target === window) post({ type: "pageerror", world: "hush", message: event.message,

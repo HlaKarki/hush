@@ -280,16 +280,23 @@ test("Claude's shortcuts stay in the page: Cmd+A selects there, a copy or undo t
     await page.fill("#in", "old"); await page.evaluate(() => { keys.length = 0; });
     const out = [await press("Meta+Shift+a")]; await page.keyboard.insertText("er"); out.push(await page.inputValue("#in"));
     out.push(await press("Meta+a")); await page.keyboard.insertText("new"); out.push(await page.inputValue("#in"));
-    out.push(await press("Meta+a"), await press("Meta+c"), await press("Meta+z"));
+    out.push(await press("Meta+a"), await press("Meta+c"), await press("Meta+z"), await press("Meta+Shift+c"));
     await page.evaluate(() => document.querySelector("#in").addEventListener("keydown", e => { if (e.key === "z") e.preventDefault(); }));
     out.push(await press("Meta+Z")); await page.fill("#in", "").catch(error => out.push(error.message)); out.push("[" + await page.inputValue("#in") + "]");
-    return [...out, await press("Meta+Shift+y"), await page.evaluate(() => keys.join(""))].join(" | ")` });
+    out.push(await press("Meta+Shift+y"), await page.evaluate(() => keys.join("")));
+    // WebKit calls no listener in a frame that may run no scripts, so the driver never hears a key there.
+    await page.evaluate(() => new Promise(done => { const f = document.createElement("iframe"); f.id = "mute"; f.sandbox = "allow-same-origin";
+      f.srcdoc = "<textarea></textarea>"; f.onload = () => done(); document.body.append(f); }));
+    await page.frameLocator("#mute").locator("textarea").focus(); out.push(await press("Meta+c"));
+    await page.evaluate(() => document.querySelector("#mute").remove());
+    return out.join(" | ")` });
   // An extension's run reaches the window after the page heard the key, so a check that nothing ran waits past that.
   await Bun.sleep(1200);
   const after = await hush.state();
   const unclaimed = (key: string) => `The page didn't claim ${key}, and Hush runs no copy, cut, paste or undo for an agent`;
   expect({ said: ran.text.split("\n")[0]!.split(" | "), popup: after.extensions.popup?.title ?? null, clipboard: after.clipboard }).toEqual({
-    said: ["value: ran", "older", "ran", "new", "ran", unclaimed("Meta+c"), unclaimed("Meta+z"), "ran", "[]", "ran", "AaaczzY"], popup: null, clipboard: "the user's" });
+    said: ["value: ran", "older", "ran", "new", "ran", unclaimed("Meta+c"), unclaimed("Meta+z"), unclaimed("Meta+Shift+c"), "ran", "[]", "ran", "AaaczCzY", unclaimed("Meta+c")],
+    popup: null, clipboard: "the user's" });
 });
 
 test("an upload button on the lent tab opens the open panel for the user's own click or shortcut, and nothing for Claude's click or key", async () => {
@@ -388,11 +395,16 @@ test("Claude's right click and drag land in a third site's frame inside another'
 });
 
 // The driver waits up to 2 s to hear that a press landed, so a press it listens for in the wrong frame takes at least that long.
-test("Claude's raw clicks, keys, drags and Tab into another site's frame on the lent tab are heard as soon as they land", async () => {
+test.each(["another site's frame", "a frame its page writes"])("Claude's raw clicks, keys, drags and Tab into %s on the lent tab are heard as soon as they land", async kind => {
+  const site = kind.startsWith("another") ? fixtures.url("/editor").replace("127.0.0.1", "pay.test") : null;
+  // An editor that writes its own frame takes every listener off it, the driver's from an earlier read too.
+  const write = `await page.frameLocator("#editor").locator("body").count();
+      await page.evaluate(async () => { const html = await (await fetch("/editor")).text(), d = document.querySelector("#editor").contentDocument; d.open(); d.write(html); d.close(); });`;
   try {
     const ran = await mcp.tool("execute", { task: "lent-1", code: `await page.evaluate(src => new Promise(done => {
         const f = document.createElement("iframe"); f.id = "editor"; f.src = src; f.onload = () => done();
-        f.style.cssText = "position:fixed;left:40px;top:60px;width:300px;height:100px;border:0"; document.body.append(f); }), ${JSON.stringify(fixtures.url("/editor").replace("127.0.0.1", "pay.test"))});
+        f.style.cssText = "position:fixed;left:40px;top:60px;width:300px;height:100px;border:0"; document.body.append(f); }), ${JSON.stringify(site ?? "about:blank")});
+      ${site ? "" : write}
       const missed = [], step = async (name, act) => { const start = Date.now(); await act().catch(error => missed.push(name + ": " + error.message));
         if (Date.now() - start >= 2000) missed.push(name + " slow"); };
       await step("click", () => page.mouse.click(190, 110));
@@ -519,7 +531,7 @@ test("Stop Lending gives the tab back with nothing of hush-agent left in it, and
   expect(given).toMatchObject({ rig: false, navigation: false, network: false, occlusion: true, userScripts: before.userScripts, policy: before.policy,
     stage: { unstage: "undefined", approved: "undefined" }, page: { hooked: "undefined", console: "undefined", marked: 0 } });
   for (const frame of given.frames) {
-    expect(frame).toMatchObject({ hush: "undefined", input: "undefined", off: "undefined", handler: "undefined", approved: "undefined",
+    expect(frame).toMatchObject({ hush: "undefined", input: "undefined", listen: "undefined", off: "undefined", handler: "undefined", approved: "undefined",
       nativeListen: true, nativeObserver: true });
   }
   expect(await drawn(hush, { tab: lendTab(back).id })).toEqual({ frames: 0, visibility: "hidden" });

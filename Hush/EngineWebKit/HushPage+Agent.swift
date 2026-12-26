@@ -375,7 +375,7 @@ extension HushPage: AgentDriven {
     private static let leftBody = """
         \(marks)
         const listen = EventTarget.prototype.addEventListener;
-        return { url: location.href, hush: typeof globalThis.__hush, input: typeof globalThis.__hushInput, off: typeof globalThis.__hushOff,
+        return { url: location.href, hush: typeof globalThis.__hush, input: typeof globalThis.__hushInput, listen: typeof globalThis.__hushListen, off: typeof globalThis.__hushOff,
                  marked: marks(document, "[data-hush-stage]").length,
                  handler: typeof window.webkit?.messageHandlers?.hush, approved: typeof window.webkit?.messageHandlers?.approved,
                  nativeListen: /\\[native code\\]/.test(Function.prototype.toString.call(listen)),

@@ -766,7 +766,7 @@ test("calls made while the user has the page wait, the strip and the row say Cla
   }
   expect(replies.map(r => r.text).join()).toContain("and more");
   const after = await hush.state();
-  expect(task(after, "form")).toMatchObject({ waiting: false, state: "running", card: { bar: { needsYou: false, button: "Pause" } } });
+  expect(task(after, "form")).toMatchObject({ waiting: false, state: "running", card: { bar: { needsYou: false, button: "Take over" } } });
   expect(claudeRow(after, "form")).toMatchObject({ needsYou: false, tip: null, label: "form" });
   expect(after.toolbar.ask.dot).toBeNull();
   expect(notes(after, "form")).toEqual([]);
@@ -968,18 +968,11 @@ test("an approve repeated after its wait ran out reads the click the user alread
   expect((await mcp.tool("task_end", { task: "twice" })).isError).toBe(false);
 });
 
-test("Hand back from the task's row names the page the user had, and none when they never had one", async () => {
+test("Hand back from the task's row names the page the user had, though Claude was on another", async () => {
   expect((await start("two", "/popup")).isError).toBe(false);
   expect((await run("two", `const [next] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);
     await next.waitForLoadState(); use("p1")`)).isError).toBe(false);
   const pick = async (item: string) => hush.menu(...center(claudeRow(await hush.state(), "two").frame), item);
-  // The card never showed a page, so Claude stays on its own page, and the notice goes out at once.
-  await pick("Pause");
-  const unseen = run("two", mark);
-  await waits("two");
-  expect(notes(await hush.state(), "two")).toHaveLength(1);
-  await pick("Hand Back");
-  expect((await settled(unseen, "the call on the unseen task")).text).toStartWith(`${handedBack}page p1: Popup\n`);
   // Taking over shows the newest page, which stays the one the user had after they leave it.
   await take("two");
   const seen = run("two", mark);

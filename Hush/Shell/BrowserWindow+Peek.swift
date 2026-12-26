@@ -90,7 +90,7 @@ extension BrowserWindow {
         }
         guard let current else { return }
         // Claude's page shows over any Space, so a task's page lists by recency alone, once the user has been on it.
-        let pages = agents.live.values.filter { !$0.window.pages.isEmpty }.map { Self.recentKey(task: $0.record.name) }
+        let pages = agents.all.filter { !$0.window.pages.isEmpty }.map { Self.recentKey(task: $0.record.name) }
         let others = spaceTabs.values.filter { $0 !== current }.flatMap { $0.list.order.map(\.id) } + pages
         let ids = recentTabs.order(of: current.list.order.map(\.id), seenOnly: others, limit: 5)
         guard let made = TabSwitcher(ids, back: back, onCurrent: front != nil || claudeTask != nil) else { return }
@@ -147,7 +147,7 @@ extension BrowserWindow {
 
     func switchPage(_ id: String) -> HushPage? {
         guard let name = Self.recentTask(id) else { return tabs(holding: id)?.pages[id] }
-        return agents.live[name].flatMap { $0.window.shown ?? $0.window.pages.last }
+        return agents.listed(name).flatMap { $0.window.shown ?? $0.window.pages.last }
     }
 
     // Claude's page has no tab row to borrow a title or icon from, so its tile reads the page and says whose it is.

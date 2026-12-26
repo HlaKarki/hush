@@ -51,7 +51,7 @@ extension AppController {
             if !testing { NSApp.activate() }
             main.openAnswer(name)
         case .task(let name):
-            guard agents.live[name] != nil else { return }
+            guard agents.listed(name) != nil else { return }
             if !testing { NSApp.activate() }
             main.showClaudePage(task: name)
         case .site:

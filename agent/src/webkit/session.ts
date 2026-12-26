@@ -25,6 +25,9 @@ type Outcome = { value?: unknown; failure?: unknown };
 type Script = { from: number; refused?: ControlError };
 type Paused = { run: Promise<Outcome>; script: Script; code: string; from: string | null; started: number; claimed: boolean };
 
+// The user has the page or closed the task, so Hush refuses the rest of a script too.
+const stopsScript = new Set(["paused", "task_closed"]);
+
 const frameWidth = 800;
 const frameBytes = 700_000;
 // A Space's profile once took 42 s to open on a Mac short of memory, so a start waits well past the control client's 15 s.
@@ -180,8 +183,8 @@ export class WebKitSession implements Wire {
       if (!(error instanceof ControlError)) throw error;
       if (error.code === "js") throw new Error(error.reason);
       if (error.code === "not_on_webkit") throw new MissingError(error.reason);
-      if (error.code === "paused" && script) script.refused = error;
-      if (["paused", "read_only", "taken_back", "lent_tab", "lent_dialog", "size_refused", "unknown_task", "tab_asleep"].includes(error.code)) {
+      if (stopsScript.has(error.code) && script) script.refused = error;
+      if (["paused", "read_only", "taken_back", "lent_tab", "lent_dialog", "size_refused", "unknown_task", "task_closed", "tab_asleep"].includes(error.code)) {
         throw new ToolError(error.code, error.reason);
       }
       throw new Error(`${error.code}: ${error.reason}`);
@@ -196,7 +199,7 @@ export class WebKitSession implements Wire {
     const seq = this.feed.seq;
     this.refuseStopped();
     const { targetID } = await this.control.call("task.open", { name: this.name, url: "about:blank" }).catch((error: unknown) => {
-      if (!(error instanceof ControlError) || error.code !== "paused") throw error;
+      if (!(error instanceof ControlError) || !stopsScript.has(error.code)) throw error;
       const script = this.scripts.getStore();
       if (script) script.refused = error;
       throw new ToolError(error.code, error.reason);
@@ -474,7 +477,7 @@ export class WebKitSession implements Wire {
     const script = this.scripts.getStore();
     if (!script) return;
     if (script.from !== this.handBacks) script.refused ??= new ControlError("paused", "the user had this page and handed it back, so nothing ran");
-    if (script.refused) throw new ToolError("paused", script.refused.reason);
+    if (script.refused) throw new ToolError(script.refused.code, script.refused.reason);
   }
 
   // With no waitS the ask waits as long as the user takes, and asking again tells them nothing new.
@@ -753,9 +756,10 @@ export class WebKitSession implements Wire {
     }, 0);
   }
 
-  async end() {
-    await this.detach();
-    return this.control.call("task.end", { name: this.name });
+  // The user or another session can end the task between two calls, and nothing tells this one.
+  async live(): Promise<boolean> {
+    return this.control.call("task.pages", { name: this.name })
+      .then(() => true, error => !(error instanceof ControlError && ["task_closed", "unknown_task"].includes(error.code)));
   }
 
   async detach() {

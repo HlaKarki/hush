@@ -164,6 +164,8 @@ public struct TaskRecord: Codable, Equatable, Sendable {
     public var state: State
     public var pages: [String]
     public var created: Date
+    // Tells an agent that calls for the task again why it's gone.
+    public var closedByUser: Bool?
 
     public init(name: String, space: String, allow: [String], state: State, pages: [String], created: Date) {
         self.name = name

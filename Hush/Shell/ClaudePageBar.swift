@@ -16,6 +16,8 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         var pause: String?
         // The user took the task over, so the page is theirs until they hand it back.
         var held = false
+        // Claude ended the task, so all that's left to do here is close the page.
+        var ended = false
         var address = ""
         var doing: String?
     }
@@ -117,11 +119,12 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         let press = next.pause ?? "Take over"
         if pause.title != press || pause.toolTip == nil {
             pause.title = press
-            pause.toolTip = MenuCommands.tip(press, #selector(AppController.toggleLend(_:)))
+            pause.toolTip = MenuCommands.tip(press, next.ended ? #selector(AppController.closeActiveTab(_:)) : #selector(AppController.toggleLend(_:)))
         }
         pause.solid = next.waiting ? .systemOrange : nil
         pause.isHidden = next.pause == nil || ask
-        if next.held || next.needsYou { endHint() }
+        back.isHidden = next.ended
+        if next.held || next.ended || next.needsYou { endHint() }
         paint()
         message.stringValue = next.message ?? ""
         message.toolTip = next.message
@@ -145,11 +148,11 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
     // The hint takes the title's and the address's own places and lights the button in its place, so nothing in the strip moves.
     private func paint() {
         let hints = hinted != nil
-        title.stringValue = hints ? Self.hintTitle : info.held ? "You have this page" : doing ?? "Claude's page"
+        title.stringValue = hints ? Self.hintTitle : info.ended ? "Claude is done" : info.held ? "You have this page" : doing ?? "Claude's page"
         title.toolTip = doing
         address.stringValue = hints ? Self.hintLine : info.address
         address.toolTip = hints || info.address.isEmpty ? nil : info.address
-        let role: DialogPanel.Role = hints || info.held ? .primary : .plain
+        let role: DialogPanel.Role = hints || info.held || info.ended ? .primary : .plain
         if pause.role != role { pause.role = role }
     }
 
@@ -212,7 +215,7 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         let backSize = back.intrinsicContentSize
         back.frame = NSRect(x: bounds.width - 12 - backSize.width, y: (Self.baseHeight - backSize.height) / 2,
                             width: backSize.width, height: backSize.height)
-        var right = back.frame.minX - 8
+        var right = back.isHidden ? bounds.width - 12 : back.frame.minX - 8
         if !pause.isHidden {
             let size = pause.intrinsicContentSize
             pause.frame = NSRect(x: right - size.width, y: (Self.baseHeight - size.height) / 2, width: size.width, height: size.height)

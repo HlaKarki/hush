@@ -51,39 +51,51 @@ extension BrowserWindow {
 
     // A Claude row in the sidebar stands for its chat when it has one, so it shows that chat's menu, and its page items act on the row's own task.
     func claudeRowMenu(_ task: String) -> NSMenu? {
-        guard let live = agents.live[task] else { return nil }
-        let chat = live.run.flatMap { runs.run($0) == nil ? nil : $0 }
-        return historyMenu(chat ?? task, task: task)
+        guard let listed = agents.listed(task) else { return nil }
+        if let chat = listed.run, runs.run(chat) != nil { return historyMenu(chat, task: task) }
+        let menu = NSMenu()
+        addPageItems(to: menu, shown: claudeTask == task, ends: true) { task }
+        return menu
+    }
+
+    // The name comes from a closure because a chat's task can change while its menu is open.
+    private func addPageItems(to menu: NSMenu, shown: Bool, ends: Bool, task: @escaping () -> String?) {
+        guard let listed = task().flatMap(agents.listed) else { return }
+        menu.addItem(ClosureItem(shown ? "Back to your tab" : "Show Claude's page") { [weak self] in
+            guard let self, let task = task() else { return }
+            if shown { return leaveClaudePage() }
+            // The row's page item leaves the chat panel where the user has it, so a repeat can run behind another chat.
+            showClaudePage(task: task, panel: false)
+        })
+        // Claude's page is a page like a tab's, so its link copies and opens the way a tab row's does.
+        if let url = (listed.window.shown ?? listed.window.pages.last)?.url {
+            menu.addItem(ClosureItem("Copy Link") { [weak self] in self?.copy(url: url.absoluteString) })
+            menu.addItem(ClosureItem("Open in New Tab") { [weak self] in self?.openInNewTab(url.absoluteString) })
+        }
+        if !listed.isDone {
+            let pause = switch listed.ask?.kind {
+            case .handoff: "Done"
+            case .approval: "Reject"
+            case nil: listed.paused == nil ? "Take Over" : "Hand Back"
+            }
+            menu.addItem(ClosureItem(pause) { [weak self] in
+                guard let self, let task = task() else { return }
+                if let live = agents.live[task], live.ask == nil, live.paused == nil { takeOver(task) } else { agents.togglePause(task) }
+            })
+        }
+        guard ends else { return }
+        menu.addItem(ClosureItem(listed.isDone ? "Close" : "End Task") { [weak self] in
+            if let task = task() { self?.endClaudeTask(task) }
+        })
     }
 
     // A chat that can't take an action hides it, since a dim item would say the action exists.
     func historyMenu(_ name: String, task picked: String? = nil) -> NSMenu? {
         guard let agent = historyRows().first(where: { $0.name == name }) else { return nil }
         let menu = NSMenu()
-        if agent.run == nil || agent.run?.hasTask == true {
-            let task = { [weak self] in picked ?? self?.agentTask(name) }
-            let shown = picked.map { claudeTask == $0 } ?? agent.shown
-            menu.addItem(ClosureItem(shown ? "Back to your tab" : "Show Claude's page") { [weak self] in
-                guard let self, let task = task() else { return }
-                if shown { return leaveClaudePage() }
-                // The row's page item leaves the chat panel where the user has it, so a repeat can run behind another chat.
-                showClaudePage(task: task, panel: false)
-            })
-            let live = task().flatMap { agents.live[$0] }
-            // Claude's page is a page like a tab's, so its link copies and opens the way a tab row's does.
-            if let url = live.flatMap({ ($0.window.shown ?? $0.window.pages.last)?.url }) {
-                menu.addItem(ClosureItem("Copy Link") { [weak self] in self?.copy(url: url.absoluteString) })
-                menu.addItem(ClosureItem("Open in New Tab") { [weak self] in self?.openInNewTab(url.absoluteString) })
-            }
-            let pause = switch live.map({ $0.ask?.kind }) ?? agent.ask {
-            case .handoff: "Done"
-            case .approval: "Reject"
-            case nil: (live.map { $0.paused != nil } ?? agent.paused) ? "Hand Back" : "Take Over"
-            }
-            menu.addItem(ClosureItem(pause) { [weak self] in
-                guard let self, let task = task() else { return }
-                if let live = agents.live[task], live.ask == nil, live.paused == nil { takeOver(task) } else { agents.togglePause(task) }
-            })
+        // A chat ends its own tasks when it stops, so only a row that stands for one task offers to end it.
+        addPageItems(to: menu, shown: picked.map { claudeTask == $0 } ?? agent.shown, ends: picked != nil || agent.run == nil) { [weak self] in
+            picked ?? self?.agentTask(name)
         }
         if let run = agent.run {
             if run.canRetry {

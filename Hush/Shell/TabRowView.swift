@@ -139,6 +139,8 @@ final class TabRowView: NSView, NSTextFieldDelegate {
     private(set) var chevronOpen: Bool?
     var chevronView: NSView? { chevron.flatMap { $0.isHidden ? nil : $0 } }
     private var alwaysShowsClose = false
+    // A row of Claude's ends in a word, a dot or a spinner, so its X takes that place and waits for the pointer even on the shown row.
+    var closeCoversDetail = false
     private var track: CALayer?
     private var fill: CALayer?
     private var progress: Double = 0
@@ -379,6 +381,7 @@ final class TabRowView: NSView, NSTextFieldDelegate {
 
     // A running download keeps its stop button in view, the way Safari's downloads list does.
     func setClose(_ label: String, always: Bool) {
+        guard label != closeButton.toolTip || always != alwaysShowsClose else { return }
         closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: label)
         closeButton.toolTip = label
         alwaysShowsClose = always
@@ -458,8 +461,9 @@ final class TabRowView: NSView, NSTextFieldDelegate {
         // A label's intrinsic width leaves out its cell's text inset, so size the detail from its cell or the last letter clips.
         let detailWidth = detail.isHidden ? 0 : ceil(detail.cell?.cellSize.width ?? 0)
         let badges: CGFloat = (lentBadge.isHidden ? 0 : 20) + (audioButton.isHidden ? 0 : 20)
-        // A row with no X ends its detail near the edge, since the X's room would only leave a hole there.
-        let edge: CGFloat = closeButton.superview == nil && !detail.isHidden ? 12 : 30
+        // Without an X beside it the detail ends near the edge, since the X's room would only leave a hole there.
+        let edge: CGFloat = (closeButton.superview == nil || closeCoversDetail) && !detail.isHidden ? 12 : 30
+        detail.alphaValue = closeCoversDetail && !closeButton.isHidden ? 0 : 1
         let trailing = (narrow && closeButton.isHidden ? 6 : edge) + badges
         // A split cell keeps its few points for the title, so only a full row shows the slash.
         let mark: CGFloat = home != nil && !narrow ? ceil(slash?.cell?.cellSize.width ?? 0) + 2 : 0
@@ -517,7 +521,7 @@ final class TabRowView: NSView, NSTextFieldDelegate {
     }
 
     // A cell in a split of 3 has no room for both its title and its X, so the shown tab's cell keeps its title until the pointer comes.
-    private var closeHides: Bool { !(hovering || alwaysShowsClose || selected && bounds.width >= 84) }
+    private var closeHides: Bool { !(hovering || alwaysShowsClose || selected && bounds.width >= 84 && !closeCoversDetail) }
 
     private func refresh() {
         let hidden = closeHides

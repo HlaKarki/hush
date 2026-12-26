@@ -5,7 +5,7 @@ extension BrowserWindow {
     var pageHost: NSView? { stage?.pageHost }
 
     // The task page in the card, and what the toolbar reads while it shows.
-    var claudeShownPage: HushPage? { claudeTask.flatMap { agents.live[$0] }?.window.shown }
+    var claudeShownPage: HushPage? { claudeTask.flatMap(agents.listed)?.window.shown }
 
     var displayPage: HushPage? { claudeShownPage ?? page }
 

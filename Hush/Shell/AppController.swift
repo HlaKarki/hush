@@ -564,7 +564,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     // MARK: Updates
 
     // What a restart would end or lose. An agent's task and a lent tab die with the control socket.
-    private func updateBusy() -> [String] {
+    func updateBusy() -> [String] {
         var reasons: [String] = []
         if !agents.live.isEmpty { reasons.append("an agent task is open") }
         if !agents.lends.all.isEmpty { reasons.append("a tab is lent to an agent") }

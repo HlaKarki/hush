@@ -7,8 +7,8 @@ extension BrowserWindow {
 
     // Reload, Back and Forward would change the page under Claude, so they work once the user has taken it over, like a click.
     func inClaudeCard(_ what: String, _ act: (HushPage) -> Void) -> Bool {
-        guard let name = claudeTask, let task = agents.live[name], let shown = task.window.shown else { return false }
-        if task.paused == nil { claudeHint(what) } else { act(shown) }
+        guard let task = claudeTask.flatMap(agents.listed), let shown = task.window.shown else { return false }
+        if task.isUsers { act(shown) } else { claudeHint(what) }
         return true
     }
 

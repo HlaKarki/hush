@@ -118,6 +118,8 @@ struct SidebarClaudeRow: Equatable {
     var doing: String? = nil
     // The user took the page over and hasn't handed it back.
     var yours = false
+    // Claude ended the task and its page waits for the user to close it.
+    var done = false
 }
 
 struct SidebarModel: Equatable {
@@ -214,6 +216,7 @@ protocol SidebarActions: AnyObject {
     func media(_ command: MediaCommand)
     func toggleClaudePage(_ name: String)
     func claudeRowMenu(_ task: String) -> NSMenu?
+    func endClaudeTask(_ name: String)
     func seeAllWhatsNew()
     func closeWhatsNew()
 }

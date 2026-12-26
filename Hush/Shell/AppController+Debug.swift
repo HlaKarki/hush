@@ -38,7 +38,7 @@ extension AppController {
 
     // A task's pages sit in no Space's tabs, so a test names the task and the kill takes the page it shows, else its newest.
     func debugKill(task name: String) throws -> Int32 {
-        guard let task = agents.live[name], let page = task.window.shown ?? task.window.pages.last else {
+        guard let task = agents.listed(name), let page = task.window.shown ?? task.window.pages.last else {
             throw ControlFailure("no_page", "task \(name) has no page")
         }
         return try debugKill(page, named: "task \(name)'s page")
@@ -48,7 +48,7 @@ extension AppController {
     func debugProcessEnd(tab: String?, task: String?, reason: Int) throws {
         let page: HushPage?
         if let task {
-            page = agents.live[task].flatMap { $0.window.shown ?? $0.window.pages.last }
+            page = agents.listed(task).flatMap { $0.window.shown ?? $0.window.pages.last }
         } else if let tab {
             page = tabs(holding: tab)?.pages[tab]
         } else {

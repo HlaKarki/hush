@@ -148,6 +148,7 @@ extension AppController {
                 } else {
                     main.sidebarPointer(shell.convert(inWindow, from: nil))
                     shell.sidebar.list.pointer(inWindow)
+                    shell.sidebar.claudeRows.pointer(inWindow)
                     shell.toolbar.pointer(inWindow)
                     main.answerCard?.history.pointer(inWindow)
                     main.answerCard?.chipRow.pointer(inWindow)

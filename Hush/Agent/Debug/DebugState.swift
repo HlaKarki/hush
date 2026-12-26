@@ -207,7 +207,7 @@ extension AppController {
             "pageMenu": pageMenus.items.map { ["items": .array($0.map { JSON($0) }), "picked": JSON(pageMenus.picked)] } ?? .null,
             "nativeMenus": .array(MenuGuard.pops.map { ["entry": JSON($0.entry), "items": .array($0.items.map { JSON($0) }), "view": JSON($0.view), "window": JSON($0.window)] }),
             "toast": toast.map { Self.toastState($0, in: subject.window?.contentView) } ?? .null,
-            "update": ["waiting": JSON(updater?.waiting), "state": JSON(updater?.state ?? "none")],
+            "update": ["waiting": JSON(updater?.waiting), "state": JSON(updater?.state ?? "none"), "busy": .array(updateBusy().map { JSON($0) })],
             "emptyCard": subject.emptyCard.map { Self.emptyCardState($0, in: subject.window?.contentView) } ?? Self.hiddenEmptyCard,
             "switcher": switcherState(),
             "splitDrop": splitDropState(),
@@ -262,7 +262,7 @@ extension AppController {
                         } ?? .null]
             }),
             "pages": .array(engine.pages.map(pageEntry)),
-            "tasks": .array(agents.live.values.map { task in
+            "tasks": .array(agents.all.map { task in
                 let card: JSON = {
                     guard subject.claudeTask == task.record.name, let stage = subject.stage, stage.claudeWindow === task.window else { return .null }
                     let bar = stage.claudeBar
@@ -275,7 +275,7 @@ extension AppController {
                                      "button": bar.pause.isHidden ? .null : JSON(bar.pause.title),
                                      "buttonFrame": bar.pause.isHidden ? .null : shellFrame(bar.pause),
                                      "buttonFill": bar.pause.isHidden ? .null : Self.colorName(bar.pause.solid),
-                                     "backFrame": shellFrame(bar.back),
+                                     "backFrame": bar.back.isHidden ? .null : shellFrame(bar.back),
                                      "pickerFrame": bar.picker.isHidden ? .null : shellFrame(bar.picker),
                                      "pickerTitle": bar.picker.isHidden ? .null : JSON(bar.picker.title),
                                      "message": bar.message.isHidden ? .null : JSON(bar.message.stringValue),
@@ -289,7 +289,7 @@ extension AppController {
                 return ["name": JSON(task.record.name),
                         "claims": JSON(task.window.panel.claimsOrderedIn), "key": JSON(task.window.panel.reallyKey),
                         "shownInCard": JSON(subject.claudeTask == task.record.name), "card": card,
-                        "state": JSON(task.paused == nil ? "running" : "paused"), "reason": JSON(task.paused),
+                        "state": JSON(task.isDone ? "done" : task.paused == nil ? "running" : "paused"), "reason": JSON(task.paused),
                         "needsYou": JSON(task.ask != nil), "waiting": JSON(task.waiting),
                         "handoff": JSON(task.handoff), "approval": JSON(task.approval),
                         "pages": .array(task.window.pages.map { p in
@@ -596,6 +596,7 @@ extension AppController {
                             ["task": JSON(item.task), "title": JSON(item.title), "needsYou": JSON(item.needsYou),
                              "shown": JSON(item.shown), "working": JSON(item.working), "doing": JSON(row.doingShown), "mark": JSON(row.detailShown),
                              "tip": JSON(row.toolTip), "label": JSON(row.accessibilityLabel()),
+                             "close": row.closeButton.superview == nil || row.closeButton.isHidden ? .null : shellFrame(row.closeButton),
                              "spins": JSON(sidebar.claudeRows.spinners[item.task].map { !$0.isHidden && $0.spins } ?? false), "frame": shellFrame(row)]
                         }
                     })],

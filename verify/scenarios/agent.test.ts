@@ -973,6 +973,31 @@ test("a second agent can't take a held task, and a task whose agent died suspend
   }
 });
 
+test("a task the user took over leaves the sidebar once its session is gone and they are off its page", async () => {
+  const gone = await Mcp.start(join(hush.dir, "control.sock"));
+  const task = (s: any) => s.tasks.find((t: any) => t.name === "left");
+  const row = (s: any) => s.sidebar.claude?.rows.find((r: any) => r.task === "left");
+  try {
+    expect((await gone.tool("task_start", { name: "left", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+    await gone.tool("execute", { task: "left", code: `await page.goto(${JSON.stringify(fixtures.url("/second"))})` });
+    await hush.click(...center(row(await hush.state()).frame));
+    const open = await hush.waitFor("the task's page in the card", s => task(s)?.shownInCard && task(s).card.bar.buttonFrame);
+    await hush.click(...center(task(open).card.bar.buttonFrame));
+    await hush.waitFor("the page the user's", s => task(s)?.reason === "user");
+  } finally {
+    gone.kill();
+  }
+  // The launch argument makes the 10 minutes one second, so this outlasts it.
+  await Bun.sleep(2000);
+  const kept = await hush.state();
+  expect(task(kept)).toMatchObject({ state: "paused", shownInCard: true });
+  await hush.click(...center(task(kept).card.bar.backFrame));
+  const s = await hush.waitFor("the task gone", s => !task(s) && !row(s));
+  expect(s.counts.pages).toBe(kept.counts.pages - 1);
+  const log = readFileSync(join(hush.dir, "tasks/left/log.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+  expect(log.at(-1)).toMatchObject({ event: "suspended", reason: "unclaimed" });
+});
+
 test("a task left idle sleeps and frees its pages, and task_start wakes it where it was", async () => {
   const idle = await Mcp.start(join(hush.dir, "control.sock"), { HUSH_AGENT_IDLE_MS: "1500" });
   try {

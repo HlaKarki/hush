@@ -10,6 +10,9 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - Take over and Hand back are one button, and ⌘⇧L does the same from the keyboard. Pause is gone, since Take over does what it did.
 - The strip and the row say who has the page: "You have this page", with Yours on the row.
 - Hand back wakes Claude, so it carries on without you telling it in the terminal. While Claude waits for the page, the page and its row show an orange dot.
+- You can end a task of Claude's with the X on its row or End Task in the row's menu. Hush asks first only while Claude is working, and Claude hears that you ended it.
+- When Claude finishes while you have its page open, the page stays and says "Claude is done". Close puts it away. A page you only watched closes when you leave it, and one you took over waits for you, marked Done in the sidebar.
+- A task whose Claude session is gone leaves the sidebar after 10 minutes, even one you took over, and a finished task no longer keeps Hush from updating by itself.
 
 ### Fixed
 

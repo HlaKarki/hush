@@ -115,6 +115,7 @@ extension AppController {
                 own.append(tabs.browser)
             }
         }
+        agents.closeDone(in: id)
         await engine.close(own)
         for window in windows { window.spaceTabs[id] = nil }
         tabsFile.spaces[id] = nil

@@ -36,7 +36,7 @@ extension BrowserWindow {
     // A page the user asked for takes the keyboard; an automatic open leaves it wherever the user was typing.
     // An automatic open is Claude's doing, so Ctrl+Tab counts the page only when the user went there.
     func showClaudePage(task name: String, focus: Bool = true, panel: Bool = true, byUser: Bool = true) {
-        guard let task = agents.live[name], let stage = stage else {
+        guard let task = agents.listed(name), let stage = stage else {
             NSSound.beep()
             return
         }
@@ -52,11 +52,11 @@ extension BrowserWindow {
             return
         }
         let show = { [weak self] in
-            guard let self, agents.live[name] === task else { return }
+            guard let self, agents.listed(name) === task else { return }
             // A page opened beside a chat leaves the user's keys where they were, so the card never takes their typing away.
             let keep = focus ? nil : window?.firstResponder as? NSView
             claudeTask = name
-            guard stage.showClaudePage(page, task: task.window, focus: focus, shielded: task.paused == nil) else {
+            guard stage.showClaudePage(page, task: task.window, focus: focus, shielded: !task.isUsers) else {
                 claudeTask = nil
                 claudeTaskChanged()
                 return
@@ -96,7 +96,7 @@ extension BrowserWindow {
     func leaveClaudePage(toTab: Bool = true) {
         guard let name = claudeTask else { return }
         claudeTask = nil
-        guard let task = agents.live[name] else { return }
+        guard let task = agents.listed(name) else { return }
         task.window.takeBack(wakeFor: agents.awakeFor)
         if toTab { claudePageLeft() }
         claudeTaskChanged()
@@ -138,7 +138,7 @@ extension BrowserWindow {
 
     // The strip reads the task's ask, pause and page, and the chat's Needs you card reads the ask alone.
     func refreshClaudePage() {
-        guard let stage = stage, let name = claudeTask, let task = agents.live[name], stage.showsClaudePage else { return }
+        guard let stage = stage, let name = claudeTask, let task = agents.listed(name), stage.showsClaudePage else { return }
         let shown = task.window.shown ?? task.window.pages.last
         let page = shown.map { page -> ClaudePageBar.Info in
             let url = page.url
@@ -152,14 +152,15 @@ extension BrowserWindow {
                                       message: inChat ? nil : ask?.text,
                                       instruction: inChat || ask?.kind != .approval ? nil : NeedsYouCard.approvalHint,
                                       frame: inChat ? nil : ask?.frame,
-                                      pause: ask != nil ? nil : (task.paused == nil ? "Take over" : "Hand back"),
+                                      pause: task.isDone ? "Close" : ask != nil ? nil : (task.paused == nil ? "Take over" : "Hand back"),
                                       held: ask == nil && task.paused != nil,
+                                      ended: task.isDone,
                                       address: task.waiting ? "Claude is waiting for it" : place,
                                       doing: task.working && ask == nil && task.paused == nil ? task.doing : nil)
         } ?? ClaudePageBar.Info()
         let names = task.window.pages.map(Self.pageTitle)
         stage.refreshClaudeBar(page, pages: names, shown: task.window.pages.firstIndex { $0 === shown })
-        stage.shieldClaudePage(task.paused == nil)
+        stage.shieldClaudePage(!task.isUsers)
     }
 
     // A menu item doesn't truncate, so a long page title would make the whole menu that wide.
@@ -171,6 +172,24 @@ extension BrowserWindow {
     func claudePause() {
         guard let name = claudeTask, let task = agents.live[name], task.ask == nil else { return }
         if task.paused == nil { takeOver(name) } else { agents.togglePause(name) }
+    }
+
+    // The strip's one button closes the page once Claude is done, and takes over or hands back before that.
+    func pressClaudeBar() {
+        if let name = doneTask { endClaudeTask(name) } else { claudePause() }
+    }
+
+    // The task in the card, when Claude has ended it.
+    var doneTask: String? { claudeTask.flatMap { agents.done[$0] == nil ? nil : $0 } }
+
+    // Ending a task stops Claude half way through a step, so only a task at work asks first.
+    func endClaudeTask(_ name: String) {
+        guard let task = agents.live[name], task.atWork else { return agents.endByUser(name) }
+        let title = task.run.flatMap { runs.run($0)?.shownTitle } ?? name
+        showAsk(Ask(title: "End \(title)?", message: "Claude is still working on it. Ending the task closes its pages.",
+                    confirm: "End Task", destructive: true)) { [weak self] text in
+            if text != nil { self?.agents.endByUser(name) }
+        }
     }
 
     // Someone who takes a page over wants to use it, so it comes up if it isn't in the card and it gets the keyboard.
@@ -186,7 +205,7 @@ extension BrowserWindow {
     }
 
     func claudePick(_ index: Int) {
-        guard let name = claudeTask, let task = agents.live[name], let stage = stage, task.window.pages.indices.contains(index) else { return }
+        guard let name = claudeTask, let task = agents.listed(name), let stage = stage, task.window.pages.indices.contains(index) else { return }
         task.window.lend(task.window.pages[index], to: stage)
         refreshClaudePage()
         refreshClaudeChrome()

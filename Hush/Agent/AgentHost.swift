@@ -23,8 +23,16 @@ final class AgentHost {
         var approval: String? { ask?.kind == .approval ? ask?.text : nil }
         // The user can see or hold the task, so it must not sleep under the user.
         var withUser: Bool { paused != nil || window.isInCard }
+        // Claude ended the task while the user saw or held its page, so the page stays and is the user's alone.
+        var isDone: Bool { record.state == .ended }
+        // The user took the page over before Claude was done, so it stays until they close it.
+        fileprivate(set) var kept = false
+        // The page takes the user's clicks and keys.
+        var isUsers: Bool { paused != nil || isDone }
+        // The agent never came back, so the task sleeps once the user is off its page.
+        fileprivate var overdue = false
         // A call waits for Hand back. A handoff or approval shows itself instead.
-        var waiting: Bool { (paused == "user" || paused == "touched") && inbox.awaitsHandBack }
+        var waiting: Bool { paused == "user" && inbox.awaitsHandBack }
         // Stays true until the hold ends, so the user gets one notice per hold.
         fileprivate var toldWaiting = false
         // The user handed the page back while no call waited, so the next step hears of it instead of running.
@@ -37,6 +45,8 @@ final class AgentHost {
         var run: String?
         // Stays true for workingFor after a call, so the mark doesn't flicker while the agent thinks.
         fileprivate(set) var working = false
+        // Claude moves the page itself, so nobody else has it or is asked about it.
+        var atWork: Bool { working && ask == nil && paused == nil }
         fileprivate(set) var doing: String?
         fileprivate var rest: DispatchWorkItem?
         // A page changes many times per load, so each host gets checked against the Spaces' sites once.
@@ -53,6 +63,8 @@ final class AgentHost {
     private let spaces: Spaces
     private let sites: SiteLog
     private(set) var live: [String: LiveTask] = [:]
+    // Tasks Claude ended whose page the user still has. No agent reaches one, and an update doesn't wait for it.
+    private(set) var done: [String: LiveTask] = [:]
     // A start reads the saved record before its profile loads and joins live only after, so an end in between would be undone.
     private var starting: [String: Int] = [:]
     // A start joins live only after its profile loads, so a client that leaves before then is noted here and its start gives up.
@@ -124,7 +136,8 @@ final class AgentHost {
             return await list(for: args["run"]?.string)
         case "task.end":
             let name: String = try args.required("name")
-            if let task = live[name], task.paused != nil { throw pausedFailure(task) }
+            // A page the user sees or holds stays with them.
+            if let task = live[name], task.window.isInCard || task.paused == "user", !task.window.pages.isEmpty { return finish(task) }
             return try end(name)
         case "task.doing":
             let task = try liveTask(try args.required("name"))
@@ -227,6 +240,7 @@ final class AgentHost {
         guard !gone.contains(client) else { throw ControlFailure("client_gone", "the agent that asked for task \(name) left before it started") }
         // Another start for this name may have finished while the profile loaded.
         if let task = live[name] { return try await rejoin(task, space: space, allow: allow, client: client, take: take, run: run) }
+        closeDone(name)
 
         let window = AgentWindow(engine: engine, profile: profile, id: "hush-task-\(name)", title: "\(name) in \(space.name)",
                                  downloads: root.appending(path: "\(name)/downloads"), dialogs: self)
@@ -301,6 +315,7 @@ final class AgentHost {
         task.inCall = false
         task.unclaimed?.cancel()
         task.unclaimed = nil
+        task.overdue = false
         task.window.wake(for: awakeFor)
         if task.run != run {
             task.run = run
@@ -345,24 +360,81 @@ final class AgentHost {
             if starting[name] != nil { throw ControlFailure("task_busy", "task \(name) is still starting, so end it once task_start answers") }
             return try endSaved(name)
         }
-        live[name] = nil
-        drivenIDs[name] = nil
-        task.unclaimed?.cancel()
-        task.window.onPagesChanged = nil
-        task.record.state = .ended
-        task.record.pages = []
-        log(name, ["event": "ended"])
-        write(task.record)
-        release(task, ControlFailure("task_closed", "task \(name) ended while this call waited for the user, so nothing ran"))
+        retire(task, ControlFailure("task_closed", "task \(name) ended while this call waited for the user, so nothing ran"))
         task.window.close()
         onChange?()
         return ["ended": JSON(name)]
     }
 
+    // The row's X, End Task and Close. Claude's next call for the task hears that the user closed it.
+    func endByUser(_ name: String) {
+        if done[name] != nil { return closeDone(name) }
+        guard let task = live[name] else { return }
+        task.record.closedByUser = true
+        retire(task, Self.closedByUser(name))
+        task.window.close()
+        onChange?()
+    }
+
+    private static func closedByUser(_ name: String) -> ControlFailure {
+        ControlFailure("task_closed", "the user closed task \(name) in Hush, so stop here and start it again only if they ask")
+    }
+
+    private func finish(_ task: LiveTask) -> JSON {
+        let name = task.record.name
+        task.kept = task.paused == "user"
+        retire(task, ControlFailure("task_closed", "task \(name) ended while this call waited for the user, so nothing ran"))
+        task.paused = nil
+        task.window.onPagesChanged = { [weak self, weak task] in
+            guard let self, let task else { return }
+            if task.window.pages.isEmpty { self.closeDone(name) } else { self.onChange?() }
+        }
+        done[name] = task
+        onChange?()
+        return ["ended": JSON(name)]
+    }
+
+    private func closeDone(_ name: String) {
+        guard let task = done.removeValue(forKey: name) else { return }
+        task.window.onPagesChanged = nil
+        task.window.close()
+        onChange?()
+    }
+
+    func closeDone(in space: String) {
+        for task in done.values where task.record.space == space { closeDone(task.record.name) }
+    }
+
+    // Out of live, no agent reaches the task and no update waits for it.
+    private func retire(_ task: LiveTask, _ failure: ControlFailure) {
+        let name = task.record.name
+        live[name] = nil
+        drivenIDs[name] = nil
+        task.unclaimed?.cancel()
+        task.rest?.cancel()
+        task.working = false
+        task.window.onPagesChanged = nil
+        task.record.state = .ended
+        task.record.pages = []
+        log(name, task.record.closedByUser == true ? ["event": "ended", "by": "user"] : ["event": "ended"])
+        write(task.record)
+        release(task, failure)
+    }
+
+    // The window shows a task that runs and one that is done the same way.
+    func listed(_ name: String) -> LiveTask? { live[name] ?? done[name] }
+
+    var all: [LiveTask] { Array(live.values) + done.values }
+
+    private func missing(_ name: String, _ reason: String) -> ControlFailure {
+        let record = TaskStore.nameProblem(name) == nil ? try? TaskStore.read(name, root: root) : nil
+        return record?.closedByUser == true ? Self.closedByUser(name) : ControlFailure("unknown_task", reason)
+    }
+
     // A suspended task lives only in its task.json, so ending it rewrites the file and loads none of its pages.
     private func endSaved(_ name: String) throws -> JSON {
         guard TaskStore.nameProblem(name) == nil, var record = try? TaskStore.read(name, root: root), record.state != .ended else {
-            throw ControlFailure("unknown_task", "no running or suspended task \(name)")
+            throw missing(name, "no running or suspended task \(name)")
         }
         record.state = .ended
         record.pages = []
@@ -402,12 +474,16 @@ final class AgentHost {
     private func armUnclaimed(_ task: LiveTask) {
         let timer = DispatchWorkItem { [weak self, weak task] in
             guard let self, let task, self.live[task.record.name] === task else { return }
-            if task.withUser { return self.armUnclaimed(task) }
-            self.suspend(task, reason: "unclaimed")
-            task.window.close()
+            // The page can't go while the user looks at it, so it goes when they leave it.
+            if task.window.isInCard { task.overdue = true } else { self.letSleep(task) }
         }
         task.unclaimed = timer
         DispatchQueue.main.asyncAfter(deadline: .now() + unclaimedAfter, execute: timer)
+    }
+
+    private func letSleep(_ task: LiveTask) {
+        suspend(task, reason: "unclaimed")
+        task.window.close()
     }
 
     // An approval's only button is Reject, because the user approves by clicking the outlined control itself.
@@ -465,9 +541,14 @@ final class AgentHost {
         onWaiting?(task.record.name, spaceName(task))
     }
 
-    // The user may have left a page Claude waits on, so it's time to tell them.
+    // The user may have left a page that Claude waits on, that is done, or whose agent never came back.
     func userMoved() {
-        for task in live.values { tellWaiting(task) }
+        for task in live.values {
+            tellWaiting(task)
+            // Telling one task's news can put another to sleep first.
+            if task.overdue, !task.window.isInCard, live[task.record.name] === task { letSleep(task) }
+        }
+        for task in done.values where !task.kept && !task.window.isInCard { closeDone(task.record.name) }
     }
 
     // A call nobody reads must not hold the strip orange or swallow the user's answer.
@@ -738,7 +819,7 @@ final class AgentHost {
     }
 
     private func liveTask(_ name: String) throws -> LiveTask {
-        guard let task = live[name] else { throw ControlFailure("unknown_task", "no running task \(name)") }
+        guard let task = live[name] else { throw missing(name, "no running task \(name)") }
         return task
     }
 
@@ -884,7 +965,12 @@ final class AgentHost {
         }
         let shots = root.appending(path: "\(task.record.name)/shots")
         if verb == "close" { return try await driven(page).agent(verb, args, shots: shots) }
-        return try await task.window.during(awakeFor) { try await driven(page).agent(verb, args, shots: shots) }
+        do {
+            return try await task.window.during(awakeFor) { try await driven(page).agent(verb, args, shots: shots) }
+        } catch _ where task.record.closedByUser == true {
+            // The page went away under the step, and the agent needs to hear why.
+            throw Self.closedByUser(name)
+        }
     }
 
     // A lent tab stays in the user's window, so the agent drives it where it is and its reports go to every agent reading it.

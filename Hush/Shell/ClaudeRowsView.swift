@@ -14,7 +14,9 @@ final class ClaudeRowsView: NSView {
     private(set) var items: [SidebarClaudeRow] = []
     private(set) weak var lit: TabRowView?
     private var press: TabRowView?
+    private var pointerAt: NSPoint?
     var onPick: ((String) -> Void)?
+    var onEnd: ((String) -> Void)?
     var menuFor: ((String) -> NSMenu?)?
 
     var height: CGFloat {
@@ -41,6 +43,7 @@ final class ClaudeRowsView: NSView {
     func show(_ next: [SidebarClaudeRow]) {
         let ids = Set(next.map(\.task))
         for (id, row) in rows where !ids.contains(id) {
+            if row === lit { lit = nil }
             row.removeFromSuperview()
             rows[id] = nil
             dots.removeValue(forKey: id)?.removeFromSuperview()
@@ -48,11 +51,16 @@ final class ClaudeRowsView: NSView {
         }
         for item in next {
             let row = rows[item.task] ?? {
-                let made = TabRowView(id: item.task, closable: false)
+                let made = TabRowView(id: item.task, closable: true)
+                made.closeCoversDetail = true
                 made.onPress = { [weak self] in
                     guard let self else { return false }
                     onPick?(item.task)
                     return true
+                }
+                // The next row slides under the pointer when one ends, so a double-click's second press mustn't end that one too.
+                made.onClose = { [weak self, weak made] in
+                    if (made?.closeButton.clicks ?? 1) < 2 { self?.onEnd?(item.task) }
                 }
                 made.menuProvider = { [weak self] in self?.menuFor?(item.task) }
                 addSubview(made)
@@ -70,19 +78,21 @@ final class ClaudeRowsView: NSView {
                 return made
             }()
             let (tip, said): (String?, String?) = item.waiting ? ("Claude is waiting for you", "Claude is waiting for you")
+                : item.done ? ("Claude is done", "done")
                 : item.yours ? ("You have this page. Hand it back when you're done.", "you have this page") : (nil, nil)
             row.set(title: item.title, icon: NSImage(systemSymbolName: "bubble.left", accessibilityDescription: nil), selected: item.shown)
-            row.setDetail(item.yours && !item.waiting ? "Yours" : nil, tip: tip)
+            row.setDetail(item.done ? "Done" : item.yours && !item.waiting ? "Yours" : nil, tip: tip)
             row.setDoing(item.doing, marked: false)
+            row.setClose(item.done ? "Close" : "End Task", always: false)
             row.spoken = said.map { "\(item.title), \($0)" }
             dots[item.task]?.color = item.needsYou ? .systemOrange : nil
-            spinners[item.task]?.isHidden = !item.working
             spinners[item.task]?.spins = item.working
         }
         let wasHidden = isHidden
         let had = items.count
         items = next
         isHidden = next.isEmpty
+        showMarks()
         needsLayout = true
         if wasHidden != isHidden || had != next.count { superview?.needsLayout = true }
     }
@@ -99,6 +109,17 @@ final class ClaudeRowsView: NSView {
             spinners[item.task]?.frame = NSRect(x: bounds.width - 24, y: y + (ListLayout.rowHeight - 14) / 2, width: 14, height: 14)
             y += Self.step
         }
+        // Rows move under a still pointer when one ends, and no mouse event comes to say so.
+        light()
+    }
+
+    // The X takes the mark's place under the pointer, so a row never shows both.
+    private func showMarks() {
+        for item in items {
+            let covered = rows[item.task].map { $0 === lit } ?? false
+            dots[item.task]?.isHidden = covered
+            spinners[item.task]?.isHidden = !item.working || covered
+        }
     }
 
     // The rows are the only thing here, so a point on one names the task under the pointer.
@@ -112,12 +133,18 @@ final class ClaudeRowsView: NSView {
     override func mouseMoved(with event: NSEvent) { pointer(event.locationInWindow) }
     override func mouseExited(with event: NSEvent) { pointer(nil) }
 
-    private func pointer(_ inWindow: NSPoint?) {
-        let row = inWindow.flatMap(row)
+    func pointer(_ inWindow: NSPoint?) {
+        pointerAt = inWindow
+        light()
+    }
+
+    private func light() {
+        let row = pointerAt.flatMap(row)
         guard row !== lit else { return }
         lit?.hovering = false
         row?.hovering = true
         lit = row
+        showMarks()
     }
 
     // A click acts on release, so a press that leaves the row never picks it.

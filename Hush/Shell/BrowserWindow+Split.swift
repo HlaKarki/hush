@@ -33,7 +33,8 @@ extension BrowserWindow {
 
     @objc func closeActiveTab(_ sender: Any?) {
         if let little = app.little { return little.window.close() }
-        // Cmd+W on Claude's page goes back to the user's tab, so the tab behind it stays open.
+        // Cmd+W on Claude's page goes back to the user's tab, so the tab behind it stays open. A page Claude is done with closes.
+        if let name = doneTask { return endClaudeTask(name) }
         if claudeTask != nil { return leaveClaudePage() }
         if linkPeek != nil { return closePeek("Cmd+W") }
         if let picked = shell?.sidebar.list.selection, !picked.isEmpty { return closeSelection(picked) }

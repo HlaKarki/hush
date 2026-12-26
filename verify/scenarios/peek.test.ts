@@ -8,7 +8,8 @@ import { center } from "../lib/sidebar";
 
 // S18 Claude's page and who has it: a running task shows in the Ask Claude panel's history dropdown, a click shows its page in
 // the card without taking focus, the user's click, key or swipe there only shows a hint until Take over, Hand back gives the page to
-// Claude again, and a task the user holds never sleeps.
+// Claude again, and a task the user holds never sleeps. A page the user sees or holds when Claude ends its task stays as Done, and
+// the user can end a task from its row.
 const fixtures = serveFixtures();
 let hush: Hush;
 let mcp: Mcp;
@@ -157,7 +158,7 @@ test("while Claude has the page, the user's click, key, paste, undo, reload, Bac
   expect(await read("heard.length")).toBe("value: 0");
 
   // A right click offers what the task's row offers, never the page's own menu.
-  expect((await hush.menu(...spot, "Copy Link")).items).toEqual(["Back to your tab", "Copy Link", "Open in New Tab", "Take Over"]);
+  expect((await hush.menu(...spot, "Copy Link")).items).toEqual(["Back to your tab", "Copy Link", "Open in New Tab", "Take Over", "End Task"]);
   const after = await hush.waitFor("the hint gone", s => task(s)?.card?.bar.hint === null && task(s).card.bar.title === "Claude's page");
   expect(task(after)).toMatchObject({ state: "running", key: false, card: { bar: { lit: false } } });
   expect(task(after).card.bar.address).toEndWith("/form");
@@ -185,10 +186,8 @@ test("Take over gives the user the page, the agent is refused until Hand back, a
   // An older agent asks with no wait and is refused at once. A current one waits, which S21 checks.
   await expect(hush.call("task.act", { name: "peek" })).rejects.toMatchObject({ code: "paused",
     reason: expect.stringContaining("the user took over task peek in Hush, so nothing ran.") });
-  const end = await mcp.tool("task_end", { task: "peek" });
-  expect(end.isError).toBe(true);
-  expect(end.text).toStartWith("paused:");
-  expect(end.text).toContain("the user took over the task in Hush, so execute and dialog wait until the user hands it back, and task_end refuses");
+  expect((await mcp.tool("events", { task: "peek" })).text)
+    .toContain("the user took over the task in Hush, so execute and dialog wait until the user hands it back");
   expect((await mcp.tool("task_list", {})).text).toStartWith("peek (general) paused, held here");
 
   await Bun.sleep(twoIntervals);
@@ -364,7 +363,7 @@ test("Claude's page is a place like a tab: Copy URL, the address and its row's m
   s = await hush.state();
   const row = s.sidebar.claude.rows.find((r: any) => r.task === "switch-tab");
   const menu = await hush.menu(...center(row.frame), "Copy Link");
-  expect(menu.items).toEqual(["Back to your tab", "Copy Link", "Open in New Tab", "Take Over"]);
+  expect(menu.items).toEqual(["Back to your tab", "Copy Link", "Open in New Tab", "Take Over", "End Task"]);
   await hush.waitFor("the row's link copied", s => s.clipboard === form);
 
   // Holding Ctrl lists Claude's page first, as the place the user is, with its own pill and picture.
@@ -376,13 +375,17 @@ test("Claude's page is a place like a tab: Copy URL, the address and its row's m
   expect([s.switcher.ids[1], s.switcher.claude[1]]).toEqual([s.tabs.general.active, false]);
   expect(s.switcher.ids.filter((_: string, i: number) => s.switcher.claude[i]).every((id: string) => id.startsWith("claude:"))).toBe(true);
   await hush.capture("peek-switcher");
+  // The idle clock can run out while the page is off the card, so a read just before each way back restarts it.
+  const stayAwake = () => mcp.tool("snapshot", { task: "switch-tab" });
   // Ctrl's release shows the tab that sat under the page, and a quick Ctrl+Tab goes back to the page.
+  await stayAwake();
   await hush.flags();
   await hush.waitFor("the user's tab back", s => shownTask(s)?.shownInCard === false && s.page?.url === tabURL && s.switcher === null);
   await hush.key("tab", "ctrl");
   await hush.flags();
   await hush.waitFor("Claude's page again", s => shownTask(s)?.shownInCard === true && s.switcher === null);
   // Back to your tab counts the tab as seen, so the next quick Ctrl+Tab still lands on the page.
+  await stayAwake();
   await hush.key("w", "cmd");
   await hush.flags();
   await hush.waitFor("the tab after Cmd+W", s => shownTask(s)?.shownInCard === false);
@@ -390,6 +393,7 @@ test("Claude's page is a place like a tab: Copy URL, the address and its row's m
   await hush.flags();
   await hush.waitFor("Claude's page after Cmd+W", s => shownTask(s)?.shownInCard === true);
   expect(shownTask(await hush.state()).state).toBe("running");
+  await stayAwake();
   await hush.key("w", "cmd");
   await hush.flags();
   await hush.waitFor("the tab once more", s => shownTask(s)?.shownInCard === false);
@@ -461,4 +465,154 @@ test("task_end ends the sleeping task without loading its pages, and a later tas
   expect(fresh.text).toContain("about:blank");
   expect(fresh.text).not.toContain("/form");
   expect((await mcp.tool("task_end", { task: "peek" })).text).toBe("ended peek");
+});
+
+const named = (s: any, name: string) => s.tasks.find((t: any) => t.name === name);
+const rowOf = (s: any, name: string) => s.sidebar.claude?.rows.find((r: any) => r.task === name);
+const strip = (s: any, name: string) => named(s, name)?.card?.bar;
+const pageOf = (s: any) => s.pages.find((p: any) => p.tab === null && p.url?.endsWith("/form"))?.id;
+
+async function started(name: string) {
+  expect((await mcp.tool("task_start", { name, space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await mcp.tool("execute", { task: name, code: `await page.goto(${JSON.stringify(fixtures.url("/form"))})` })).isError).toBe(false);
+}
+
+async function shown(name: string) {
+  await hush.click(...center(rowOf(await hush.state(), name).frame));
+  return hush.waitFor(`${name} in the card`, s => named(s, name)?.card && named(s, name).pages[0]?.host === "card");
+}
+
+async function takenOver(name: string) {
+  await hush.click(...center(strip(await shown(name), name).buttonFrame));
+  return hush.waitFor("the page the user's", s => named(s, name)?.reason === "user");
+}
+
+// Ends the way a user leaves a page, with a click on a tab of their own.
+async function backToTab() {
+  const s = await hush.state();
+  await hush.click(...center(s.sidebar.rows.find((r: any) => r.selected || r.shown || r.frame).frame));
+  return hush.waitFor("the user's own tab", s => !s.tasks.some((t: any) => t.shownInCard));
+}
+
+test("task_end leaves a page the user looks at open as Done: they can use it, no agent or update waits on it, and leaving it closes it", async () => {
+  await started("looked");
+  const before = await shown("looked");
+  expect(before.update.busy).toContain("an agent task is open");
+  expect((await mcp.tool("task_end", { task: "looked" })).text).toBe("ended looked");
+  const s = await hush.waitFor("the page Done", s => named(s, "looked")?.state === "done");
+  expect(named(s, "looked")).toMatchObject({ shownInCard: true, card: { pointer: true, bar: { title: "Claude is done", button: "Close", lit: true, needsYou: false, backFrame: null } } });
+  expect(strip(s, "looked").address).toEndWith("/form");
+  expect(rowOf(s, "looked")).toMatchObject({ title: "looked", mark: "Done", label: "looked, done", working: false, shown: true });
+  expect(s.tips).toContainEqual(["Close", "Close ⌘W"]);
+  expect(s.counts.pages).toBe(before.counts.pages);
+  expect(s.update.busy).not.toContain("an agent task is open");
+  expect((await mcp.tool("task_list", {})).text).toContain("looked (general) ended");
+  expect((await mcp.tool("execute", { task: "looked", code: "return 7" })).text).toStartWith("no_session:");
+  await hush.capture("peek-done");
+
+  await hush.call("debug.eval", { page: pageOf(s), js: `addEventListener("click", () => { document.title = "clicked"; })` });
+  await hush.click(...center(named(s, "looked").card.frame));
+  await hush.waitFor("the user's click in the page", s => named(s, "looked").pages[0].title === "clicked");
+  // Nothing is left to take over or hand back.
+  await hush.key("l", "cmd", "shift");
+  expect(named(await hush.state(), "looked").state).toBe("done");
+
+  await backToTab();
+  const left = await hush.waitFor("the page closed", s => !named(s, "looked") && s.counts.pages === before.counts.pages - 1);
+  expect(rowOf(left, "looked")).toBeUndefined();
+});
+
+test("a page the user took over stays as Done once they leave it, and Close, ⌘W or its row's X closes it", async () => {
+  for (const [name, close] of [
+    ["kept-close", async () => hush.click(...center(strip(await shown("kept-close"), "kept-close").buttonFrame))],
+    ["kept-key", async () => { await shown("kept-key"); await hush.key("w", "cmd"); }],
+    ["kept-x", async () => {
+      await hush.hover(...center(rowOf(await hush.state(), "kept-x").frame));
+      const s = await hush.waitFor("the row's X", s => rowOf(s, "kept-x")?.close);
+      expect(s.tips).toContainEqual(["Close", "Close"]);
+      await hush.click(...center(rowOf(s, "kept-x").close));
+    }],
+  ] as [string, () => Promise<unknown>][]) {
+    await started(name);
+    await takenOver(name);
+    await backToTab();
+    const pages = (await hush.state()).counts.pages;
+    expect((await mcp.tool("task_end", { task: name })).text).toBe(`ended ${name}`);
+    const done = await hush.waitFor("the row Done", s => rowOf(s, name)?.mark === "Done");
+    expect(named(done, name)).toMatchObject({ state: "done", shownInCard: false });
+    expect(done.counts.pages).toBe(pages);
+    expect(strip(await shown(name), name)).toMatchObject({ title: "Claude is done", button: "Close" });
+    await backToTab();
+    expect(named(await hush.state(), name)).toMatchObject({ state: "done" });
+    const tab = (await hush.state()).page?.url;
+    await close();
+    const gone = await hush.waitFor(`${name} closed`, s => !named(s, name) && !rowOf(s, name) && s.counts.pages === pages - 1);
+    expect(gone.page?.url).toBe(tab);
+  }
+});
+
+test("the X on a task's row ends it at once while Claude rests and asks first while Claude works, and Claude's next call hears of it", async () => {
+  // The test before left the pointer where this row lands.
+  await hush.hover(700, 400);
+  await started("crossed");
+  const rests = await hush.waitFor("Claude at rest", s => rowOf(s, "crossed")?.working === false);
+  expect(rowOf(rests, "crossed").close).toBeNull();
+  await hush.hover(...center(rowOf(rests, "crossed").frame));
+  const over = await hush.waitFor("the row's X", s => rowOf(s, "crossed")?.close);
+  expect(over.tips).toContainEqual(["End Task", "End Task"]);
+  await hush.capture("peek-row-x");
+  await hush.click(...center(rowOf(over, "crossed").close));
+  const ended = await hush.waitFor("the task gone", s => !named(s, "crossed") && !rowOf(s, "crossed"));
+  expect(ended.ask).toBeNull();
+  for (const next of [await mcp.tool("execute", { task: "crossed", code: "return 7" }), await mcp.tool("task_end", { task: "crossed" })]) {
+    expect(next.isError).toBe(true);
+    expect(next.text).toStartWith("task_closed: the user closed task crossed in Hush");
+  }
+  expect((await mcp.tool("task_start", { name: "crossed", space: "general", allow: ["127.0.0.1"] })).text).toStartWith("task crossed in general, started");
+  expect((await mcp.tool("task_end", { task: "crossed" })).text).toBe("ended crossed");
+
+  await started("busy");
+  const script = mcp.tool("execute", { task: "busy", doing: "Reading the form.", code: `
+    for (let i = 0; i < 400; i++) await page.evaluate(() => new Promise(r => setTimeout(r, 50)));
+    return "ran to the end";` });
+  await hush.waitFor("Claude at work", s => rowOf(s, "busy")?.working === true);
+  const cross = async () => {
+    await hush.hover(...center(rowOf(await hush.state(), "busy").frame));
+    await hush.click(...center(rowOf(await hush.waitFor("the row's X", s => rowOf(s, "busy")?.close), "busy").close));
+    return hush.waitFor("the question", s => s.ask?.title === "End busy?");
+  };
+  expect((await cross()).ask).toMatchObject({ destructive: true, buttons: [{ title: "End Task" }, { title: "Cancel" }] });
+  await hush.capture("peek-end-ask");
+  await hush.key("escape");
+  const kept = await hush.waitFor("the question gone", s => s.ask === null);
+  expect(rowOf(kept, "busy")).toMatchObject({ working: true });
+  const button = (await cross()).ask.buttons[0];
+  await hush.click(...center(button.frame));
+  await hush.waitFor("the task gone", s => !named(s, "busy") && !rowOf(s, "busy"));
+  const said = await script;
+  expect(said.isError).toBe(true);
+  expect(said.text).toContain("task_closed: the user closed task busy in Hush");
+});
+
+test("End Task in a row's menu ends the task, and task_start with a Done page's name closes that page and starts fresh", async () => {
+  await started("menu");
+  await hush.waitFor("Claude at rest", s => rowOf(s, "menu")?.working === false);
+  await hush.menu(...center(rowOf(await hush.state(), "menu").frame), "End Task");
+  await hush.waitFor("the task gone", s => !named(s, "menu") && !rowOf(s, "menu"));
+
+  await started("again");
+  await takenOver("again");
+  await backToTab();
+  expect((await mcp.tool("task_end", { task: "again" })).text).toBe("ended again");
+  const done = await hush.waitFor("the row Done", s => rowOf(s, "again")?.mark === "Done");
+  // Nobody can take over a finished task, so its menu only closes the page.
+  const menu = await hush.menu(...center(rowOf(done, "again").frame), "Copy Link");
+  expect(menu.items).toEqual(["Show Claude's page", "Copy Link", "Open in New Tab", "Close"]);
+  const fresh = await mcp.tool("task_start", { name: "again", space: "general", allow: ["127.0.0.1"] });
+  expect(fresh.text).toStartWith("task again in general, started");
+  expect(fresh.text).not.toContain("/form");
+  const s = await hush.waitFor("one page in its place", s => named(s, "again")?.state === "running" && s.counts.pages === done.counts.pages);
+  expect(rowOf(s, "again").mark).toBeNull();
+  expect((await mcp.tool("task_end", { task: "again" })).text).toBe("ended again");
+  await hush.waitFor("the task gone", s => !named(s, "again"));
 });

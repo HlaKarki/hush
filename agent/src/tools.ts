@@ -196,7 +196,9 @@ export const definitions = [
   },
   {
     name: "task_end",
-    description: "End a task: its pages close and its folder stays. A suspended task ends without loading its pages again. On a lent tab it gives the tab back and leaves it open.",
+    description: "End a task: its pages close and its folder stays. A page the user has open or took over stays with them until they close it, so end the " +
+      "task even then. A suspended task ends without loading its pages again. On a lent tab it gives the tab back and leaves it open. The user can end a " +
+      "task too, and every call on it then fails with task_closed, so stop there and start it again only if they ask.",
     inputSchema: { type: "object", properties: { task }, required: ["task"] },
   },
   {
@@ -248,7 +250,7 @@ export const definitions = [
     name: "handoff",
     description: "Ask the user to do a step only a person can do: a sign-in, a 2FA code, a push approval, a passkey or a captcha. " +
       "Hush notifies the user and waits until the user presses Done or Cancel in the task's bar, then returns the answer and the " +
-      "page as it is now. While the user has the page, execute and dialog wait too, and task_end refuses with paused. Never type or guess the user's " +
+      "page as it is now. While the user has the page, execute and dialog wait too. Never type or guess the user's " +
       "credentials. When events say a saved password filled the sign-in, press its sign-in button instead of asking the user. " +
       "A tab the user lent is the user's own and the user is at it, so handoff refuses there: say in your answer what the user should do.",
     inputSchema: {
@@ -270,7 +272,7 @@ export const definitions = [
     description: "Ask the user's OK for a step that sends, posts, pays or deletes. Fill everything in first, then pass the ref of " +
       "the control that does the step, like the Send button. Hush outlines that control and notifies the user, and the user's own " +
       "click on it is the OK and the step at once, so never click it yourself. Returns approved or rejected and the page " +
-      "as it is now. While it waits, execute and dialog wait too, and task_end refuses with paused. While the user has the " +
+      "as it is now. While it waits, execute and dialog wait too. While the user has the " +
       "page, approve waits until they hand it back and returns handed_back without asking, so take a new snapshot and call " +
       "it again. On a tab the user lent, only the Ask Claude chat that was asked from that tab can ask.",
     inputSchema: {
@@ -316,7 +318,7 @@ export const definitions = [
 
 // A task nobody has used for this long gives its pages back, and task_start wakes it where it was.
 const idleMs = Number(process.env.HUSH_AGENT_IDLE_MS) || 10 * 60_000;
-const whileHeld = "execute and dialog wait until the user hands it back, and task_end refuses";
+const whileHeld = "execute and dialog wait until the user hands it back";
 
 export class Tools {
   private sessions = new Map<string, WebKitSession>();
@@ -544,6 +546,8 @@ export class Tools {
         // A call that started while Hush answered arms the clock when it ends, so only an idle task arms it here.
         return void (watch && !watch.calls && this.arm(task, watch));
       }
+      // The user or another session ended it already.
+      if (error instanceof ControlError && ["task_closed", "unknown_task"].includes(error.code)) return void this.idle.delete(task);
       return void console.error(`hush-agent: task ${task} couldn't sleep:`, error);
     }
     session.slept = true;
@@ -572,6 +576,8 @@ export class Tools {
       throw new ToolError("bad_args", `allow must be a list of hosts or origins, like ["example.edu"]`);
     }
     const old = this.sessions.get(name);
+    // A start of an ended task begins a new one, and the old session knows none of its pages.
+    if (old && !old.gone && !(await old.live())) await old.detach();
     if (old?.gone) this.sessions.delete(name);
     let session = this.sessions.get(name);
     let resumed = true;
@@ -622,13 +628,12 @@ export class Tools {
       await this.link.call("task.end", { name });
       return text(`gave ${name} back to the user, the tab stays open`);
     }
-    // A refused end must leave the session where it was, so ask Hush before letting go of anything.
-    if (session && !session.gone) await session.act();
+    // An older Hush refuses an end while the user has the page, and a refused end must leave the session where it was.
+    await this.link.call("task.end", { name });
     clearTimeout(this.idle.get(name)?.timer);
     this.idle.delete(name);
     this.sessions.delete(name);
-    if (session && !session.gone) await session.end();
-    else await this.link.call("task.end", { name });
+    await session?.detach();
     return text(`ended ${name}`);
   }
 

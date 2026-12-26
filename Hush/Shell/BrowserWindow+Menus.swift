@@ -56,7 +56,7 @@ extension BrowserWindow {
             default: break
             }
         }
-        if let task = claudeTask.flatMap({ agents.live[$0] }), let answer = claudeAnswers(item.action, shown: task.window.shown) {
+        if let task = claudeTask.flatMap(agents.listed), let answer = claudeAnswers(item.action, shown: task.window.shown) {
             return answer
         }
         // The ask dims the window, so a menu command would change what it covers.
@@ -87,9 +87,9 @@ extension BrowserWindow {
             return front != nil
         case #selector(duplicateShownTab(_:)): return front != nil
         case #selector(toggleLend(_:)):
-            if let task = claudeTask.flatMap({ agents.live[$0] }) {
+            if let task = claudeTask.flatMap(agents.listed) {
                 item.title = task.paused == nil || task.ask != nil ? "Take Over Claude's Page" : "Hand Back to Claude"
-                return task.ask == nil
+                return task.ask == nil && !task.isDone
             }
             item.title = page.flatMap { agents.lends.lend(for: $0) } == nil ? "Lend Tab to Claude" : "Stop Lending Tab"
             return page != nil

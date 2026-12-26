@@ -134,10 +134,11 @@ extension BrowserWindow {
         if claudeTask == name { leaveClaudePage() } else { showClaudePage(task: name) }
     }
 
-    // Only a chat the user reads in an open panel, in the window the user is in, takes the page on its own.
+    // Only a chat the user reads in an open panel, in the window the user is in, takes the page on its own, and never from a page the user has.
     func claudeNeeds(task name: String) {
         guard let task = agents.live[name], let run = task.run, answerCard?.run == run, shell?.panelShown == true,
               window?.isKeyWindow == true else { return }
+        if let shown = claudeTask, shown != name, agents.listed(shown)?.isUsers == true { return }
         showClaudePage(task: name, focus: false, byUser: false)
     }
 

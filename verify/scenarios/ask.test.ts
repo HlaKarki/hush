@@ -1790,3 +1790,35 @@ test("a chat whose tab sits in another Space opens loose beside the shown page w
   await hush.key("1", "ctrl");
   await hush.waitFor("General", s => s.space === "general");
 });
+
+test("a chat that asks for the user while they have another task's page, taken over or Done, leaves that page up and asks in the chat", async () => {
+  const mcp = await Mcp.start(join(hush.dir, "control.sock"));
+  const task = (s: any, name: string) => s.tasks.find((t: any) => t.name === name);
+  for (const [name, state] of [["theirs-held", "paused"], ["theirs-done", "done"]] as const) {
+    let s = await ask(`task asks-${state} handoff`);
+    await hush.click(...center(bar(s).rows.at(-1).frame));
+    s = await hush.waitFor("the chat's own task", s => task(s, `asks-${state}`) && run(s, s.answerCard.run)?.tasks[0] === `asks-${state}`);
+    const chat = s.answerCard.run;
+    expect((await mcp.tool("task_start", { name, space: "General", allow: ["127.0.0.1"] })).isError).toBe(false);
+    await hush.call("debug.claudePage", { task: name });
+    s = await hush.waitFor("the other task's page", s => task(s, name)?.card?.bar.buttonFrame && s.answerCard.run === chat);
+    if (state === "done") expect((await mcp.tool("task_end", { task: name })).text).toBe(`ended ${name}`);
+    else await hush.click(...center(task(s, name).card.bar.buttonFrame));
+    await hush.waitFor("the page the user's", s => task(s, name)?.state === state);
+
+    writeFileSync(join(hush.dir, "ask", chat.split(":")[1], "go"), "");
+    s = await hush.waitFor("the ask in the chat", s => task(s, `asks-${state}`)?.handoff === "Sign in for me" && s.answerCard.needsYou);
+    expect(task(s, name)).toMatchObject({ state, shownInCard: true });
+    expect(task(s, `asks-${state}`).shownInCard).toBe(false);
+    expect(s.answerCard.needsYou).toMatchObject({ kind: "handoff", text: "Sign in for me" });
+    await hush.click(...center(s.answerCard.needsYou.showPage));
+    await hush.waitFor("the page the chat asks about", s => task(s, `asks-${state}`)?.shownInCard === true);
+
+    await hush.chatMenu(chat, "Stop");
+    await hush.waitFor("the chat stopped", s => run(s, chat)?.state === "stopped" && !task(s, `asks-${state}`));
+    await remove(chat);
+    await closePanel();
+  }
+  expect((await mcp.tool("task_end", { task: "theirs-held" })).text).toBe("ended theirs-held");
+  expect(await mcp.close()).toBe(0);
+});

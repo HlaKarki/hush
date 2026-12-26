@@ -38,6 +38,9 @@ final class PageWebView: WKWebView, HoldsOffFocus {
     var ignoresPointer = false {
         didSet {
             guard ignoresPointer != oldValue else { return }
+            // The fingers can lift over whatever covers the page, so a swipe that began here would wait for its end forever.
+            historySwipe = HistorySwipe()
+            dropArrow()
             if ignoresPointer {
                 pointerAreas = trackingAreas.filter { $0.owner !== self }
                 pointerAreas.forEach(removeTrackingArea)
@@ -137,7 +140,7 @@ final class PageWebView: WKWebView, HoldsOffFocus {
     // Momentum and a mouse wheel's notches carry no gesture phase, and the gesture's own end always reaches the page so its scroll ends.
     override func scrollWheel(with event: NSEvent) {
         let ends = event.phase.contains(.ended) || event.phase.contains(.cancelled)
-        guard event.momentumPhase.isEmpty, !event.phase.isEmpty, !ends else { return super.scrollWheel(with: event) }
+        guard !ignoresPointer, event.momentumPhase.isEmpty, !event.phase.isEmpty, !ends else { return super.scrollWheel(with: event) }
         let keeps = historySwipe.scroll(deltaY: event.scrollingDeltaY, inverted: event.isDirectionInvertedFromDevice, can: swipeCan)
         trackSwipe()
         if !keeps { super.scrollWheel(with: event) }

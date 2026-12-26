@@ -56,7 +56,10 @@ extension BrowserWindow {
             // A page opened beside a chat leaves the user's keys where they were, so the card never takes their typing away.
             let keep = focus ? nil : window?.firstResponder as? NSView
             claudeTask = name
-            guard stage.showClaudePage(page, task: task.window, focus: focus, shielded: !task.isUsers) else {
+            // The user's own click on a page they have puts their keyboard in it. An approval or a page Claude just finished waits
+            // for a click or Tab, since the next Space would press whatever Claude left focused.
+            let ready = focus && task.ask?.kind != .approval && (!task.isDone || task.kept)
+            guard stage.showClaudePage(page, task: task.window, focus: focus, cover: !task.isUsers ? .all : ready ? .none : .keys) else {
                 claudeTask = nil
                 claudeTaskChanged()
                 return
@@ -196,7 +199,9 @@ extension BrowserWindow {
     func takeOver(_ name: String) {
         agents.togglePause(name)
         guard let task = agents.live[name], !task.window.pages.isEmpty else { return }
-        if claudeTask == name { focusPage() } else { showClaudePage(task: name, panel: false) }
+        guard claudeTask == name else { return showClaudePage(task: name, panel: false) }
+        stage?.enterClaudePage()
+        focusPage()
     }
 
     func claudeAnswer(yes: Bool) {

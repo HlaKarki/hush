@@ -138,9 +138,11 @@ final class AgentWindow {
     func lend(_ page: HushPage, to stage: PageStage) -> Bool {
         guard pages.contains(where: { $0 === page }) else { return false }
         self.stage = stage
-        if let old = shown, old !== page { hold(old) }
+        // The new page comes in first, since a page that leaves the card takes the user's keyboard with it.
+        let old = shown
         shown = page
         stage.adoptClaudePage(page)
+        if let old, old !== page { hold(old) }
         page.markVisible()
         lease(leased)
         onShown?(page)
@@ -164,9 +166,10 @@ final class AgentWindow {
     // The card shows another of the task's pages, so its view swaps into the card and the old one waits in its window.
     private func reveal(_ page: HushPage) {
         guard let stage else { return }
-        if let old = shown, old !== page { hold(old) }
+        let old = shown
         shown = page
         stage.adoptClaudePage(page)
+        if let old, old !== page { hold(old) }
         page.markVisible()
         onShown?(page)
         onPagesChanged?()

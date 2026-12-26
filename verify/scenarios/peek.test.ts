@@ -594,6 +594,91 @@ test("the X on a task's row ends it at once while Claude rests and asks first wh
   expect(said.text).toContain("task_closed: the user closed task busy in Hush");
 });
 
+const ran = async (name: string, code: string) => expect((await mcp.tool("execute", { task: name, code })).isError).toBe(false);
+const inPage = async (name: string, js: string) => {
+  const url = named(await hush.state(), name).pages[0].url;
+  const { pages } = await hush.call("debug.pages") as any;
+  return (await hush.call("debug.eval", { page: pages.find((p: any) => p.tab === null && p.url === url).id, js }) as any).value;
+};
+const becomes = async (what: string, name: string, js: string, right: (value: any) => boolean) => {
+  const deadline = performance.now() + 5000;
+  let value = await inPage(name, js);
+  while (!right(value) && performance.now() < deadline) {
+    await Bun.sleep(50);
+    value = await inPage(name, js);
+  }
+  expect({ what, value, right: right(value) }).toEqual({ what, value, right: true });
+};
+
+test("the scroll keys and the trackpad move whatever scrolls in Claude's page, an inner box or a frame too, and still do once the user had it", async () => {
+  await started("moves");
+  const spot = center(named(await shown("moves"), "moves").card.frame);
+  const tall = "<div style='height:6000px'></div>";
+  for (const [what, html, box] of [
+    ["an inner box", `<div id="box" style="position:fixed;inset:0;overflow:auto">${tall}</div>`, "document.getElementById('box')"],
+    ["a frame", `<iframe id="box" style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="${tall}"></iframe>`,
+      "document.getElementById('box').contentDocument.scrollingElement"],
+  ] as const) {
+    await ran("moves", `await page.evaluate(() => { document.body.innerHTML = ${JSON.stringify(html)} }); await page.waitForFunction(() => ${box}?.scrollHeight > 5000)`);
+    await hush.key("space");
+    await becomes(`Space in ${what}`, "moves", `const at = ${box}.scrollTop, rests = window.last === at; window.last = at; return at > 100 && rests`, moved => moved);
+    await hush.key("home");
+    await becomes(`Home in ${what}`, "moves", `return ${box}.scrollTop`, top => top === 0);
+  }
+
+  await ran("moves", `await page.evaluate(() => { document.body.innerHTML = "<div style='width:9000px;height:9px'></div>" })`);
+  const swiped = async (who: string) => {
+    const from = await inPage("moves", "return scrollX");
+    await hush.swipe(...spot, -300);
+    await becomes(`a swipe while ${who} has the page`, "moves", "return scrollX", x => x >= from + 100);
+  };
+  await swiped("Claude");
+  await hush.click(...center(strip(await hush.state(), "moves").buttonFrame));
+  await hush.waitFor("the page the user's", s => named(s, "moves")?.reason === "user");
+  await swiped("the user");
+  await hush.click(...center(strip(await hush.state(), "moves").buttonFrame));
+  await hush.waitFor("the page Claude's", s => named(s, "moves")?.state === "running");
+  await swiped("Claude again");
+  expect((await mcp.tool("task_end", { task: "moves" })).text).toBe("ended moves");
+  await backToTab();
+});
+
+test("the keyboard goes into Claude's page only when the user puts it there, and never to a question left on their own tab under it", async () => {
+  await started("typed");
+  await ran("typed", `await page.goto(${JSON.stringify(fixtures.url("/compose"))}); await page.evaluate(() => document.querySelector("button").focus())`);
+  const { x, y, w, h } = named(await shown("typed"), "typed").card.frame;
+  expect((await mcp.tool("task_end", { task: "typed" })).text).toBe("ended typed");
+  const done = await hush.waitFor("the page Done", s => named(s, "typed")?.state === "done");
+  // Send has the page's own focus, so a Space that reached the page would press it.
+  expect(done.responder).toMatchObject({ class: "ClaudeShield", inPage: false });
+  await hush.key("space");
+  await hush.key("return");
+  await hush.click(x + w / 2, y + h / 4);
+  await hush.waitFor("the keyboard in the page", s => s.responder.inPage);
+  await hush.key("x");
+  await becomes("the user's letter in the page", "typed", "return document.querySelector('textarea').value", value => value === "x");
+  expect(await inPage("typed", "return document.title")).toBe("Compose");
+  await backToTab();
+
+  await hush.newTab(fixtures.url("/confirm?under"));
+  await hush.waitFor("the tab's question", s => s.sheet !== null);
+  await started("over");
+  expect((await takenOver("over")).responder).toMatchObject({ inPage: true, inDialog: false });
+  await hush.key("return");
+  await hush.key("w", "cmd");
+  const left = await hush.waitFor("the user's own tab", s => !s.tasks.some((t: any) => t.shownInCard));
+  expect(left.sheet).toMatchObject({ kind: "confirm", message: "ok?" });
+  await hush.waitFor("the question's keys", s => s.responder.class === "DialogPanel");
+  await hush.key("escape");
+  await hush.waitFor("the answer", s => s.page?.title === "confirm false");
+  await hush.key("w", "cmd");
+  expect((await mcp.tool("task_end", { task: "over" })).text).toBe("ended over");
+  await hush.click(...center(rowOf(await hush.waitFor("the row Done", s => rowOf(s, "over")?.mark === "Done"), "over").frame));
+  await hush.waitFor("the Done page", s => named(s, "over")?.shownInCard);
+  await hush.key("w", "cmd");
+  await hush.waitFor("the page closed", s => !named(s, "over"));
+});
+
 test("End Task in a row's menu ends the task, and task_start with a Done page's name closes that page and starts fresh", async () => {
   await started("menu");
   await hush.waitFor("Claude at rest", s => rowOf(s, "menu")?.working === false);

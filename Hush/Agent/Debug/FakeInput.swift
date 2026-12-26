@@ -254,7 +254,8 @@ struct FakeInput {
     // release false, and hold waits that many ms with the fingers still before they lift.
     func swipe(at point: NSPoint, dx: Double, steps: Int, hold: Double, press: Bool, release: Bool, cancel: Bool) async throws -> JSON {
         guard let win = window, let content = win.contentView else { throw ControlFailure("no_window", "there is no window to swipe in") }
-        guard let hit = content.hitTest(NSPoint(x: point.x, y: content.bounds.height - point.y)) else {
+        let location = NSPoint(x: point.x, y: content.bounds.height - point.y)
+        guard let hit = content.hitTest(location) else {
             throw ControlFailure("swipe_failed", "nothing at \(point) takes a swipe")
         }
         func scroll(_ phase: Int64, _ fingers: Double) throws -> NSEvent {
@@ -269,6 +270,8 @@ struct FakeInput {
             cg.setIntegerValueField(inverted, value: 1)
             // The swipe reads its speed from event times, and an unposted CGEvent has time 0.
             cg.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
+            // An unposted CGEvent sits at the user's real cursor, so it gets the swipe's own point the way a wheel notch does.
+            cg.location = CGPoint(x: location.x, y: (NSScreen.screens.first?.frame.height ?? 0) - location.y)
             guard let made = NSEvent(cgEvent: cg) else { throw ControlFailure("swipe_failed", "NSEvent refused a scroll event") }
             return made
         }

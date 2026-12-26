@@ -41,7 +41,7 @@ final class CardDialog: NSObject, PageDialogPresenter, NSTextFieldDelegate {
     // Puts the keyboard back in the dialog, and says whether one shows.
     @discardableResult
     func focus() -> Bool {
-        guard let showing, let window else { return false }
+        guard !covered, let showing, let window else { return false }
         if keyboardTaken?() == true { return true }
         if let field = showing.fields.first {
             guard !showing.fields.contains(where: { $0.currentEditor() != nil }) else { return true }

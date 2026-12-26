@@ -639,9 +639,12 @@ test("a sign-in window the user opens in a handoff shows in the card and its clo
   await card.bottom();
   const opened = await hush.waitFor("the window", s => task(s, "window").pages.some((p: any) => p.title === "Consent" && p.visibility === "visible"));
   expect(task(opened, "window").card.bar.pickerTitle).toBe("Page 2 of 2");
+  // The user was typing in the opener, so the window and then the opener again take their keys.
+  expect(opened.responder.inPage).toBe(true);
   await card.bottom();
   const back = await hush.waitFor("the opener", s => task(s, "window").pages.length === 1 && task(s, "window").pages[0].title === "In by window");
   expect(task(back, "window")).toMatchObject({ shownInCard: true, pages: [{ visibility: "visible" }] });
+  expect(back.responder.inPage).toBe(true);
   expect(refusals("window")).toBe(0);
   expect((await card.done()).isError).toBe(false);
   expect((await mcp.tool("task_end", { task: "window" })).isError).toBe(false);
@@ -981,6 +984,22 @@ test("Hand back from the task's row names the page the user had, though Claude w
   await pick("Hand Back");
   expect((await settled(seen, "the call on the seen page")).text).toStartWith(`${handedBack}page p2: `);
   expect((await mcp.tool("task_end", { task: "two" })).isError).toBe(false);
+});
+
+test("an approval leaves the keyboard outside the page until the user clicks in it or presses Tab, so a stray key sends nothing", async () => {
+  expect((await start("typed", "/compose")).isError).toBe(false);
+  expect((await run("typed", `await page.locator("textarea").fill("hello"); await page.evaluate(() => document.querySelector("button").focus())`)).isError).toBe(false);
+  await panel("typed").open();
+  const ref = (await mcp.tool("snapshot", { task: "typed", full: true })).text.match(/button "Send".*?\[ref=(e\d+)\]/)![1]!;
+  const call = mcp.tool("approve", { task: "typed", summary: send, ref });
+  const asked = await hush.waitFor("the approval", s => task(s, "typed").reason === "approval");
+  expect(asked.responder).toMatchObject({ class: "ClaudeShield", inPage: false });
+  for (const key of ["space", "return", "s", "tab"]) await hush.key(key);
+  const inside = await hush.waitFor("the keyboard in the page", s => s.responder.inPage);
+  expect(task(inside, "typed")).toMatchObject({ reason: "approval", pages: [{ title: "Compose" }] });
+  await hush.key("space");
+  expect((await settled(call, "the approval")).text).toStartWith(`approved: the user clicked it: ${send}\n`);
+  expect((await mcp.tool("task_end", { task: "typed" })).isError).toBe(false);
 });
 
 test("an ask waits out a Hush that answers late, as a sleeping Mac makes it", async () => {

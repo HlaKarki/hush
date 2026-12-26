@@ -268,14 +268,16 @@ final class ClaudePageView: NSView {
     let bar = ClaudePageBar()
     let pageArea = NSView()
     var onTry: ((String) -> Void)?
+    var onEnter: (() -> Void)?
     var rowMenu: (() -> NSMenu?)?
     lazy var shield = Later<ClaudeShield>({ ClaudeShield(frame: .zero) }, placed: { [weak self] made in
         guard let self else { return }
         made.frame = pageArea.bounds
         made.onTry = { [weak self] what in self?.onTry?(what) }
+        made.onEnter = { [weak self] in self?.onEnter?() }
         made.rowMenu = { [weak self] in self?.rowMenu?() }
     })
-    var shielded: Bool { shield.made?.isHidden == false }
+    var cover: ClaudeCover { shield.made?.cover ?? .none }
 
     override init(frame: NSRect) {
         super.init(frame: frame)

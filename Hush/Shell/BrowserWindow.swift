@@ -553,6 +553,7 @@ final class BrowserWindow: NSObject, SidebarSource {
             self?.pageTouched(event)
         }
         win.onKeyDown = { [weak self] event in self?.pageTouched(event) }
+        win.onFocus = { [weak self] responder in self?.stage?.keysWent(to: responder) }
         win.inTitleRow = { [weak self, weak win] point in
             guard let shell = self?.shell, let win, let content = win.contentView,
                   !shell.toolbar.isHidden, !win.styleMask.contains(.fullScreen),

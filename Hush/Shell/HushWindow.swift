@@ -25,12 +25,15 @@ final class HushWindow: NSWindow {
     // AppKit ends the user's editing before it asks the new responder, so the window refuses first, and never during the user's own events.
     @discardableResult override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         if !handlingInput, !shellFocuses, responder !== firstResponder, (responder as? HoldsOffFocus)?.holdsOffFocus == true { return false }
-        return super.makeFirstResponder(responder)
+        guard super.makeFirstResponder(responder) else { return false }
+        onFocus?(firstResponder)
+        return true
     }
 
     // A menu key reaches the shell outside sendEvent, so the shell's own page focus says it comes from Hush.
     var shellFocuses = false
 
+    var onFocus: ((NSResponder?) -> Void)?
     var onMouseDown: ((NSEvent) -> Void)?
     var onKeyDown: ((NSEvent) -> Void)?
     var onEscape: ((NSEvent.ModifierFlags) -> Bool)?

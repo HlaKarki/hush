@@ -610,6 +610,63 @@ extension HushPage: AgentDriven {
         await withCheckedContinuation { done in handle.getWindowProxyFrame { done.resume(returning: $0) } }
     }
 
+    // WebKit's own scroll command moves the box the page last had a press in, so a box nobody pressed yet has to be found first.
+    // The points are in the page's view from its top left, and the first one over something that can still move that way wins.
+    func scroll(_ way: PageScroll, at points: [CGPoint]) {
+        Task {
+            for point in points where await scrollBox(way, at: point) { return }
+            scroll(way)
+        }
+    }
+
+    // It goes down through the frames under the point, then back out, so a frame that is at its end hands the key to what holds it.
+    private func scrollBox(_ way: PageScroll, at point: CGPoint) async -> Bool {
+        let zoom = max(zoom, 0.01), off = shownOffset
+        var path: [(frame: WKFrameInfo?, x: Double, y: Double)] = [(nil, (point.x + off.x) / zoom, (point.y + off.y) / zoom)]
+        var entering = true
+        while let here = path.last {
+            let arguments: [String: Any] = ["way": way.rawValue, "x": here.x, "y": here.y, "enter": entering && path.count < 6]
+            let answer = try? await call(Self.scrollBody, arguments, frame: here.frame, world: AgentMessages.hushWorld, timeout: 1)
+            let found = answer as? [String: Any] ?? [:]
+            if found["moved"] != nil { return true }
+            if #available(macOS 27.0, *), let handle = found["frame"] as? WKJSHandle, let inner = await Self.frameInfo(handle),
+               let x = found["x"] as? Double, let y = found["y"] as? Double {
+                path.append((inner, x, y))
+            } else {
+                path.removeLast()
+                entering = false
+            }
+        }
+        return false
+    }
+
+    private static let scrollBody = """
+        const down = /Down|End/.test(way), line = /Line/.test(way);
+        const flow = el => getComputedStyle(el).overflowY;
+        const html = document.documentElement, page = document.scrollingElement;
+        // A body hands its overflow to the window while html sets none, so its own box never moves then.
+        const view = document.body && flow(html) === "visible" ? document.body : html;
+        const rolls = el => el === page ? !/hidden|clip/.test(flow(view)) : el !== view && el !== html && /auto|scroll/.test(flow(el));
+        let el = document.elementFromPoint(x, y);
+        for (let inner; (inner = el?.shadowRoot?.elementFromPoint(x, y)) && inner !== el;) el = inner;
+        if (enter && el?.contentWindow && window.webkit?.createJSHandle) {
+          const box = el.getBoundingClientRect();
+          return { frame: window.webkit.createJSHandle(el.contentWindow), x: x - box.x - el.clientLeft, y: y - box.y - el.clientTop };
+        }
+        for (; el; el = el.assignedSlot ?? el.parentElement ?? el.getRootNode().host) {
+          if (!rolls(el)) continue;
+          const room = el.clientHeight, span = el.scrollHeight - room, style = getComputedStyle(el);
+          // A reversed column, as chats use, counts up from its end in negative numbers.
+          const turned = style.display.endsWith("flex") && style.flexDirection === "column-reverse";
+          const from = el.scrollTop + (turned ? span : 0);
+          if (down ? from > span - 1 : from < 1) continue;
+          const step = line ? 40 : /Page/.test(way) ? Math.max(room * 0.8, room - 40) : el.scrollHeight;
+          el.scrollBy({ top: down ? step : -step, behavior: line ? "instant" : "smooth" });
+          return { moved: true };
+        }
+        return {};
+        """
+
     // What the body answers in each frame, the main one first, and nil for a frame that gave no answer.
     private func eachFrame(_ body: String) async -> [Any?] {
         var answers: [Any?] = []

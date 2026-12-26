@@ -221,7 +221,7 @@ extension HushPage {
                 Log.line("a blocked pop-up with no web address stayed closed")
                 continue
             }
-            guard popup.window else {
+            guard popup.window, !keepsPopupsInside else {
                 openSeparately(target, foreground: true, opening: .tab)
                 continue
             }

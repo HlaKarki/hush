@@ -1068,6 +1068,18 @@ test("a site on a page the user has asks them for a permission and a sign-in, an
   await hush.type("s5-pass");
   await hush.key("return");
   await titled("asks", "Signed in");
+
+  // A blocked pop-up window they allow joins the task, so it never floats as a window of its own.
+  await press("asks");
+  await run("asks", mark);
+  // 6 s outlasts the click's activation, so WebKit blocks the window.
+  expect((await halves("asks", "setTimeout(() => window.open('/second', 'x', 'width=300,height=200'), 6000)", "")).isError).toBe(false);
+  await take("asks");
+  await tap("asks", "top");
+  const blockedPopup = await hush.waitFor("the pop-up prompt", s => s.permission?.lines?.[0] === "Open a pop-up window", 10_000);
+  await hush.click(...center(blockedPopup.permission.allow));
+  const joined = await hush.waitFor("the pop-up in the task", s => task(s, "asks").pages.length === 2);
+  expect(joined.popups).toEqual([]);
   await press("asks");
   expect((await mcp.tool("task_end", { task: "asks" })).isError).toBe(false);
 });

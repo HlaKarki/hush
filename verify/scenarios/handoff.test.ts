@@ -1111,9 +1111,9 @@ test("an upload, a download and a link on a page the user has work as in their o
   expect((await mcp.tool("task_end", { task: "mine" })).isError).toBe(false);
 });
 
-test("a dialog on a page a sign-in waits on, and on one Claude is done with, is the user's too", async () => {
+test("a dialog on a page a sign-in waits on, and on one Claude is done with, is the user's too, as is Leave this page? when they close it", async () => {
   expect((await start("signs", "/hello")).isError).toBe(false);
-  expect((await halves("signs", draft, "")).isError).toBe(false);
+  expect((await halves("signs", draft, "window.addEventListener('beforeunload', e => e.preventDefault()); document.title = 'guarded'")).isError).toBe(false);
   const call = mcp.tool("handoff", { task: "signs", message: signIn });
   await hush.waitFor("the handoff", s => task(s, "signs").reason === "handoff");
   await panel("signs").open();
@@ -1131,8 +1131,29 @@ test("a dialog on a page a sign-in waits on, and on one Claude is done with, is 
   await asked("Delete the draft?");
   await hush.key("escape");
   await titled("signs", "answer false");
+
+  await tap("signs", "bottom");
+  await titled("signs", "guarded");
+  const leaving = (s: any) => s.sheet?.kind === "beforeUnload";
+  await hush.key("w", "cmd");
+  await hush.waitFor("Leave this page? on Cmd+W", leaving);
+  await hush.key("escape");
+  await hush.waitFor("the page that stayed", s => s.sheet === null && task(s, "signs")?.shownInCard === true);
   await panel("signs").click(...center((await bar("signs")).buttonFrame));
+  await hush.waitFor("Leave this page? on Close", leaving);
+  await hush.key("return");
   await hush.waitFor("the page closed", s => task(s, "signs") === undefined);
+
+  // A page taken over before Claude finished asks too, and its task ends on Leave.
+  expect((await start("guards", "/hello")).isError).toBe(false);
+  expect((await halves("guards", "window.addEventListener('beforeunload', e => e.preventDefault()); document.title = 'guarded'", "")).isError).toBe(false);
+  await take("guards");
+  await tap("guards", "top");
+  await titled("guards", "guarded");
+  await hush.menu(...center(claudeRow(await hush.state(), "guards").frame), "End Task");
+  await hush.waitFor("Leave this page? on End Task", leaving);
+  await hush.key("return");
+  await hush.waitFor("the task gone", s => !task(s, "guards"));
 });
 
 test("a waiting call goes with its agent, and fails when another session takes the task", async () => {

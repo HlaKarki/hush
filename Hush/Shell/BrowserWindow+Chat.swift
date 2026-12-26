@@ -189,8 +189,18 @@ extension BrowserWindow {
     // The task in the card, when Claude has ended it.
     var doneTask: String? { claudeTask.flatMap { agents.done[$0] == nil ? nil : $0 } }
 
-    // Ending a task stops Claude half way through a step, so only a task at work asks first.
+    // The page in the card asks Leave this page? when it is the user's, as their own shown tab does.
     func endClaudeTask(_ name: String) {
+        guard let task = agents.listed(name), task.usersHave, task.window.isInCard, let page = task.window.shown else {
+            return confirmEnd(name)
+        }
+        page.askToClose { [weak self, weak task] leave in
+            if leave, let self, let task, agents.listed(name) === task { confirmEnd(name) }
+        }
+    }
+
+    // Ending a task stops Claude half way through a step, so only a task at work asks first.
+    private func confirmEnd(_ name: String) {
         guard let task = agents.live[name], task.atWork else { return agents.endByUser(name) }
         let title = task.run.flatMap { runs.run($0)?.shownTitle } ?? name
         showAsk(Ask(title: "End \(title)?", message: "Claude is still working on it. Ending the task closes its pages.",

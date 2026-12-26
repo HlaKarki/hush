@@ -28,13 +28,15 @@ final class WebDialogOverlay: NSView {
     }
 
     // The dialog asks for focus when it changes, and gets it only while the window has none, so a key typed elsewhere stays put.
-    func present(_ next: PageWebDialog, in window: NSWindow) {
+    func present(_ next: PageWebDialog, over page: NSView, in window: NSWindow) {
         next.onChange = { [weak self, weak next, weak window] in
             guard let self, let next, let window, dialog === next, window.firstResponder === window else { return }
             window.focusPage(in: next.hostView)
         }
+        let responder = window.firstResponder
+        let free = responder === window || ((responder as? NSView)?.isDescendant(of: page) ?? false)
         show(next)
-        window.focusPage(in: next.hostView)
+        if next.asked || free { window.focusPage(in: next.hostView) }
     }
 
     // AppKit hands focus to the window once the dialog's view leaves it, so the page takes it back.

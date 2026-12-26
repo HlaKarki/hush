@@ -405,6 +405,7 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
         dialog.onChange = { [weak self, weak page] in page.map { self?.refocus($0) } }
         guard page === self.page else { return }
         overlay.show(dialog)
+        guard dialog.asked else { return refocus(page) }
         _ = mainWindow?.focusPage(in: dialog.hostView)
     }
 
@@ -416,14 +417,14 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
         // AppKit hands focus to the window once the preview's view leaves it, so the page takes it back.
         let hadFocus = window.firstResponder === window || dialogHas(window.firstResponder)
         overlay.remove(dialog)
-        if hadFocus { _ = window.focusPage(in: page.hostView) }
+        if hadFocus { _ = window.focusPage(in: focusHost ?? page.hostView) }
     }
 
     // The preview's load swaps in the view that takes keys, and AppKit drops focus to the window when the old one goes.
     private func refocus(_ page: HushPage) {
         guard page === self.page, let dialog = overlay.dialog, let window = mainWindow else { return }
         let responder = window.firstResponder
-        let underPreview = (responder as? NSView)?.isDescendant(of: page.hostView) ?? false
+        let underPreview = (responder as? NSView).map { $0.isDescendant(of: page.hostView) || drivenPage(under: $0) === page } ?? false
         guard responder === window || underPreview || dialogHas(responder) else { return }
         _ = window.focusPage(in: dialog.hostView)
     }

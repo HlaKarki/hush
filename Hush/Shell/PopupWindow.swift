@@ -102,7 +102,7 @@ final class PopupWindow: NSObject, NSWindowDelegate, PageWebDialogPresenter {
     func show(_ dialog: PageWebDialog, for page: HushPage) {
         let margin = 2 * WebDialogOverlay.margin
         grow(toFit: NSSize(width: dialog.minimumSize.width + margin, height: dialog.minimumSize.height + margin))
-        overlay.present(dialog, in: window)
+        overlay.present(dialog, over: page.hostView, in: window)
     }
 
     func closed(_ dialog: PageWebDialog, for page: HushPage) {

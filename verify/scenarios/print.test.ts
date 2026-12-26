@@ -7,8 +7,8 @@ import { serveFixtures } from "../lib/fixtures";
 import { center, row, type Frame } from "../lib/sidebar";
 
 // S30 print: Cmd+P and a page's window.print() lay the page out for print into a PDF with no panel and show it over the
-// tab's card in Hush's own preview (`PrintPreview`) with the keyboard in it, with Save as PDF, Print… while the Mac has a
-// printer, and Cancel. Save as PDF writes the file, the preview stays with its tab, Escape or closing the tab ends it, a
+// tab's card in Hush's own preview (`PrintPreview`), with Save as PDF, Print… while the Mac has a printer, and Cancel. The
+// keyboard goes into it, unless the page printed by itself while the user typed in the address field. Save as PDF writes the file, the preview stays with its tab, Escape or closing the tab ends it, a
 // popup grows to hold it, and an agent page's preview closes at once so its window.print() returns. The checks read the
 // PDF's pages and text from debug.state and press Hush's own buttons. A test only ever
 // saves a PDF, so no test sends a print job.
@@ -216,6 +216,21 @@ test("a hidden tab's window.print() waits with its tab, shows once the tab shows
   await hush.key("escape");
   await hush.waitFor("the page's script past its print", s => s.webDialog.shown === null && s.webDialog.held.length === 0 && titleOf(s, tab) === "Printed");
   expect(printFiles()).toEqual([]);
+});
+
+test("a page's window.print() leaves the keyboard in the address field the user types in", async () => {
+  await hush.newTab(fixtures.url("/printable"));
+  await hush.waitFor("the printable tab", s => s.page?.url === fixtures.url("/printable") && !s.page.loading);
+  await hush.key("l", "cmd");
+  await hush.waitFor("the address field", s => s.responder.inAddress);
+  await hush.type("half");
+  await hush.call("debug.eval", { js: "setTimeout(() => print(), 50); return 1" });
+  let s = await hush.waitFor("the page's print", s => preview(s)?.pages > 0);
+  expect([s.address, s.responder.inAddress]).toEqual(["half", true]);
+  await hush.click(...center(preview(s).buttons.find((b: any) => b.title === "Cancel").frame));
+  s = await hush.waitFor("the page's print gone", s => s.webDialog.shown === null);
+  expect([s.address, s.responder.inAddress]).toEqual(["half", true]);
+  await hush.key("w", "cmd");
 });
 
 // Chromium prints a PDF shown in the tab page by page at each page's own size and fits its preview to the whole page, so Hush's preview and file do the same.

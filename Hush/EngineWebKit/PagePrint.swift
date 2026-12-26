@@ -16,6 +16,8 @@ final class PageWebDialog: NSObject {
     let preferredSize = NSSize(width: 760, height: 4000)
     let minimumSize = NSSize(width: 440, height: 380)
     var onChange: (() -> Void)?
+    // A page can print by itself while the user types somewhere else, so only a print they asked for takes the keyboard from there.
+    let asked: Bool
     private let preview = PrintPreview()
     var hostView: NSView { preview }
 
@@ -36,8 +38,9 @@ final class PageWebDialog: NSObject {
     private var sourceInfo: NSPrintInfo?
     private var sourceLoads = false
 
-    fileprivate init(_ page: HushPage, done: (() -> Void)?) {
+    fileprivate init(_ page: HushPage, asked: Bool, done: (() -> Void)?) {
         self.page = page
+        self.asked = asked
         self.done = done
         name = Self.fileName(page.title ?? page.address?.host() ?? "Page")
         super.init()
@@ -262,21 +265,22 @@ extension PageWebDialog: WKNavigationDelegate {
 }
 
 extension HushPage {
-    func printPage() { startPrint(frame: nil, from: "menu", done: nil) }
+    func printPage() { startPrint(frame: nil, asked: true, done: nil) }
 
     // Chromium's menu prints a selection alone, so its Print gives the preview the selection's archive, and the whole page without one.
     func printSelection() {
         guard let archive = selectionArchive(), !archive.isEmpty else { return printPage() }
-        startPrint(frame: nil, from: "menu", selection: archive, done: nil)
+        startPrint(frame: nil, asked: true, selection: archive, done: nil)
     }
 
     // WebKit tells of a page's own window.print() only through its private delegate, and holds the page's script until the handler runs.
     @objc(_webView:printFrame:pdfFirstPageSize:completionHandler:)
     func printFrame(_ webView: WKWebView, frame: NSObject?, firstPage: CGSize, completionHandler: @escaping () -> Void) {
-        startPrint(frame: frame, from: "script", done: completionHandler)
+        startPrint(frame: frame, asked: false, done: completionHandler)
     }
 
-    private func startPrint(frame: NSObject?, from source: String, selection: Data? = nil, done: (() -> Void)?) {
+    private func startPrint(frame: NSObject?, asked: Bool, selection: Data? = nil, done: (() -> Void)?) {
+        let source = asked ? "menu" : "script"
         guard onRefused == nil else {
             Log.line("a task's page asked to print, so the ask returned at once")
             done?()
@@ -292,7 +296,7 @@ extension HushPage {
             done?()
             return
         }
-        let ticket = PageWebDialog(self, done: done)
+        let ticket = PageWebDialog(self, asked: asked, done: done)
         webDialog = ticket
         Log.line("print asked from the \(source)")
         ticket.start(on: web, frame: frame, selection: selection)

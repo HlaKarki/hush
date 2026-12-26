@@ -194,10 +194,10 @@ test("the chevron opens the page in another Space, and Always Open gives the pag
 
 test("Copy URL shows its toast in the Little window, and Cmd+P shows the print preview over the Little page", async () => {
   const before = await hush.state();
-  let s = await newLittle(fixtures.url("/second"), "Second");
+  const url = fixtures.url("/second?printed");
+  let s = await newLittle(url, "Second");
   await hush.little().key("c", "cmd", "shift");
-  s = await hush.waitFor("the URL copied with the Little window's toast", s =>
-    s.clipboard === fixtures.url("/second") && little(s).toast.shown);
+  s = await hush.waitFor("the URL copied with the Little window's toast", s => s.clipboard === url && little(s).toast.shown);
   expect(little(s).toast.text).toBe("Copied URL");
   expect(little(s).toast.icon).toBe("doc.on.doc");
   expect(little(s).toast.frame.y).toBe(little(s).page.y + 12);
@@ -224,8 +224,20 @@ test("Copy URL shows its toast in the Little window, and Cmd+P shows the print p
   expect(little(s).open.enabled).toBe(true);
   expect(little(s).chevronEnabled).toBe(true);
 
+  // A page that prints by itself leaves the address the user is typing.
+  const page = await hush.waitForPage("the Little page", p => p.url() === url);
+  await hush.little().key("l", "cmd");
+  await hush.waitFor("the Little field", s => little(s).fieldFocused);
+  await hush.little().type("half");
+  await page.evaluate(() => { setTimeout(() => print(), 50); });
+  s = await hush.waitFor("the page's own print", s => little(s).webDialog?.preview?.pages > 0);
+  expect([little(s).address, little(s).fieldFocused]).toEqual(["half", true]);
+  await hush.little().click(...center(little(s).webDialog.preview.buttons.find((b: any) => b.title === "Cancel").frame));
+  s = await hush.waitFor("the page's own print gone", s => little(s).webDialog === null);
+  expect([little(s).address, little(s).fieldFocused]).toEqual(["half", true]);
+
   await hush.little().key("p", "cmd");
-  await hush.waitFor("the preview again", s => little(s).webDialog?.title === "Print");
+  await hush.waitFor("the preview again", s => little(s).webDialog?.title === "Print" && little(s).webDialog.focused);
   await hush.little().key("w", "cmd");
   s = await hush.waitFor("the Little window and its page gone", s => s.little.length === 0 && s.counts.pages === before.counts.pages);
 });

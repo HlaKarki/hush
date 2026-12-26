@@ -282,7 +282,7 @@ final class LittleWindow: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSMen
         guard page === self.page else { return }
         open.isEnabled = false
         chevron.isEnabled = false
-        overlay.present(dialog, in: window)
+        overlay.present(dialog, over: page.hostView, in: window)
     }
 
     func closed(_ dialog: PageWebDialog, for page: HushPage) {

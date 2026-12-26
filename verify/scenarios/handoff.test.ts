@@ -883,6 +883,20 @@ test("a script that ran past its timeout runs nothing more once the user has fin
   expect((await mcp.tool("task_end", { task: "late" })).isError).toBe(false);
 });
 
+test("End Task asks first while a script still runs, however long ago its call began", async () => {
+  expect((await start("long", "/compose")).isError).toBe(false);
+  const script = mcp.tool("execute", { task: "long", code: `await page.evaluate(() => { document.title = 'half way' }); await new Promise(r => setTimeout(r, 4000)); return "ran to the end"` });
+  await hush.waitFor("the script running", s => task(s, "long").pages[0].title === "half way");
+  await hush.menu(...center(claudeRow(await hush.state(), "long").frame), "End Task");
+  await hush.waitFor("the question", s => s.ask?.title === "End long?", 3000);
+  await hush.key("escape");
+  await hush.waitFor("the question gone", s => s.ask === null);
+  expect((await settled(script, "the script")).text).toStartWith("value: ran to the end");
+  // With its call over, the task ends with no question.
+  await hush.menu(...center(claudeRow(await hush.state(), "long").frame), "End Task");
+  await hush.waitFor("the task gone", s => !task(s, "long"));
+});
+
 test("a page the user closed while holding it is named as gone", async () => {
   expect((await start("closer", "/popup")).isError).toBe(false);
   expect((await run("closer", `const [next] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);

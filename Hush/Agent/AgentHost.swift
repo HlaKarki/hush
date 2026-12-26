@@ -58,7 +58,7 @@ final class AgentHost {
         // Stays true for workingFor after a call, so the mark doesn't flicker while the agent thinks.
         fileprivate(set) var working = false
         // Claude moves the page itself, so nobody else has it or is asked about it.
-        var atWork: Bool { working && ask == nil && paused == nil }
+        var atWork: Bool { (working || !calls.isEmpty) && ask == nil && paused == nil }
         fileprivate(set) var doing: String?
         fileprivate var rest: DispatchWorkItem?
         // A page changes many times per load, so each host gets checked against the Spaces' sites once.

@@ -173,6 +173,11 @@ test("while Claude has the page, the user's click, key, paste, undo, reload, Bac
   const after = await hush.waitFor("the hint gone", s => task(s)?.card?.bar.hint === null && task(s).card.bar.title === "Claude's page");
   expect(task(after)).toMatchObject({ state: "running", key: false, card: { bar: { lit: false } } });
   expect(task(after).card.bar.address).toEndWith("/form");
+
+  // Back's own menu lists the history of the page in the card, and a pick from it waits for Take over as the button does.
+  expect((await hush.menu(...center(after.toolbar.back.frame), "Second")).items[0]).toBe("Second");
+  await hush.waitFor("the hint after the pick", s => task(s)?.card?.bar.hint === "back");
+  expect(await read("location.pathname")).toBe("value: /form");
   expect(after.app.active).toBe(false);
   expect(logged().map(e => e.event)).not.toContain("paused");
 });
@@ -244,6 +249,10 @@ test("on Claude's page, Cmd+Shift+L takes over and hands back, Cmd+F is off, the
   expect(task(reloaded)).toMatchObject({ state: "paused", reason: "user" });
   // Chromium hands a key the page didn't use back to the menu later, so the find bar is checked after the reload.
   expect(reloaded.find.shown).toBe(false);
+  await hush.menu(...center(reloaded.toolbar.back.frame), "Second");
+  const gone = await hush.waitFor("the page back by the menu", s => task(s).pages[0].title === "Second");
+  await hush.menu(...center(gone.toolbar.forward.frame), "Form");
+  await hush.waitFor("the page forward by the menu", s => task(s).pages[0].title === "Form");
 
   await panel().key("l", "cmd");
   await hush.waitFor("the card gone and the address field focused", s => !task(s).shownInCard && s.responder.inAddress);

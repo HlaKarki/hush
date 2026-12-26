@@ -288,11 +288,17 @@ extension BrowserWindow {
     }
 
     func historyMenu(forward: Bool) -> NSMenu? {
-        guard let page else { return nil }
+        guard let page = displayPage else { return nil }
+        let what = forward ? "forward" : "back"
         var rows: [ClosureItem] = (forward ? page.forwardHistory : page.backHistory).map { entry in
-            ClosureItem(HistoryLabel.text(title: entry.title, url: entry.url?.absoluteString)) { [weak page] in page?.go(to: entry) }
+            ClosureItem(HistoryLabel.text(title: entry.title, url: entry.url?.absoluteString)) { [weak self, weak page] in
+                // Claude may have turned to another page while the menu was open, and this entry isn't in that one's history.
+                let go: (HushPage) -> Void = { if $0 === page { $0.go(to: entry) } }
+                guard let self, !inClaudeCard(what, go), !inDrivenTab(what), let page else { return }
+                go(page)
+            }
         }
-        if !forward, let opener = openerOfShownTab, let tab = current?.list.tab(opener) {
+        if !forward, claudeShownPage == nil, let opener = openerOfShownTab, let tab = current?.list.tab(opener) {
             rows.append(ClosureItem(HistoryLabel.text(title: tab.title, url: tab.url)) { [weak self] in self?.returnToOpener() })
         }
         guard !rows.isEmpty else { return nil }

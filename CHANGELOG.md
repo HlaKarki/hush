@@ -32,6 +32,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - A password stays hidden from Claude in a frame inside a web component too, where Claude could read back what was typed.
 - When a chat needs you while you have another of Claude's pages open, that page stays in front and the chat asks in the panel.
 - When a page of Claude's crashes while you have it, Hush says so and Claude carries on. The task used to wait for a page that was gone.
+- A right click on Back or Forward over a page of Claude's lists that page's history. It listed the history of your own tab behind it.
 
 ## 2026-12-15
 

@@ -6,7 +6,7 @@ import WebKit
 extension HushProfile {
     func setFavicon(_ png: Data, for page: URL) async -> Bool {
         guard let image = NSImage(data: png) else { return false }
-        store(image, png: png, as: Self.iconKey(page))
+        store(image, as: [Self.iconKey(page)]) { png }
         return true
     }
 
@@ -30,19 +30,24 @@ extension HushProfile {
     func iconMissed(_ icon: URL) { missingIcons.insert(icon.absoluteString.hashValue) }
     func forgetMissingIcons() { missingIcons.removeAll() }
 
-    func keepIcon(_ image: NSImage, for url: URL) {
-        let png = image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
-        store(image, png: png, as: Self.iconKey(url))
-        if let host = url.host() { store(image, png: png, as: "host:" + host) }
+    func keepIcon(_ image: NSImage, from data: Data, for url: URL) {
+        store(image, as: [Self.iconKey(url)] + (url.host().map { ["host:" + $0] } ?? [])) {
+            NSImage(data: data)?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
+        }
     }
 
     // Chromium keeps icons in the profile's Favicons database through a relaunch, so WebKit's go to files in the profile's folder.
-    private func store(_ image: NSImage, png: Data?, as key: String) {
-        icons[key] = image
-        guard let png, let file = iconFile(key) else { return }
+    // Making the PNG has held the main thread for 316 ms, so it runs with the write.
+    private func store(_ image: NSImage, as keys: [String], png: @escaping @Sendable () -> Data?) {
+        for key in keys { icons[key] = image }
+        let files = keys.compactMap(iconFile)
+        guard !files.isEmpty else { return }
         DispatchQueue.global(qos: .utility).async {
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? png.write(to: file, options: .atomic)
+            guard let png = png() else { return }
+            for file in files {
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? png.write(to: file, options: .atomic)
+            }
         }
     }
 

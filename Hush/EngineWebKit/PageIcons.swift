@@ -168,28 +168,28 @@ extension HushPage {
 
     // Chromium skips an icon that answered 404 in this profile before, so the pick does too.
     private func fetchIcons(_ plan: [TabIcon.Candidate], run: Int) async {
-        var best: (image: NSImage, score: Float)?
+        var best: (image: NSImage, data: Data, score: Float)?
         for candidate in plan {
             guard TabIcon.keepsFetching(best: best?.score, next: candidate) else { break }
             if profile.iconMissing(candidate.url) { continue }
-            let (image, missing) = await Self.fetchedIcon(candidate.url)
+            let (data, missing) = await Self.fetchedIcon(candidate.url)
             guard icons.run == run else { return }
             if missing { profile.iconMissed(candidate.url) }
-            guard let image else { continue }
+            guard let data, let image = Self.icon(from: data) else { continue }
             let score = TabIcon.score(Self.frames(of: image))
-            if score > best?.score ?? 0 { best = (image, score) }
+            if score > best?.score ?? 0 { best = (image, data, score) }
         }
         icons.fetching = false
         iconPicked = true
         favicon = best?.image
-        if let best, let url { profile.keepIcon(best.image, for: url) }
+        if let best, let url { profile.keepIcon(best.image, from: best.data, for: url) }
         onChange?(self)
     }
 
-    private static func fetchedIcon(_ address: URL) async -> (image: NSImage?, missing: Bool) {
-        if address.scheme == "data" { return (icon(from: inline(address.absoluteString)), false) }
+    private static func fetchedIcon(_ address: URL) async -> (data: Data?, missing: Bool) {
+        if address.scheme == "data" { return (inline(address.absoluteString), false) }
         let answer = await iconAnswer(at: address, timeout: 5, agent: pageAgent)
-        return (icon(from: answer.data), answer.status == 404)
+        return (answer.data, answer.status == 404)
     }
 
     // Chromium scores a download by its frames' pixel sizes, and draws an SVG at 32 px, so a rep with no pixels of its own counts as that.

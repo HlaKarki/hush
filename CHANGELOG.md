@@ -31,6 +31,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - Hush no longer freezes for a moment while the Mac checks a site's certificate.
 - An extension that locks itself when you leave the Mac, like a password manager, no longer freezes Hush for up to 2 seconds.
 - A busy disk no longer freezes Hush while it writes its log.
+- Saving a site's icon no longer holds Hush up while the page loads.
 - A task no longer stays in the sidebar when the Claude session that asked for it left before its Space opened.
 - Claude no longer waits 2 seconds after each click and key in a frame inside a page, such as an embedded editor or form.
 - A password stays hidden from Claude in a frame inside a web component too, where Claude could read back what was typed.

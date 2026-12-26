@@ -478,7 +478,8 @@ test("a saved password fills a sign-in for the agent, and no result shows a pass
     const field = page.frameLocator("iframe").locator("#p"); await field.fill("${typed[1]}"); return await field.inputValue()` });
   expect(framed.text).toStartWith("value: (hidden password)\n");
   expect(framed.text).toMatch(/textbox "Password" (\[active\] )?\[ref=f\d+e\d+\]: \(hidden password\)/);
-  const shaded = await run("execute", { task: "keys", code: `await page.goto(${JSON.stringify(fixtures.url("/hello"))});
+  // Text goes wherever the focus is, so the page has to take its own autofocus before the frame's field gets any.
+  const shaded = await run("execute", { task: "keys", code: `await page.goto(${JSON.stringify(fixtures.url("/hello"))}); await page.waitForFunction(() => document.activeElement.id === "box");
     await page.evaluate(src => new Promise(done => { const host = document.createElement("div"), f = document.createElement("iframe"); f.src = src; f.onload = () => done();
       document.body.append(host); host.attachShadow({ mode: "open" }).append(f); }), ${JSON.stringify(away("/password"))});
     const field = page.frameLocator("iframe").locator("#p"); await field.fill("${typed[2]}"); return await field.inputValue()` });

@@ -1,11 +1,11 @@
-type Repeatable = { type: string; page?: string; text?: string };
+const folds = new Set(["console", "pageerror", "refused"]);
 
-// A page that logs one error in a loop would bury the other events, so each console or uncaught error shows once with its count.
-export function foldRepeats<E extends Repeatable>(events: E[]): { event: E; times: number }[] {
+// A page can log one error in a loop or ask for one permission 20 times a second, which would bury the other events, so each shows once with its count.
+export function foldRepeats<E extends { type: string }>(events: E[]): { event: E; times: number }[] {
   const folded: { event: E; times: number }[] = [];
   const seen = new Map<string, { event: E; times: number }>();
   for (const event of events) {
-    const key = event.type === "console" || event.type === "pageerror" ? JSON.stringify([event.type, event.page, event.text]) : null;
+    const key = folds.has(event.type) ? JSON.stringify(event) : null;
     const first = key === null ? undefined : seen.get(key);
     if (first) {
       first.times++;

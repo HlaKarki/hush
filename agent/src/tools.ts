@@ -728,7 +728,7 @@ function eventLines(events: TaskEvent[]): string[] {
       case "dialog": return `  ${event.page} ${event.kind} "${event.message}"` + (event.default ? ` (default "${event.default}")` : "") +
         (event.answered ? `, ${event.answered} by your handler` : ", open");
       case "dialog_timeout": return `  Hush dismissed the ${event.kind} "${event.message}"${event.page ? ` on ${event.page}` : ""}, which nobody answered in time`;
-      case "refused": return `  ${refusalLine(event)}`;
+      case "refused": return `  ${refusalLine(event)}${repeats}`;
       case "download": return `  ${downloadLine(event)}`;
       case "finished": return event.ok ? `  the paused code finished${event.value === undefined ? "" : `: ${event.value}`}`
         : `  the paused code failed: ${event.error}`;

@@ -107,11 +107,11 @@ final class AgentWindow {
             surface(page)
         }
         // Tabs and popups an agent page opens arrive here, because the page asks for them in its own browser.
-        browser.onNewPage = { [weak self] page, _, _, _ in
+        browser.onNewPage = { [weak self] page, foreground, _, _ in
             guard let self else { return }
             self.take(page)
-            // A new page is where the agent works next, so the card follows it while it shows the task.
-            if self.isInCard { self.reveal(page) }
+            // A new page is where the agent works next, so the card follows it, while the user's Cmd+click opens behind as in their own tabs.
+            if self.isInCard, foreground || !self.usersHave() { self.reveal(page) }
             self.onPagesChanged?()
         }
         browser.onPageClosed = { [weak self] page in

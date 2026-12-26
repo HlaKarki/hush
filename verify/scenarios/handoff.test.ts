@@ -1108,6 +1108,18 @@ test("an upload, a download and a link on a page the user has work as in their o
   await run("mine", out);
   expect(refusals("mine")).toBe(blocked + 1);
   expect(task(await hush.state(), "mine").pages[0].title).toBe("Oidc");
+
+  // Cmd+click opens its link behind, as in their own tab, and Shift brings it up.
+  const fill = `await page.goto(${JSON.stringify(fixtures.url("/popup"))}); await page.evaluate(() => document.querySelector("#open").style.cssText = "position:fixed;inset:0")`;
+  expect((await run("mine", fill)).isError).toBe(false);
+  await take("mine");
+  const link = center(task(await hush.state(), "mine").card.frame);
+  const shownPages = (s: any) => task(s, "mine").pages.map((p: any) => p.shown);
+  await hush.click(...link, "left", 1, ["cmd"]);
+  expect(shownPages(await hush.waitFor("the link behind", s => task(s, "mine").pages.length === 2))).toEqual([true, false]);
+  await hush.click(...link, "left", 1, ["cmd", "shift"]);
+  expect(shownPages(await hush.waitFor("the link in front", s => task(s, "mine").pages.length === 3))).toEqual([false, false, true]);
+  await press("mine");
   expect((await mcp.tool("task_end", { task: "mine" })).isError).toBe(false);
 });
 

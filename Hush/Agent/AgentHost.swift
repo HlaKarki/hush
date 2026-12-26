@@ -47,6 +47,8 @@ final class AgentHost {
         fileprivate var toldWaiting = false
         // The user gave the page back and no call heard it, so the next step hears of it instead of running.
         fileprivate var handedBack = false
+        // What the user did with an ask when they gave the page back, so the next step isn't just told it was handed back.
+        fileprivate var did: String?
         // Set from an act to the drain that ends the call, for an older agent that never says which call ended.
         fileprivate var inCall = false
         // The calls in progress of an agent that does, so one call's end never ends another's.
@@ -522,6 +524,7 @@ final class AgentHost {
     }
 
     private func handBack(_ task: LiveTask) {
+        task.did = nil
         if !task.inbox.awaitsHandBack {
             task.handedBack = true
             if !task.inCall, task.calls.isEmpty { onToast?("Claude isn't waiting on this page") }
@@ -558,6 +561,7 @@ final class AgentHost {
     // The agent moves to the page the user had. With none to name, it stays on its own.
     private func handedBackReply(_ task: LiveTask) -> JSON {
         var reply: [String: JSON] = ["handed_back": true]
+        if let did = task.did { reply["did"] = JSON(did) }
         if let page = task.had, task.window.pages.contains(where: { $0 === page }) {
             reply["url"] = JSON(page.url?.absoluteString)
             reply["page"] = JSON(driven(page).agentID)
@@ -657,6 +661,9 @@ final class AgentHost {
         let (event, failure) = kind == .approval ? ("approval_lost", Self.lost) : ("handoff_lost", Self.pageLost)
         let waiters = task.inbox.takeWaiters()
         task.ask = nil
+        task.did = kind == .approval
+            ? "the outlined control for \"\(ask.text)\" left its page before the user answered"
+            : "the page for the handoff \"\(ask.text)\" closed before the user finished"
         if waiters.isEmpty { report(task, ["type": JSON(event)]) } else { log(task.record.name, ["event": JSON(event)]) }
         onAsk?(task.record.name, spaceName(task), nil)
         resume(task, quietly: true)
@@ -689,6 +696,12 @@ final class AgentHost {
         case (.handoff, false): "cancelled"
         case (.approval, true): "approved"
         case (.approval, false): "rejected"
+        }
+        task.did = switch (ask.kind, yes) {
+        case (.handoff, true): "the user pressed Done on the handoff \"\(ask.text)\""
+        case (.handoff, false): "the user pressed Cancel on the handoff \"\(ask.text)\""
+        case (.approval, true): "the user clicked the outlined control to approve \"\(ask.text)\""
+        case (.approval, false): "the user pressed Reject on \"\(ask.text)\""
         }
         let event = "\(ask.kind.rawValue)_\(yes ? "done" : word)"
         let reply: JSON = ["answer": JSON(word), "url": JSON(url)]
@@ -748,7 +761,7 @@ final class AgentHost {
     private func pausedFailure(_ task: LiveTask) -> ControlFailure {
         let name = task.record.name
         if task.paused == nil {
-            return ControlFailure("paused", "the user had task \(name)'s page and handed it back, so nothing ran")
+            return ControlFailure("paused", task.did.map { "\($0) on task \(name), so nothing ran" } ?? "the user had task \(name)'s page and handed it back, so nothing ran")
         }
         if let message = task.handoff {
             return ControlFailure("paused", "Task \(name) waits on the user for the handoff \"\(message)\", so nothing ran. It runs again when the user presses Done.")

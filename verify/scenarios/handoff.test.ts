@@ -154,7 +154,7 @@ test("a handoff that runs out comes back pending, asking again doesn't notify tw
 
   // No call heard the Cancel, so the next step hears it first and runs nothing.
   const told = await mcp.tool("execute", { task: "signin", code: "return 1" });
-  expect(told.text).toStartWith(handedBack);
+  expect(told.text).toStartWith(`handed_back: the user pressed Cancel on the handoff "${duo}", so nothing ran\n`);
   expect(told.text).toContain("events:\n  the user cancelled the handoff, so stop that step and tell the user what you needed");
   expect((await mcp.tool("execute", { task: "signin", code: "return 1" })).text).toStartWith("value: 1\n");
   expect(logged()).toEqual(["handoff", "handoff_done", "handoff", "handoff_cancelled"]);
@@ -230,7 +230,7 @@ test("an approval that runs out comes back pending, and Reject arrives as an eve
   expect(after.notifications).toEqual([]);
 
   const told = await mcp.tool("execute", { task: "mail", code: "return await page.title()" });
-  expect(told.text).toStartWith(handedBack);
+  expect(told.text).toStartWith(`handed_back: the user pressed Reject on "${send}", so nothing ran\n`);
   expect(told.text).toContain("events:\n  the user rejected the step you staged, so don't do it and tell the user");
   expect((await mcp.tool("execute", { task: "mail", code: "return await page.title()" })).text).toStartWith("value: Compose");
   expect((await mcp.tool("execute", { task: "mail", code: outline })).text).toStartWith("value: |\n");
@@ -847,7 +847,7 @@ test("a call made during a handoff waits for Done too, with no second notificati
   await panel("form").open();
   await panel("form").click(...center((await bar("form")).done));
   expect((await settled(handoff, "the handoff")).text).toStartWith("done: ");
-  expect((await settled(step, "the call behind the handoff")).text).toStartWith(handedBack);
+  expect((await settled(step, "the call behind the handoff")).text).toStartWith(`handed_back: the user pressed Done on the handoff "${signIn}", so nothing ran\n`);
   expect((await hush.state()).toast?.shown).toBeFalsy();
   expect((await mcp.tool("task_end", { task: "form" })).isError).toBe(false);
 });

@@ -23,7 +23,9 @@ type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; sna
 type Held = { dialog: WkDialog; kind: string; message: string };
 type Outcome = { value?: unknown; failure?: unknown };
 type Script = { from: number; refused?: ControlError };
-type HandBack = { page?: string };
+type HandBack = { page?: string; did?: string };
+// Hush says what the user did with an ask. An older one says nothing.
+const hadIt = (back: HandBack | undefined) => back?.did ?? "the user had this page and handed it back";
 type Paused = { run: Promise<Outcome>; script: Script; code: string; from: string | null; started: number; claimed: boolean };
 
 // The user has the page or closed the task, so Hush refuses the rest of a script too.
@@ -316,7 +318,7 @@ export class WebKitSession implements Wire {
         const how = failure ? "The script stopped when the user took the page" : "The script caught the refusal and went on";
         const where = failure ? describe(failure).replace(refused.reason, "").trim() : "";
         throw await this.handedBack(back?.page, planned,
-          `the user had this page and handed it back. ${how}, and nothing after that ran on the page.${where ? `\n${where}` : ""}`);
+          `${hadIt(back)}. ${how}, and nothing after that ran on the page.${where ? `\n${where}` : ""}`);
       }
     }
     const proof = await this.proof(value === undefined || failure ? proofSnapshotCap : valueSnapshotCap);
@@ -442,7 +444,7 @@ export class WebKitSession implements Wire {
   // With a call, a page the user holds keeps it open until the hand back. Without one, Hush refuses at once.
   async act(call?: Call, planned = this.seen ?? this.current) {
     this.check();
-    let back: { page?: string } | undefined;
+    let back: HandBack | undefined;
     try {
       if (call) back = await this.waitForHandBack(call);
       else await this.control.call("task.act", withRun({ name: this.name }));
@@ -452,7 +454,7 @@ export class WebKitSession implements Wire {
       }
       throw error;
     }
-    if (back) throw await this.handedBack(back.page, planned, "the user had this page and handed it back, so nothing ran");
+    if (back) throw await this.handedBack(back.page, planned, `${hadIt(back)}, so nothing ran`);
   }
 
   private async waitForHandBack(call: Call): Promise<HandBack | undefined> {

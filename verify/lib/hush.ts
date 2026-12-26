@@ -207,7 +207,13 @@ export class Hush {
 
   // The title's history is a dropdown under the header, so this opens it through the title button first.
   async chatList(): Promise<any> {
-    const s = await this.state();
+    let last = -1;
+    // The panel slides in, so the click waits until it holds still inside the window.
+    const s = await this.waitFor("the chat panel at rest", s => {
+      const { x, w } = s.answerCard.frame, still = x === last && x + w <= s.window.frame.w;
+      last = x;
+      return still || s.answerCard.historyMenu != null;
+    });
     if (!s.answerCard.historyMenu) {
       const button = s.answerCard.titleButton.frame;
       await this.click(button.x + button.w / 2, button.y + button.h / 2);

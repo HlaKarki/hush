@@ -14,8 +14,9 @@ const fixtures = serveFixtures();
 let hush: Hush;
 let mcp: Mcp;
 
-// Two idle intervals, so a task that should sleep would have.
-const idleMs = 1500;
+// Two idle intervals, so a task that should sleep would have. A busy Mac can take 2 s from one step to the next, so a
+// shorter clock puts the task to sleep between them.
+const idleMs = 4000;
 const twoIntervals = 2 * idleMs + 500;
 
 beforeAll(async () => {

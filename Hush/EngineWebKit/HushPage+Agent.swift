@@ -931,7 +931,8 @@ extension HushPage: AgentDriven {
                 throw ControlFailure("not_on_webkit", "hover needs WebKit's _simulateMouseMove:, which this WebKit lacks")
             }
             return ["sent": true]
-        case "key":
+        // An older Hush runs the user's own menu item for a Cmd+V its page leaves alone, so such keys come as a shortcut, which it refuses.
+        case "key", "shortcut":
             focusView()
             let chars = args["chars"]?.string ?? ""
             let code = UInt16(args["code"]?.number ?? 0)
@@ -958,7 +959,7 @@ extension HushPage: AgentDriven {
             let selector = try args.required("selector")
             return ["sent": JSON(web.tryToPerform(NSSelectorFromString(selector), with: nil))]
         default:
-            throw ControlFailure("bad_args", "args.kind must be click, down, up, drag, move, key, insert or selector")
+            throw ControlFailure("bad_args", "args.kind must be click, down, up, drag, move, key, shortcut, insert or selector")
         }
     }
 

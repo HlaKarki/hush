@@ -15,6 +15,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - After you hand a page back, its row shows Claude at work only once Claude acts on it.
 - Hush no longer freezes for a moment while the Mac checks a site's certificate.
 - A task no longer stays in the sidebar when the Claude session that asked for it left before its Space opened.
+- Claude no longer waits 2 seconds after each click and key in a frame inside a page, such as an embedded editor or form.
 
 ## 2026-12-15
 

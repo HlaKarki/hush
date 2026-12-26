@@ -60,9 +60,11 @@ ${source}
   window.addEventListener("pageshow", event => {
     if (event.persisted && !(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hush)) globalThis.__hushOff?.();
   });
-  // WebKit hands a click or key to the page after Hush's call returns, so the driver waits on these counts.
-  const input = globalThis.__hushInput = { mouseup: 0, click: 0, keyup: 0, input: 0, contextmenu: 0 };
-  for (const type of Object.keys(input)) window.addEventListener(type, event => { if (event.isTrusted) input[type]++; }, true);
+  // WebKit hands a click or key to the page after Hush's call returns, so the driver waits on when each kind was last heard.
+  // A press can replace this document before the driver looks, so each kind starts at the load time and the new document counts as an answer.
+  const born = Date.now();
+  const input = globalThis.__hushInput = { mouseup: born, click: born, keyup: born, input: born, contextmenu: born };
+  for (const type of Object.keys(input)) window.addEventListener(type, event => { if (event.isTrusted) input[type] = Date.now(); }, true);
   // This listener runs before the page's own, so the driver reads later whether the page took the key.
   window.addEventListener("keydown", event => { if (event.isTrusted) input.keydown = event; }, true);
   const post = body => { try { window.webkit.messageHandlers.hush.postMessage(body); } catch {} };

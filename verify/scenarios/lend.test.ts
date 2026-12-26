@@ -266,7 +266,7 @@ test("Allow Claude to Act lets execute click, and Claude's right click and typin
 });
 
 // WebKit hands a key the page leaves alone back to the app, where the user's own key would run a menu item or an extension's shortcut.
-test("Claude's shortcuts stay in the page: Cmd+A selects there, copy and undo say why they did nothing, and one the page leaves alone runs nothing of the user's", async () => {
+test("Claude's shortcuts stay in the page: Cmd+A selects there, a copy or undo the page doesn't claim says so, and one the page leaves alone runs nothing of the user's", async () => {
   const folder = join(hush.dir, "keys-extension");
   mkdirSync(folder);
   writeFileSync(join(folder, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Hush Keys", version: "1.0",
@@ -278,16 +278,18 @@ test("Claude's shortcuts stay in the page: Cmd+A selects there, copy and undo sa
 
   const ran = await mcp.tool("execute", { task: "lent-1", code: `const press = combo => page.keyboard.press(combo).then(() => "ran", error => error.message.split(".")[0]);
     await page.fill("#in", "old"); await page.evaluate(() => { keys.length = 0; });
-    const out = [await press("Meta+a")]; await page.keyboard.insertText("new"); out.push(await page.inputValue("#in"));
+    const out = [await press("Meta+Shift+a")]; await page.keyboard.insertText("er"); out.push(await page.inputValue("#in"));
+    out.push(await press("Meta+a")); await page.keyboard.insertText("new"); out.push(await page.inputValue("#in"));
     out.push(await press("Meta+a"), await press("Meta+c"), await press("Meta+z"));
     await page.evaluate(() => document.querySelector("#in").addEventListener("keydown", e => { if (e.key === "z") e.preventDefault(); }));
-    out.push(await press("Meta+z")); await page.fill("#in", "").catch(error => out.push(error.message)); out.push("[" + await page.inputValue("#in") + "]");
-    return [...out, await press("Meta+Shift+y"), await page.evaluate(() => keys.join("").toLowerCase())].join(" | ")` });
+    out.push(await press("Meta+Z")); await page.fill("#in", "").catch(error => out.push(error.message)); out.push("[" + await page.inputValue("#in") + "]");
+    return [...out, await press("Meta+Shift+y"), await page.evaluate(() => keys.join(""))].join(" | ")` });
   // An extension's run reaches the window after the page heard the key, so a check that nothing ran waits past that.
   await Bun.sleep(1200);
   const after = await hush.state();
-  expect({ said: ran.text.split("\n")[0], popup: after.extensions.popup?.title ?? null, clipboard: after.clipboard }).toEqual({
-    said: "value: ran | new | ran | Meta+c did nothing | Meta+z did nothing | ran | [] | ran | aaczzy", popup: null, clipboard: "the user's" });
+  const unclaimed = (key: string) => `The page didn't claim ${key}, and Hush runs no copy, cut, paste or undo for an agent`;
+  expect({ said: ran.text.split("\n")[0]!.split(" | "), popup: after.extensions.popup?.title ?? null, clipboard: after.clipboard }).toEqual({
+    said: ["value: ran", "older", "ran", "new", "ran", unclaimed("Meta+c"), unclaimed("Meta+z"), "ran", "[]", "ran", "AaaczzY"], popup: null, clipboard: "the user's" });
 });
 
 test("an upload button on the lent tab opens the open panel for the user's own click or shortcut, and nothing for Claude's click or key", async () => {
@@ -382,6 +384,32 @@ test("Claude's right click and drag land in a third site's frame inside another'
     expect(lendTab(await hush.state()).title).toBe("clicks:1");
   } finally {
     await mcp.tool("execute", { task: "lent-1", code: `await page.evaluate(() => document.querySelector("#nest")?.remove())` });
+  }
+});
+
+// The driver waits up to 2 s to hear that a press landed, so a press it listens for in the wrong frame takes at least that long.
+test("Claude's raw clicks, keys, drags and Tab into another site's frame on the lent tab are heard as soon as they land", async () => {
+  try {
+    const ran = await mcp.tool("execute", { task: "lent-1", code: `await page.evaluate(src => new Promise(done => {
+        const f = document.createElement("iframe"); f.id = "editor"; f.src = src; f.onload = () => done();
+        f.style.cssText = "position:fixed;left:40px;top:60px;width:300px;height:100px;border:0"; document.body.append(f); }), ${JSON.stringify(fixtures.url("/editor").replace("127.0.0.1", "pay.test"))});
+      const missed = [], step = async (name, act) => { const start = Date.now(); await act().catch(error => missed.push(name + ": " + error.message));
+        if (Date.now() - start >= 2000) missed.push(name + " slow"); };
+      await step("click", () => page.mouse.click(190, 110));
+      await step("type", () => page.keyboard.type("hi"));
+      await step("Cmd+Z", () => page.keyboard.press("Meta+z"));
+      await step("drag", async () => { await page.mouse.move(60, 80); await page.mouse.down(); await page.mouse.move(120, 80, { steps: 4 }); await page.mouse.up(); });
+      await step("right click", () => page.mouse.click(190, 110, { button: "right" }));
+      const text = page.frameLocator("#editor").locator("#t");
+      const out = [await text.inputValue(), await text.evaluate(() => log.join(", "))];
+      await page.focus("#in"); await step("Tab", () => page.keyboard.press("Tab"));
+      await step("Cmd+A", () => page.keyboard.press("Meta+a")); await step("type after Tab", () => page.keyboard.type("ab"));
+      return JSON.stringify([...out, await text.inputValue(), missed])` });
+    expect(ran.isError).toBe(false);
+    expect(JSON.parse(ran.text.split("\n")[0]!.replace(/^value: /, ""))).toEqual(["undone",
+      "mousedown 0, mouseup 0, mousedown 0, mouseup 0, mousedown 2, contextmenu 2, mouseup 2", "ab", []]);
+  } finally {
+    await mcp.tool("execute", { task: "lent-1", code: `await page.evaluate(() => document.querySelector("#editor")?.remove())` });
   }
 });
 

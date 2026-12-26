@@ -84,8 +84,23 @@ const keys: Record<string, [string, number]> = {
 const letterCodes = "asdfhgzxcv_bqweryt123465=97-80]ou[ip_lj'k;\\,/nm.";
 const codeFor = (char: string) => Math.max(0, letterCodes.indexOf(char.toLowerCase()));
 const modNames: Record<string, string> = { Meta: "cmd", Control: "ctrl", Shift: "shift", Alt: "opt", ControlOrMeta: "cmd" };
-// A page leaves these Command keys to the app's menu, which an agent's key never reaches.
-const menuKeys = ["a", "c", "v", "x", "z"];
+// A page leaves these shortcuts to the app's menu, which an agent's key never reaches.
+const menuKeys = ["cmd+a", "cmd+c", "cmd+v", "cmd+x", "cmd+z", "cmd+shift+z"];
+
+// The agent runs from its checkout, so it can be newer than the Hush it drives, which then refuses a shortcut and answers false to a selector.
+const olderHush = () => new MissingError("this Hush is older than its agent and can't do that yet, so ask the user to update it with Restart to Update in the Hush menu");
+
+// The element under a point, or the one with the focus when there is no point, looked for through open shadow roots.
+const reached = `const pick = root => spot ? root.elementFromPoint(spot.x, spot.y) : root.activeElement;
+  let el = pick(document);
+  for (let inner; el?.shadowRoot && (inner = pick(el.shadowRoot)) && inner !== el;) el = inner;`;
+
+// Where a frame's content starts in the page around it, its iframe's box plus border and padding.
+const contentStart = `(el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
+  return { x: r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft), y: r.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop) }; })`;
+
+// The frame an input goes to, and when that frame last heard one of its kind, or -1 when it can't tell.
+type InputTarget = { type: string; spot: Point | null; frame: string | null; last: number };
 
 // Names the method code asked for that WebKit has no way to serve, rather than letting it read as undefined.
 export function strict<T extends object>(target: T, what: string): T {
@@ -159,8 +174,6 @@ export class WkDialog {
 export class Page {
   defaultTimeout = 10_000;
   navigationTimeout = 25_000;
-  // Keys go to the frame that holds focus, and the last locator action is what put it there.
-  focusFrame: string | null = null;
   // WebKit takes a drag only as moves that carry the button, so the page keeps where the pointer is and what it holds.
   private pointer: { x: number; y: number; frame: string | null; held: string | null; seq: number } = { x: 0, y: 0, frame: null, held: null, seq: 0 };
   closed = false;
@@ -426,40 +439,41 @@ export class Page {
     press: async (combo: string) => {
       const parts = combo.split("+");
       const key = parts.length > 1 && parts.at(-1) === "" ? "+" : parts.pop()!;
-      const mods = parts.filter(Boolean).map(part => modNames[part] ?? part.toLowerCase());
+      const mods = [...new Set(parts.filter(Boolean).map(part => modNames[part] ?? part.toLowerCase()))];
       const [chars, code] = keys[key] ?? [key.length === 1 ? key : "", codeFor(key)];
-      const shifted = mods.includes("shift") || (key.length === 1 && key !== key.toLowerCase());
-      const menuKey = mods.includes("cmd") && menuKeys.includes(key.toLowerCase());
-      const frame = this.focusFrame;
-      if (menuKey) await this.hush(frame, "globalThis.__hushInput.keydown = null").catch(() => {});
-      const before = await this.inputCount("keyup", frame);
-      await this.call("input", { kind: "key", chars: mods.includes("shift") ? chars.toUpperCase() : chars, unmod: chars.toLowerCase(), code,
-                                 mods: shifted && !mods.includes("shift") ? [...mods, "shift"] : mods });
-      await this.inputSettled("keyup", before, frame);
-      if (!menuKey || await this.hush(frame, "return globalThis.__hushInput.keydown?.defaultPrevented ?? false").catch(() => true)) return;
-      if (key.toLowerCase() === "a") {
-        await this.perform("selectAll:");
-        return;
-      }
-      throw new MissingError(`${combo} did nothing. The page has no shortcut for it, and Hush keeps an agent off the user's clipboard and undo, ` +
-        "so read text with innerText() or inputValue() and write it with insertText() or fill()");
+      // Playwright takes Meta+Z for the Z key alone, and adding Shift would turn that undo into a redo, so only a capital on its own gets one.
+      if (!mods.length && key.length === 1 && key !== key.toLowerCase()) mods.push("shift");
+      const menuKey = menuKeys.includes([...mods].sort().join("+") + "+" + key.toLowerCase());
+      const before = await this.inputTarget("keyup", null);
+      if (menuKey) await this.hush(before.frame, "globalThis.__hushInput.keydown = null").catch(() => {});
+      const lower = chars.toLowerCase();
+      const event = { kind: menuKey ? "shortcut" : "key", chars: mods.includes("shift") ? chars.toUpperCase() : lower, unmod: lower, code, mods };
+      await this.inputSettled(before, () => this.call("input", event).catch(error => { throw menuKey && /^bad_args: /.test(error.message) ? olderHush() : error; }));
+      if (!menuKey) return;
+      const claimed = await this.hush(before.frame, "return globalThis.__hushInput.keydown?.defaultPrevented ?? null").catch(() => null);
+      if (claimed) return;
+      if (key.toLowerCase() === "a") return this.perform("selectAll:");
+      // With no record of the key, a navigation or a dialog took the page away first, so nothing says it went unclaimed.
+      if (claimed === null) return;
+      throw new MissingError(`The page didn't claim ${combo}, and Hush runs no copy, cut, paste or undo for an agent. Read the page before you press it again, ` +
+        "read text with innerText() or inputValue(), and write it with insertText() or fill()");
     },
     type: async (text: string) => { for (const char of text) await this.keyboard.press(char === "\n" ? "Enter" : char); },
     insertText: async (text: string) => {
-      const before = await this.inputCount("input", this.focusFrame);
-      await this.call("input", { kind: "insert", text });
-      await this.inputSettled("input", before, this.focusFrame);
+      await this.inputSettled(await this.inputTarget("input", null), () => this.call("input", { kind: "insert", text }));
     },
   };
 
   readonly mouse = {
-    click: async (x: number, y: number, options: { clickCount?: number; button?: string } = {}) => this.clickAt({ x, y }, null, options.clickCount ?? 1, [], options.button),
-    dblclick: async (x: number, y: number) => this.clickAt({ x, y }, null, 2),
-    move: async (x: number, y: number, options: { steps?: number } = {}) => this.moveTo({ x, y }, this.pointer.held ? this.pointer.frame : null, options.steps),
+    click: async (x: number, y: number, options: { clickCount?: number; button?: string } = {}) => this.clickAt({ x, y }, options.clickCount ?? 1, [], options.button),
+    dblclick: async (x: number, y: number) => this.clickAt({ x, y }, 2),
+    move: async (x: number, y: number, options: { steps?: number } = {}) => this.moveTo({ x, y }, options.steps),
     down: async (options: { button?: string; clickCount?: number } = {}) => {
       const button = mouseButton(options.button, "page.mouse.down");
       const { x, y } = this.pointer;
-      this.pointer.seq = this.wire.feed.seq;
+      // The frame a button goes down in also hears it come up, wherever the pointer went by then.
+      const { frame } = await this.inputTarget("mouseup", { x, y }, "held");
+      this.pointer = { ...this.pointer, frame, seq: this.wire.feed.seq };
       await this.call("input", { kind: "down", x, y, button, clicks: options.clickCount ?? 1 });
       await this.seen();
       this.pointer.held = button;
@@ -468,10 +482,9 @@ export class Page {
       const button = mouseButton(options.button ?? this.pointer.held ?? undefined, "page.mouse.up");
       const { x, y, frame, seq } = this.pointer;
       const refused = () => this.wire.feed.since(seq, this.id).some(event => event.type === "drag_refused");
-      const before = await this.inputCount("mouseup", frame);
+      const before = await this.inputTargetIn(frame, "mouseup", { x, y });
       this.pointer.held = null;
-      await this.call("input", { kind: "up", x, y, button, clicks: options.clickCount ?? 1 });
-      await this.inputSettled("mouseup", before, frame, refused);
+      await this.inputSettled(before, () => this.call("input", { kind: "up", x, y, button, clicks: options.clickCount ?? 1 }), refused);
       if (refused()) {
         throw new MissingError("the page began a native drag there (a draggable element, a link, an image or selected text), which Hush's WebKit engine "
           + "can't carry since it would follow the user's own pointer, so the drop never came. Drag something the page moves with its own mouse handlers, "
@@ -555,15 +568,13 @@ export class Page {
     return name;
   }
 
-  // Where a frame's content starts in the view, its iframe's box plus border and padding, frame by frame up to the top.
+  // Where a frame's content starts in the view, frame by frame up to the top.
   async frameOffset(frame: string | null): Promise<Point> {
     if (!frame) return { x: 0, y: 0 };
     const info = this.frameInfos.get(frame);
     if (!info) throw new Error(`frame ${frame} is gone, so take a new snapshot`);
     const above = await this.frameOffset(info.parent);
-    const box = await this.hush(info.parent, `const inj = __hush(); const el = inj.querySelector(inj.parseSelector(selector), document, true);
-      const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
-      return { x: r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft), y: r.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop) };`,
+    const box = await this.hush(info.parent, `const inj = __hush(); return ${contentStart}(inj.querySelector(inj.parseSelector(selector), document, true));`,
       { selector: info.iframe });
     return { x: above.x + box.x, y: above.y + box.y };
   }
@@ -582,24 +593,42 @@ export class Page {
   }
 
   async perform(selector: "selectAll:" | "deleteBackward:") {
-    // The agent runs from its checkout, so it can be newer than the Hush it drives, and an older Hush answers false here.
     const { sent } = await this.call("input", { kind: "selector", selector });
-    if (!sent) throw new MissingError("this Hush is older than its agent and can't do that yet, so ask the user to update it with Restart to Update in the Hush menu");
+    if (!sent) throw olderHush();
   }
 
-  async inputCount(type: string, frame: string | null = null): Promise<number> {
-    return this.hush(frame, `return globalThis.__hushInput[type]`, { type }).catch(() => -1);
+  // A click, a Tab or the page's own script can move the focus to another frame, so each press looks from the top for the frame it goes to.
+  private async inputTarget(type: string, spot: Point | null, series = "at", frame: string | null = null, depth = 1): Promise<InputTarget> {
+    const here = await this.hush(frame, `${reached}
+      return { last: globalThis.__hushInput[type], start: el?.contentWindow ? ${contentStart}(el) : null };`, { type, spot }).catch(() => null);
+    if (here?.start) {
+      const [inside] = await this.call("frames", { parent: frame ?? undefined, names: [series + depth], args: { spot },
+        body: `${reached} return el?.contentWindow ? [window.webkit.createJSHandle(el.contentWindow)] : [];` }).catch(() => []);
+      const there = spot && { x: spot.x - here.start.x, y: spot.y - here.start.y };
+      if (inside?.main === false) return { ...await this.inputTarget(type, there, series, inside.name, depth + 1), spot };
+    }
+    return { type, spot, frame, last: here?.last ?? -1 };
   }
 
-  // The page handles input after Hush returns, so this waits until it saw it, or until a navigation or a dialog came.
-  async inputSettled(type: string, before: number, frame: string | null = null, ended: () => boolean = () => false) {
+  private async inputTargetIn(frame: string | null, type: string, spot: Point | null): Promise<InputTarget> {
+    const last = await this.hush(frame, "return globalThis.__hushInput[type]", { type }).catch(() => null);
+    return { type, spot, frame, last: last ?? -1 };
+  }
+
+  // The page handles input after Hush returns, so this waits until it heard it, or until a navigation or a dialog came.
+  private async inputSettled(before: InputTarget, send: () => Promise<unknown>, ended: () => boolean = () => false) {
+    const { type, spot, frame } = before;
+    const sent = Date.now();
+    await send();
     const seq = this.wire.feed.seq;
     const until = Date.now() + 2000;
     const interrupted = () => this.wire.feed.since(seq, this.id).some(event => (event.type === "nav" && event.phase !== "policy") || event.type === "dialog");
     while (Date.now() < until) {
       if (interrupted() || ended()) return;
-      const now = await this.inputCount(type, frame);
-      if (now > before || now < 0) return;
+      const { last } = await this.inputTargetIn(frame, type, spot);
+      if (last > before.last || last < 0) return;
+      // Tab can move the focus to another frame between its key down and its key up.
+      if ((await this.inputTarget(type, spot, "now")).last > sent) return;
       await Bun.sleep(15);
     }
   }
@@ -611,7 +640,7 @@ export class Page {
   }
 
   // A held button turns each move into a drag, and the steps give a page that tracks the pointer more than one move to read.
-  async moveTo(point: Point, frame: string | null, steps = 1) {
+  async moveTo(point: Point, steps = 1) {
     const from = { x: this.pointer.x, y: this.pointer.y };
     const held = this.pointer.held;
     const count = Math.max(1, Math.floor(steps));
@@ -620,27 +649,23 @@ export class Page {
       await this.call("input", held ? { kind: "drag", ...at, button: held } : { kind: "move", ...at });
       if (held) await this.seen();
     }
-    this.pointer = { ...this.pointer, ...point, frame: held ? this.pointer.frame : frame };
+    this.pointer = { ...this.pointer, ...point };
   }
 
-  async clickAt(point: Point, frame: string | null = null, count = 1, mods: string[] = [], button?: string) {
-    this.focusFrame = frame;
-    this.pointer = { ...this.pointer, ...point, frame, held: null };
+  async clickAt(point: Point, count = 1, mods: string[] = [], button?: string) {
+    this.pointer = { ...this.pointer, ...point, held: null };
     const seq = this.wire.feed.seq;
     const press = { ...point, mods, button: mouseButton(button, "click") };
-    const settled = async (type: string, kind: string, clicks: number) => {
-      const before = await this.inputCount(type, frame);
-      await this.call("input", { kind, ...press, clicks });
-      await this.inputSettled(type, before, frame);
-    };
+    const send = (kind: string, clicks: number) => () => this.call("input", { kind, ...press, clicks });
     if (press.button === "right" || mods.includes("ctrl")) {
       // WebKit drops a mouse up that comes while it still asks for the page's menu, so the button lets go once the page saw contextmenu.
       for (let n = 1; n <= count; n++) {
-        await settled("contextmenu", "down", n);
-        await settled("mouseup", "up", n);
+        const before = await this.inputTarget("contextmenu", point);
+        await this.inputSettled(before, send("down", n));
+        await this.inputSettled(await this.inputTargetIn(before.frame, "mouseup", point), send("up", n));
       }
     } else {
-      await settled("mouseup", "click", count);
+      await this.inputSettled(await this.inputTarget("mouseup", point), send("click", count));
     }
     if (this.wire.feed.since(seq, this.id).some(event => event.type === "dialog")) return;
     await this.settleNavigation(seq);
@@ -775,7 +800,7 @@ export class Locator {
     const frame = await this.frame();
     const offset = await this.host.frameOffset(frame);
     const mods = (options.modifiers ?? []).map(name => modNames[name] ?? name.toLowerCase());
-    await this.host.clickAt({ x: target.point.x + offset.x, y: target.point.y + offset.y }, frame, options.clickCount ?? 1, mods, options.button);
+    await this.host.clickAt({ x: target.point.x + offset.x, y: target.point.y + offset.y }, options.clickCount ?? 1, mods, options.button);
   }
 
   async dblclick(options: ClickOptions = {}) { return this.click({ ...options, clickCount: 2 }); }
@@ -784,7 +809,6 @@ export class Locator {
   async fill(value: string, options: { timeout?: number } = {}) {
     const result = await this.retry<string>("fill", `${this.ready(["visible", "enabled", "editable"])}
       const r = inj.fill(el, value); return r === "error:notconnected" ? { wait: "element is not attached" } : r;`, { value }, options.timeout);
-    this.host.focusFrame = await this.frame();
     if (result !== "needsinput") return;
     // Playwright types through the platform after selecting the old text, and Hush's insertText is that path.
     if (value) await this.host.keyboard.insertText(value);
@@ -795,7 +819,6 @@ export class Locator {
 
   async focus() {
     await this.retry("focus", `const el = find(true); if (!el) return { wait: "no element matches" }; inj.focusNode(el); return true;`);
-    this.host.focusFrame = await this.frame();
   }
 
   async blur() {
@@ -842,9 +865,8 @@ export class Locator {
     const target = await this.retry<{ point: Point }>("hover", `${this.ready(["visible"])}
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const box = el.getBoundingClientRect(); return { point: { x: box.left + box.width / 2, y: box.top + box.height / 2 } };`, {}, options.timeout);
-    const frame = await this.frame();
-    const offset = await this.host.frameOffset(frame);
-    await this.host.moveTo({ x: target.point.x + offset.x, y: target.point.y + offset.y }, frame);
+    const offset = await this.host.frameOffset(await this.frame());
+    await this.host.moveTo({ x: target.point.x + offset.x, y: target.point.y + offset.y });
   }
 
   // Playwright moves to the target twice, since a page often reads the drop place from the move after the first.

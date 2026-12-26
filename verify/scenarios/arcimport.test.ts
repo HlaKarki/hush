@@ -196,7 +196,7 @@ test("a second import adds nothing", async () => {
 
 test("the new Space opens on its first imported tab", async () => {
   await hush.key("5", "ctrl");
-  const s = await hush.waitFor("Reading's first tab", s => s.space === "reading" && s.page?.url === fixtures.url("/third?a") && !s.page.loading);
+  const s = await hush.waitFor("Reading's first tab", s => s.space === "reading" && s.page?.url === fixtures.url("/third?a") && !s.page.loading && s.tabs.reading.pinned[0].title === "Third");
   expect(s.tabs.reading.pinned.map((t: any) => t.title)).toEqual(["Third", "Reading B"]);
   // The shown tab's own load can redo its icon, so the check reads the tab that stays asleep.
   await hush.waitFor("Reading's icons", s => s.tabs.reading.pinned[1].icon);

@@ -295,12 +295,12 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         let follow = toEnd || atEnd || next.count != transcript.count
         self.account = account
         transcript = next
-        let needChanged = need != needsYou
+        let lastTurnChanged = need != needsYou || pageLink != self.pageLink
         needsYou = need
         if let need { needsYouCard.show(need) }
         needsYouCard.isHidden = need == nil
         self.pageLink = pageLink
-        if needChanged, !transcript.isEmpty {
+        if lastTurnChanged, !transcript.isEmpty {
             let last = transcript.count - 1
             dirtyFrom = min(dirtyFrom ?? last, last)
             dirtyThrough = max(dirtyThrough ?? last, last)

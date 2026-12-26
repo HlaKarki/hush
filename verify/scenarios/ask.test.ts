@@ -659,16 +659,18 @@ test("a click on the Ask row starts a job whose task folds into its row, its han
   const answered = JSON.parse(readFileSync(join(hush.dir, "ask/2/handoff.json"), "utf8"));
   expect(answered.result.content[0].text).toStartWith("done: the user finished: Sign in for me");
   writeFileSync(join(hush.dir, "ask/2/go"), "");
-  s = await hush.waitFor("Claude going on", s => run(s, "ask:2")?.detail === "Signed in");
+  s = await hush.waitFor("Claude going on", s => run(s, "ask:2")?.detail === "Signed in" && s.answerCard.rendered.includes("  Show page"));
 
+  // A running chat's row brings its task's page into the card, so the turn's own way to that page goes.
   await hush.click(...center((await hush.chatRow("ask:2")).frame));
-  s = await hush.waitFor("the running card", s => s.answerCard.shown && s.answerCard.run === "ask:2");
+  s = await hush.waitFor("the running card beside t1's page", s => s.answerCard.shown && s.answerCard.run === "ask:2"
+    && s.tasks.find((t: any) => t.name === "t1")?.shownInCard === true && !s.answerCard.rendered.includes("Show page"));
   expect(s.answerCard).toMatchObject({ canSend: false, placeholder: "Claude is working", live: "Signed in", status: "Running",
     model: { title: "claude-test-model" },
     turns: [{ question: "task t1 handoff", state: "running", answer: null, error: null,
               steps: ["Starting t1 in General", "Waiting for you: Sign in for me", "You finished: Sign in for me"], draft: "Signed in" }] });
   // claude's message so far shows under the steps before it, and becomes a step itself once the message ends.
-  expect(s.answerCard.rendered).toBe(["task t1 handoff", `\uFFFC ${s.answerCard.turns[0].work.text}  Show page`, "Signed in"].join("\n"));
+  expect(s.answerCard.rendered).toBe(["task t1 handoff", `\uFFFC ${s.answerCard.turns[0].work.text}`, "Signed in"].join("\n"));
   await hush.capture("ask-card-writing");
   // A question from the command bar waits in the field while the chat's turn still runs.
   s = await ask("say Later");

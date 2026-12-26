@@ -38,6 +38,8 @@ afterAll(async () => {
 });
 
 const general = (s: any) => s.tabs.general;
+// AppKit moves the zoom light back with every titlebar layout and Hush puts it on the row a turn later, so a check of the lights waits.
+const lit = (s: any) => s.window.lightsMid.every((y: number) => y === 23);
 const near = (color: number[] | null | undefined, want: number[]) => !!color && color.every((c, i) => Math.abs(c - want[i]) <= 12);
 const settles = async (read: () => Promise<unknown>, want: unknown) => {
   for (let i = 0; i < 100 && !Bun.deepEquals(await read(), want); i++) await Bun.sleep(50);
@@ -63,7 +65,7 @@ test("boot shows one tab in the sidebar with the page as a card beside it, under
   expect(s.sidebar.viewport.y).toBe(42);
   expect(s.window.lights).toBe(true);
   // The traffic lights sit on the buttons' row.
-  expect(s.window.lightsMid).toEqual([23, 23, 23]);
+  await hush.waitFor("the lights on the row", lit);
   expect(bar.toggle.frame.y + bar.toggle.frame.h / 2).toBe(23);
   const parts = [bar.toggle.frame, bar.back.frame, bar.forward.frame, bar.reload.frame, bar.pill, bar.ask.frame];
   for (const [i, part] of parts.entries()) {
@@ -132,17 +134,16 @@ test("boot shows one tab in the sidebar with the page as a card beside it, under
   const size = s.window.frame;
   await hush.call("debug.windowSize", { width: size.w - 160, height: size.h - 80 });
   const smaller = await hush.waitFor("a smaller window", s => s.window.frame.w === size.w - 160);
-  expect(smaller.window.lightsMid).toEqual([23, 23, 23]);
+  await hush.waitFor("the lights on the row of a smaller window", lit);
   expect(smaller.toolbar.ask.frame.x + smaller.toolbar.ask.frame.w).toBe(size.w - 160 - 12);
   // At the window's narrowest the address keeps its floor, and Ask Claude stays an icon at the row's end.
   await hush.call("debug.windowSize", { width: 640, height: size.h });
   const narrow = await hush.waitFor("the narrowest window", s => s.window.frame.w === 640 && s.toolbar.frame.w === 392);
   expect(narrow.toolbar.ask).toMatchObject({ frame: { x: 640 - 12 - 30, y: 8, w: 30, h: 30 } });
   expect(narrow.toolbar.pill.w).toBeGreaterThanOrEqual(160);
-  expect(narrow.window.lightsMid).toEqual([23, 23, 23]);
+  await hush.waitFor("the lights on the row of the narrowest window", lit);
   await hush.call("debug.windowSize", { width: size.w, height: size.h });
-  const again = await hush.waitFor("the window's first size", s => s.window.frame.w === size.w && s.toolbar.frame.w === bar.frame.w);
-  expect(again.window.lightsMid).toEqual([23, 23, 23]);
+  await hush.waitFor("the window's first size", s => s.window.frame.w === size.w && s.toolbar.frame.w === bar.frame.w && lit(s));
 });
 
 test("an address after Cmd+T opens a tab after the open tabs with the New Tab row under it, and a double-click on bare sidebar opens the command bar too", async () => {
@@ -543,7 +544,7 @@ test("Cmd+S hides the sidebar so the card fills the window under the toolbar, Cm
   // The toolbar now starts at the window's edge, so its buttons start past the traffic lights.
   expect(s.toolbar).toMatchObject({ shown: true, frame: { x: 8, y: 0, w: s.window.frame.w - 16, h: 46 } });
   expect(s.window.lights).toBe(true);
-  expect(s.window.lightsMid).toEqual([23, 23, 23]);
+  await hush.waitFor("the lights on the row with no sidebar", lit);
   expect(s.toolbar.toggle).toMatchObject({ frame: { x: 82 }, label: "Show Sidebar ⌘S" });
   await hush.capture("no-sidebar");
 
@@ -1419,7 +1420,7 @@ test("New Folder opens its name field, a dragged pinned tab drops inside, a clos
   const found = campus(s).active;
   const filled = [{ ...whole[0] }, { ...whole[1], items: [found] }];
   expect(campus(s).folders).toEqual(filled);
-  expect(row(s, found).slash).toBe(false);
+  s = await hush.waitFor("no slash on the pinned row", s => !row(s, found).slash);
 
   // Separate Tabs takes the folder away and leaves its tab where the folder was, and Undo wraps it again.
   await hush.call("debug.motion", { clear: true });

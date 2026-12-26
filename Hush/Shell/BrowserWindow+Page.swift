@@ -249,8 +249,8 @@ extension BrowserWindow {
         if appAsk?.focus() == true || cardDialog?.focus() == true { return }
         // The engine can answer a close after the user opened the command bar, so the tab it shows next leaves the bar its keys.
         if commandBar?.isHidden == false { return }
-        guard let host = stage?.focusHost, let target = window?.focusPage(in: host) else { return }
-        Log.line("page focus: \(page?.hasFocus ?? false), responder \(type(of: target))")
+        guard let host = stage?.focusHost, let target = window?.focusPage(in: host), page?.hasFocus != true else { return }
+        Log.line("the page didn't take the focus, responder \(type(of: target))")
     }
 
     func pageChanged(_ changed: HushPage) {

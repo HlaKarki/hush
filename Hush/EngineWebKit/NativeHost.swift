@@ -138,6 +138,9 @@ private final class Link: @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var count = 0
     static var running: Int { lock.withLock { count } }
+    // An extension whose app is closed starts its helper again every 10 s for days, so only the 1st, 2nd, 4th, 8th start and so on is logged, each with its end.
+    nonisolated(unsafe) private static var starts = 0
+    private var logged = false
 
     init(_ path: URL, origin: String) {
         process.executableURL = path
@@ -156,11 +159,13 @@ private final class Link: @unchecked Sendable {
             Log.line("native messaging: a helper didn't start: \((error as NSError).code)")
             return false
         }
-        let late: String? = Self.lock.withLock {
-            guard !ended else { return endedWhy }
+        let (late, start): (String?, Int) = Self.lock.withLock {
+            guard !ended else { return (endedWhy, Self.starts) }
             started = true
             Self.count += 1
-            return nil
+            Self.starts += 1
+            logged = Self.starts & (Self.starts - 1) == 0
+            return (nil, Self.starts)
         }
         // end() leaves the process alone until it has started, so a helper ended during its launch is stopped here.
         if let late {
@@ -169,7 +174,7 @@ private final class Link: @unchecked Sendable {
             Log.line("native messaging: helper \(process.processIdentifier) ended as it started, since \(late), \(Self.running) running")
             return false
         }
-        Log.line("native messaging: helper \(process.processIdentifier) started, \(Self.running) running")
+        if logged { Log.line("native messaging: helper \(process.processIdentifier) started, start \(start) of this launch, \(Self.running) running") }
         return true
     }
 
@@ -215,6 +220,6 @@ private final class Link: @unchecked Sendable {
         guard running else { return }
         try? input.fileHandleForWriting.close()
         if process.isRunning { process.terminate() }
-        Log.line("native messaging: helper \(process.processIdentifier) ended, since \(why), \(Self.running) running")
+        if logged { Log.line("native messaging: helper \(process.processIdentifier) ended, since \(why), \(Self.running) running") }
     }
 }

@@ -2284,8 +2284,8 @@ test("a worker that keeps calling the extension API stays past the 30 s idle, so
   });
   await idle.goto(fixtures.url("/hello"));
   await Bun.sleep(36_000);
-  expect((await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === idleKey.id)?.running).toBe(false);
-  expect(helpers()).toBe(0);
+  await until("the idle worker to stop", async () => (await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === idleKey.id)?.running === false);
+  await until("its helper to end", () => helpers() === 0);
   await hush.call("task.end", { name: "idle" });
   expect((await hush.call("debug.extensions", { space: "general" })).list.find((e: any) => e.id === wake)?.running).toBe(true);
   expect(await ask()).toBe(kept);

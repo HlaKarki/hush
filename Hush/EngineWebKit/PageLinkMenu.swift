@@ -125,13 +125,16 @@ extension HushPage {
         }
     }
 
+    // NSPasteboard.withUniqueName() is named after the clock tick alone, so two apps that ask at once share one and clear each other's.
+    private static func ownPasteboard() -> NSPasteboard { NSPasteboard(name: .init("dev.hla.hush.selection.\(UUID().uuidString)")) }
+
     // WebKit writes the selection's text only for the legacy string type, so the item reads it through a pasteboard of its own.
     private func selection() -> String? {
         guard let web, web.responds(to: #selector(NSServicesMenuRequestor.writeSelection(to:types:))) else {
             Log.line("webkit: writeSelectionToPasteboard:types: is missing, so the page menu has no search")
             return nil
         }
-        let board = NSPasteboard.withUniqueName()
+        let board = Self.ownPasteboard()
         defer { board.releaseGlobally() }
         let legacy = NSPasteboard.PasteboardType("NSStringPboardType")
         guard (web as AnyObject).writeSelection?(to: board, types: [legacy]) == true else { return nil }
@@ -141,7 +144,7 @@ extension HushPage {
     // WebKit writes a selection as text, RTF or a web archive and never as HTML, so the print takes the archive, which keeps the selection's markup and images.
     func selectionArchive() -> Data? {
         guard let web, web.responds(to: #selector(NSServicesMenuRequestor.writeSelection(to:types:))) else { return nil }
-        let board = NSPasteboard.withUniqueName()
+        let board = Self.ownPasteboard()
         defer { board.releaseGlobally() }
         let archive = NSPasteboard.PasteboardType("com.apple.webarchive")
         guard (web as AnyObject).writeSelection?(to: board, types: [archive]) == true else { return nil }

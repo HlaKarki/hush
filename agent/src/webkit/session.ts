@@ -23,6 +23,7 @@ type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; sna
 type Held = { dialog: WkDialog; kind: string; message: string };
 type Outcome = { value?: unknown; failure?: unknown };
 type Script = { from: number; refused?: ControlError };
+type HandBack = { page?: string };
 type Paused = { run: Promise<Outcome>; script: Script; code: string; from: string | null; started: number; claimed: boolean };
 
 // The user has the page or closed the task, so Hush refuses the rest of a script too.
@@ -49,6 +50,7 @@ export class WebKitSession implements Wire {
   private readonly scripts = new AsyncLocalStorage<Script>();
   // A script that was running when the user had the page stops too, even when another call heard of the hand back.
   private handBacks = 0;
+  private owed: HandBack | undefined;
   // The page the last result showed, so a hand back can say it is gone.
   private seen: Entry | undefined;
   private dialogWaiters = new Set<(entry: Entry) => void>();
@@ -453,10 +455,32 @@ export class WebKitSession implements Wire {
     if (back) throw await this.handedBack(back.page, planned, "the user had this page and handed it back, so nothing ran");
   }
 
-  private async waitForHandBack(call: Call): Promise<{ page?: string } | undefined> {
+  private async waitForHandBack(call: Call): Promise<HandBack | undefined> {
+    // Hush tells of a hand back once, so a call that can't pass it on must not ask.
+    if (call.cancelled) throw new Cancelled();
     const id = randomUUID();
-    const reply = await call.wait(this.control.call("task.act", withRun({ name: this.name, wait: true, call: id }), 0), () => this.unwait(id));
-    return reply?.handed_back ? reply : undefined;
+    const asked: Promise<HandBack | undefined> = this.control.call("task.act", withRun({ name: this.name, wait: true, call: id }), 0)
+      .then(reply => (reply?.handed_back ? reply : undefined));
+    let back: HandBack | undefined;
+    try {
+      back = await call.wait(asked, () => this.unwait(id));
+    } catch (error) {
+      if (error instanceof Cancelled) asked.then(late => late && this.keep(late), () => {});
+      throw error;
+    }
+    if (call.cancelled) {
+      if (back) this.keep(back);
+      throw new Cancelled();
+    }
+    back ??= this.owed;
+    this.owed = undefined;
+    return back;
+  }
+
+  private keep(back: HandBack) {
+    this.owed = back;
+    // Hush has nothing left to refuse a running script with, so this stops it.
+    this.handBacks++;
   }
 
   // An older Hush has no task.unwait and never waits, so a refusal here means nothing.

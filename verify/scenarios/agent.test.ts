@@ -1238,6 +1238,36 @@ test("a cancelled call stops waiting, sends no response, and its handoff stays o
     expect(agent.answered.has(run.id)).toBe(false);
     expect(onTask(await hush.state(), "quit").pages[0].title).toBe("Compose");
 
+    const mark = "await page.evaluate(() => { document.title = 'ran' })";
+    const read = "return await page.title()";
+    // A stopped Hush holds its answer until the call is cancelled, so the hand back arrives for nobody.
+    process.kill(hush.pid, "SIGSTOP");
+    try {
+      const lost = agent.begin("execute", { task: "quit", code: mark });
+      lost.reply.catch(() => {});
+      await Bun.sleep(500);
+      agent.notify("notifications/cancelled", { requestId: lost.id });
+      await Bun.sleep(500);
+    } finally {
+      process.kill(hush.pid, "SIGCONT");
+    }
+    expect((await agent.tool("execute", { task: "quit", code: mark })).text).toStartWith(`${handedBack}, so nothing ran\n`);
+    expect((await agent.tool("execute", { task: "quit", code: read })).text).toStartWith("value: Compose\n");
+
+    // A cancelled script that runs on must not ask for the hand back, since nothing would read the answer.
+    const asleep = agent.begin("execute", { task: "quit", code: `await page.evaluate(() => { document.title = 'asleep' });
+await new Promise(r => setTimeout(r, 5000));
+${mark}` });
+    asleep.reply.catch(() => {});
+    await hush.waitFor("the script asleep", s => onTask(s, "quit").pages[0].title === "asleep");
+    const woken = Bun.sleep(5500);
+    agent.notify("notifications/cancelled", { requestId: asleep.id });
+    await take("quit");
+    await press("quit");
+    await woken;
+    expect((await agent.tool("execute", { task: "quit", code: mark })).text).toStartWith(handedBack);
+    expect((await agent.tool("execute", { task: "quit", code: read })).text).toStartWith("value: asleep\n");
+
     const handoff = agent.begin("handoff", { task: "quit", message: "Sign in to the portal." });
     handoff.reply.catch(() => {});
     await hush.waitFor("the handoff", s => onTask(s, "quit").reason === "handoff");

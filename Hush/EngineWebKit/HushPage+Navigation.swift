@@ -100,7 +100,6 @@ extension HushPage: WKNavigationDelegate {
         unreached = nil
         leaveGranted = false
         crash = nil
-        refused = [:]
         if let warning, Self.unreachable(webView) != warning.url { self.warning = nil }
         if let failure, Self.unreachable(webView) != failure { self.failure = nil }
         if originAfterCommit {
@@ -290,7 +289,7 @@ extension HushPage: WKNavigationDelegate {
         guard CertWarning.isCertificate(error), let web, let failed = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
               let host = failed.host() else { return false }
         guard WebKitSPI.loadAlternateHTML.present else { return false }
-        var print = CertTrust.site(of: failed).flatMap { refused[$0] }
+        var print: Data?
         if let peer = error.userInfo[NSURLErrorFailingURLPeerTrustErrorKey], CFGetTypeID(peer as CFTypeRef) == SecTrustGetTypeID(),
            let leaf = CertTrust.leaf(of: peer as! SecTrust) {
             print = CertTrust.print(of: leaf)
@@ -380,11 +379,8 @@ extension HushPage: WKNavigationDelegate {
                  completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
         if space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust {
-            let site = CertTrust.site(space.host, space.port)
-            if profile.certs.accepts(trust, at: site) { return completionHandler(.useCredential, URLCredential(trust: trust)) }
-            // The Mac's own check decides, and a load it fails names its certificate here for the warning's Proceed.
-            refused[site] = CertTrust.leaf(of: trust).map(CertTrust.print)
-            return completionHandler(.performDefaultHandling, nil)
+            let accepted = profile.certs.accepts(trust, at: CertTrust.site(space.host, space.port))
+            return accepted ? completionHandler(.useCredential, URLCredential(trust: trust)) : completionHandler(.performDefaultHandling, nil)
         }
         let asks = [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM]
         guard asks.contains(space.authenticationMethod) else { return completionHandler(.performDefaultHandling, nil) }

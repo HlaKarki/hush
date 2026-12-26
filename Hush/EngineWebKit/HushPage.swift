@@ -70,7 +70,6 @@ final class HushPage: NSObject {
     var failure: URL?
     // WebKit commits nothing for a load it can't show in a view that has no page yet, so the page keeps that address as Chromium's error page does.
     var unreached: URL?
-    var refused: [String: Data] = [:]
     private var watchers: [NSKeyValueObservation] = []
     // A hidden tab has no presenter, so its sign-ins wait and show one at a time once the tab does.
     weak var dialogs: PageDialogPresenter? {

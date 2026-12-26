@@ -75,8 +75,10 @@ final class PageWebView: WKWebView, HoldsOffFocus {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     // The web process takes the script before the clear that WebKit's resign sends, so the script still reads the selection.
+    // An agent's keys type nothing in a page with no selection, so a page Claude drives skips that clear.
     override func resignFirstResponder() -> Bool {
         FindMark.keep(self)
+        WebKitSPI.keepSelection(in: self, owner?.agentRig != nil)
         return super.resignFirstResponder()
     }
 

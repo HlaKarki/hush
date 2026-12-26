@@ -2,6 +2,13 @@
 
 Notable changes to Hush, newest first. Hush has no version numbers yet, so each entry carries the date it reached `main`.
 
+## 2026-12-26
+
+### Fixed
+
+- Claude typing in its page no longer moves your keyboard there, so what you type in the Ask panel beside it stays in the panel.
+- Claude no longer loses its place in a field when you click away from the page or its page comes into view.
+
 ## 2026-12-15
 
 ### Added

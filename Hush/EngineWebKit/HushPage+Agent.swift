@@ -826,9 +826,9 @@ extension HushPage: AgentDriven {
     }
 
     // WebKit sends a key to the focused frame of the view that holds the window's focus, so the view takes it first.
-    // A lent tab sits in the user's window, where taking the focus would pull it out of the field the user types in.
+    // A lent tab and a shown task page sit in the user's window, where taking the focus would pull it out of the field the user types in.
     private func focusView() {
-        guard agentRig?.lent != true, let web, let window = web.window, window.firstResponder !== web else { return }
+        guard let web, let window = web.window as? AgentPanel, window.firstResponder !== web else { return }
         window.makeFirstResponder(web)
     }
 

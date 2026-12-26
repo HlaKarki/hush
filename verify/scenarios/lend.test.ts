@@ -223,18 +223,22 @@ test("Allow Claude to Act lets execute click, and Claude's right click and typin
   expect(hush.log()).not.toContain("held back the page menu");
   expect(lendTab(own).title).toBe("clicks:1");
 
-  // The user types in the address field while Claude focuses, types and fills in the shown page.
+  // The user leaves the page for the address field while Claude is halfway through a field, and Claude types on, focuses and fills there.
+  const begun = await mcp.tool("execute", { task: "lent-1", code: `await page.evaluate(() => {
+      const i = document.createElement("input"); i.id = "in"; i.style.cssText = "position:fixed;right:0;top:0;width:200px"; document.body.append(i);
+      window.keys = []; i.addEventListener("keydown", e => keys.push(e.key)); });
+    await page.click("#in"); await page.keyboard.press("w"); return await page.evaluate(() => [document.querySelector("#in").value, document.hasFocus()].join(" "))` });
+  expect(begun.text).toStartWith("value: w true\n");
   await hush.key("l", "cmd");
   await hush.waitFor("the address field", s => s.responder.inAddress);
-  const typed = await mcp.tool("execute", { task: "lent-1", code: `await page.evaluate(() => {
-      const i = document.createElement("input"); i.id = "in"; i.style.cssText = "position:fixed;right:0;top:0;width:200px"; document.body.append(i);
-      window.keys = []; i.addEventListener("keydown", e => keys.push(e.key)); i.focus(); });
-    await page.keyboard.press("x"); await page.keyboard.insertText("yz"); await page.keyboard.press("Backspace");
+  const typed = await mcp.tool("execute", { task: "lent-1", code: `await page.keyboard.press("x"); await page.keyboard.insertText("yz"); await page.keyboard.press("Backspace");
     const pressed = await page.evaluate(() => document.querySelector("#in").value + " " + keys.join(","));
+    await page.evaluate(() => { document.querySelector("#in").blur(); document.querySelector("#in").focus(); }); await page.keyboard.press("v");
+    const focused = await page.inputValue("#in");
     await page.fill("#in", "typed by claude");
-    return [pressed, await page.inputValue("#in"), await page.evaluate(() => document.hasFocus())].join(" | ")` });
+    return [pressed, focused, await page.inputValue("#in"), await page.evaluate(() => document.hasFocus())].join(" | ")` });
   // A page in the user's unfocused window reads no focus.
-  expect(typed.text).toStartWith(`value: xy x,Backspace | typed by claude | false\n`);
+  expect(typed.text).toStartWith(`value: wxy w,x,Backspace | wxyv | typed by claude | false\n`);
   const after = await hush.state();
   expect(after.responder.inAddress).toBe(true);
   expect(after.addressSelection).not.toBeNull();

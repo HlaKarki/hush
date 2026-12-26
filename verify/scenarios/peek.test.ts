@@ -226,6 +226,8 @@ test("a task's last page closing leaves the card and restores the user's tab", a
 });
 
 test("Pause in the strip isn't a touch, a keystroke in the page is, and after Hand back the task sleeps", async () => {
+  // A busy Mac can spend the task's whole idle time on the tests above, so it starts again here if it fell asleep.
+  expect((await mcp.tool("task_start", { name: "peek", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
   await peek();
   const bar = task(await hush.state()).card.bar;
   await panel().click(...center(bar.buttonFrame));
@@ -311,6 +313,34 @@ test("Claude's page is a place like a tab: Copy URL, the address and its row's m
   await hush.flags();
   await hush.waitFor("the tab once more", s => shownTask(s)?.shownInCard === false);
   expect((await mcp.tool("task_end", { task: "switch-tab" })).text).toBe("ended switch-tab");
+});
+
+test("Claude types in its page while the user types in the panel beside it, and each keeps their own words", async () => {
+  const name = "switch-typing";
+  const typing = (s: any) => s.tasks.find((t: any) => t.name === name);
+  const run = async (code: string) => (await mcp.tool("execute", { task: name, code })).text.split("\n")[0];
+  expect((await mcp.tool("task_start", { name, space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  // Claude is halfway through a rich text box when its page moves into the card, so its next keys must still land at the caret.
+  expect(await run(`await page.goto(${JSON.stringify(fixtures.url("/paste"))}); await page.click("#box");
+    await page.keyboard.insertText("hidden."); await page.keyboard.press("ArrowLeft"); return await page.innerText("#box")`)).toBe("value: hidden.");
+  await hush.panel(name).open();
+  const shown = await hush.waitFor("the panel beside Claude's page", s => s.answerCard.open && s.answerCard.field);
+  await hush.click(...center(shown.answerCard.field));
+  await hush.type("my own ");
+  await hush.waitFor("the user's first words", s => s.answerCard.text === "my own " && s.answerCard.inField);
+
+  expect(await run(`await page.keyboard.insertText(", shown"); await page.keyboard.press("!"); return await page.innerText("#box")`)).toBe("value: hidden, shown!.");
+  expect(await run(`await page.goto(${JSON.stringify(fixtures.url("/compose"))}); await page.fill("textarea", "typed by claude");
+    return await page.inputValue("textarea")`)).toBe("value: typed by claude");
+  await hush.type("words");
+  const after = await hush.waitFor("the user's last words", s => s.answerCard.text === "my own words");
+  expect([after.answerCard.inField, after.responder.inPage, typing(after).state]).toEqual([true, false, "running"]);
+  expect(await run(`return await page.inputValue("textarea")`)).toBe("value: typed by claude");
+
+  await hush.key("a", "cmd");
+  await hush.key("delete");
+  await hush.flags();
+  expect((await mcp.tool("task_end", { task: name })).text).toBe(`ended ${name}`);
 });
 
 // WebKit has no browser session, but each page Hush makes takes the next number, so a marker page before and after shows any made between.

@@ -197,13 +197,6 @@ final class SiteNoteCenter: NSObject {
     private var held: [String: SiteNote] = [:]
     private var watched: [NSValue: Watched] = [:]
 
-    // Reading the page ref through KVC hung WebKit's main thread in a probe, so it goes through the method itself.
-    private static func ref(of view: WKWebView) -> OpaquePointer? {
-        typealias Read = @convention(c) (AnyObject, Selector) -> OpaquePointer?
-        let spi = WebKitSPI.pageRefForTransition
-        return spi.imp(view, as: Read.self)?(view, spi.selector)
-    }
-
     private static func key(_ ref: OpaquePointer) -> NSValue { NSValue(pointer: UnsafeRawPointer(ref)) }
 
     fileprivate func manager(of ref: OpaquePointer) -> OpaquePointer? {
@@ -218,7 +211,7 @@ final class SiteNoteCenter: NSObject {
 
     // WebKit names a notification's page only by its C ref, so each view a page builds is remembered by that ref.
     func watch(_ view: WKWebView, page: HushPage) {
-        guard let api = NoteAPI.loaded, let ref = Self.ref(of: view), let context = api.pageContext(ref), let made = api.manager(context) else { return }
+        guard let api = NoteAPI.loaded, let ref = WebKitSPI.pageRef(of: view), let context = api.pageContext(ref), let made = api.manager(context) else { return }
         let others = Set(live().compactMap { manager(of: $0.ref) })
         watched[Self.key(ref)] = Watched(view, page)
         guard !others.contains(made) else { return }
@@ -257,7 +250,7 @@ final class SiteNoteCenter: NSObject {
 
     // A gone page's banner stays up, so answering it reaches no manager and only shows a tab still on that page.
     func unwatch(_ view: WKWebView) {
-        guard let ref = Self.ref(of: view) else { return }
+        guard let ref = WebKitSPI.pageRef(of: view) else { return }
         watched[Self.key(ref)] = nil
     }
 

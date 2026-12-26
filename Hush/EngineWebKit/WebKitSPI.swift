@@ -94,7 +94,8 @@ enum WebKitSPI {
     static let textFragmentDirective = SPI("_textFragmentDirectiveFromSelectionWithCompletionHandler:", on: WKWebView.self,
                                            loses: "the link menu's Copy Link to Highlight copies nothing")
     static let printOperationForFrame = SPI("_printOperationWithPrintInfo:forFrame:", on: WKWebView.self, loses: "a frame's window.print() prints the whole page")
-    static let pageRefForTransition = SPI("_pageRefForTransitionToWKWebView", on: WKWebView.self, loses: "a page's notifications can't be matched to it")
+    private static let pageRefForTransition = SPI("_pageRefForTransitionToWKWebView", on: WKWebView.self,
+                                                  loses: "a page's notifications can't be matched to it, and an agent's page loses its caret with the focus")
     static let doAfterMouseEvents = SPI("_doAfterProcessingAllPendingMouseEvents:", on: WKWebView.self, loses: "a press's claim on a menu lasts until the next input")
 
     static let setOcclusionDetection = SPI("_setWindowOcclusionDetectionEnabled:", on: WKWebView.self,
@@ -126,6 +127,24 @@ enum WebKitSPI {
         } ?? false
         return check(declared, "WKUIDelegatePrivate's context menu ask", "an agent can't right click")
     }()
+
+    // Reading the page ref through KVC hung WebKit's main thread in a probe, so it goes through the method itself.
+    static func pageRef(of web: WKWebView) -> OpaquePointer? {
+        pageRefForTransition.imp(web, as: (@convention(c) (AnyObject, Selector) -> OpaquePointer?).self)?(web, pageRefForTransition.selector)
+    }
+
+    private static let setKeepsInactiveSelection: (@convention(c) (OpaquePointer, Bool) -> Void)? = {
+        let name = "WKPageSetMaintainsInactiveSelection"
+        let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)
+        _ = check(found != nil, name, "an agent's keys type nothing once its page loses the focus")
+        return found.map { unsafeBitCast($0, to: (@convention(c) (OpaquePointer, Bool) -> Void).self) }
+    }()
+
+    // WebKit turns this off again on its own, so the view sets it each time it gives up the focus.
+    static func keepSelection(in web: WKWebView, _ keep: Bool) {
+        guard let page = pageRef(of: web) else { return }
+        setKeepsInactiveSelection?(page, keep)
+    }
 
     // The page's menu ask comes back before WebKit hears the press's mouse up handled, so that moment ends the press's claim.
     static func afterMouseEvents(_ web: WKWebView, _ action: @escaping () -> Void) {

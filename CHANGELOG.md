@@ -44,6 +44,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - A page that opens its print sheet by itself no longer takes the keyboard from the address field while you type there.
 - When a chat wants your OK in one of your tabs, its pill moves out of the way of the button it asks you to press.
 - A running chat's Show page link goes as soon as Claude's page is in front, and comes back as soon as you leave it.
+- A tab you open, or lend to Claude, just as Hush puts it to sleep no longer goes blank.
 
 ## 2026-12-15
 

@@ -125,11 +125,8 @@ final class TabSleep {
     // A discard after the commit loses the page's typed text until its next state sync, so a page that committed stays awake.
     private func sleepNow(_ page: HushPage) {
         guard !stopped, !shownPages.contains(ObjectIdentifier(page)), !page.asleep, !page.committed else { return }
-        page.discard { [weak self, weak page] slept in
-            guard let self, let page else { return }
-            // The user can show the tab while its discard is on the way, so a page that slept under them wakes at once.
-            if slept, shownPages.contains(ObjectIdentifier(page)) { return page.wake() }
-            if slept, page.committed { Log.line("a restored tab slept after its load committed, so text typed into it may be gone") }
+        page.discard { [weak page] slept in
+            if slept, page?.committed == true { Log.line("a restored tab slept after its load committed, so text typed into it may be gone") }
         }
     }
 

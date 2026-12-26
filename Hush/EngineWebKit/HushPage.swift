@@ -687,6 +687,7 @@ final class HushPage: NSObject {
     var isHung: Bool { hung }
     var onCrash: ((PageCrash) -> Void)?
     private(set) var asleep = false
+    private var wakes = 0
     var commits = 0
     // The address before a same-document step, so a pop that only moved the # tells itself apart.
     var documentURL: URL?
@@ -712,7 +713,7 @@ final class HushPage: NSObject {
     // A page with text typed into a field stays awake, the way Chromium refuses to discard one with form edits.
     // A page an agent drives stays awake too, the way Chromium refuses a discard while a CDP client is attached.
     func discard(done: @escaping (_ slept: Bool) -> Void) {
-        guard !closing, !asleep, openDialog == nil, agentRig == nil, !media.keepsAwake, webDialog == nil, !inspectorShows else { return done(false) }
+        guard canSleep else { return done(false) }
         guard let web else {
             buildSoon?.cancel()
             buildSoon = nil
@@ -720,13 +721,15 @@ final class HushPage: NSObject {
             onChange?(self)
             return done(true)
         }
+        // A busy page can take seconds to answer, so every step checks that nobody opened its tab in between.
+        let before = wakes
         Task { [weak self] in
             let edits = await self?.forms.edited(in: web)
-            guard let self, self.web === web, !closing, !asleep, openDialog == nil, agentRig == nil, edits == false else { return done(false) }
+            guard let self, self.web === web, wakes == before, canSleep, edits == false else { return done(false) }
             await forms.read(from: web, within: 1)
-            guard self.web === web, !closing, !asleep, openDialog == nil, agentRig == nil, webDialog == nil else { return done(false) }
+            guard self.web === web, wakes == before, canSleep else { return done(false) }
             let storage = await keptStorage(of: web)
-            guard self.web === web, !closing, !asleep, openDialog == nil, agentRig == nil, webDialog == nil else { return done(false) }
+            guard self.web === web, wakes == before, canSleep else { return done(false) }
             held = savedState
             if !Self.sleepKeepsState { held?.data = nil }
             heldStorage = storage
@@ -736,6 +739,10 @@ final class HushPage: NSObject {
             onChange?(self)
             done(true)
         }
+    }
+
+    private var canSleep: Bool {
+        !closing && !asleep && !lent && openDialog == nil && agentRig == nil && !media.keepsAwake && webDialog == nil && !inspectorShows
     }
 
     // A view whose restore is still on its way holds none of the page's storage yet, so the blob it waits on is the one to keep.
@@ -759,6 +766,7 @@ final class HushPage: NSObject {
     }
 
     func wake() {
+        wakes += 1
         if web == nil, !closing { return rebuild() }
         if crash != nil { reload() }
     }

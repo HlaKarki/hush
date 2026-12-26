@@ -86,6 +86,37 @@ test("a hidden tab sleeps, the shown one stays awake, and a click wakes it with 
   expect(open(copy).find(t => t.id === source).life).toBe("discarded");
 });
 
+// Hush asks a page what it holds before the page sleeps, and a page stuck in a request answers late, so its tab can be taken in between.
+for (const [who, take] of [
+  ["the user opens", async (at: [number, number], id: string) => {
+    await hush.click(...at);
+    await hush.waitFor("the tab open", s => s.tabs.general.active === id);
+  }],
+  ["the user lends to Claude", (at: [number, number]) => hush.menu(...at, "Lend to Claude")],
+] as const) {
+  test(`a tab ${who} while it falls asleep stays awake`, async () => {
+    const url = fixtures.url(`/second?${encodeURIComponent(who)}`);
+    await hush.newTab(fixtures.url("/third"));
+    const over = (await hush.waitFor("the other tab", s => s.page?.title === "Third" && !s.page.loading)).tabs.general.active;
+    await hush.newTab(url);
+    const id = (await hush.waitFor("the tab", s => s.page?.url === url && !s.page.loading)).tabs.general.active;
+    const page = await hush.waitForPage("its page", p => p.url() === url);
+    const asked = fixtures.held();
+    await page.evaluate(() => { setTimeout(() => { const ask = new XMLHttpRequest(); ask.open("GET", "/held", false); ask.send(); }, 0); });
+    await hush.waitFor("the page stuck in its request", () => fixtures.held() > asked);
+    await hush.click(...center(row(await hush.state(), over).frame));
+    const hidden = await hush.waitFor("the other tab over it", s => s.tabs.general.active === over);
+    await hush.call("debug.hiddenFor", { tab: id, seconds: 60 });
+    const at = center(row(hidden, id).frame);
+    await take(at, id);
+    fixtures.release();
+    await Bun.sleep(700);
+    const after = await hush.state();
+    if (after.lends.length) await hush.menu(...at, "Stop Lending");
+    expect(open(after).find(t => t.id === id).life).toBe("alive");
+  });
+}
+
 // Only a hidden tab sleeps, so a second tab covers the session tab before its sleep.
 async function sessionAsleep(name: string) {
   const url = fixtures.url(`/session?${name}`);

@@ -936,7 +936,7 @@ test("a .crx installs under the id of its key with its icon in the row, and the 
   id = key.id;
   const shown = await hush.waitFor("the icon", s => action(s)?.shown);
   expect(action(shown)).toMatchObject({ name: "Hush Verify Action", pinned: 0, enabled: true, icon: true });
-  expect(copies()).toEqual([`${id}/1.0`]);
+  await copiesAre([`${id}/1.0`]);
   const held = join(holders().find(dir => existsSync(join(dir, id)))!, id, "1.0");
   expect(readdirSync(held).sort()).toEqual(readdirSync(folder).sort());
   // The popup's page comes out of Hush's copy, under the id the key gives.
@@ -1461,6 +1461,8 @@ test("Check Now takes a version that asks for nothing new in every Space with it
   const done = await hush.waitFor("the update's toast", s => s.toast.shown && s.toast.text === "Updated Hush Updated to 1.1");
   expect(done.toast.icon).toBe("checkmark.circle");
   expect(done.permission).toBeNull();
+  // Hush deletes an old version's folder in the background, so it can still be there after the toast.
+  await until("the old version gone", () => versionsOf(upd).join() === "1.1,1.1,1.1,1.1").catch(() => {});
   expect(versionsOf(upd)).toEqual(["1.1", "1.1", "1.1", "1.1"]);
   expect(readFileSync(keptFile(upd)).equals(readFileSync(v11))).toBe(true);
   expect(storeAsks).toHaveLength(fetched + 1);

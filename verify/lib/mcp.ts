@@ -11,6 +11,10 @@ export class Mcp {
   private nextId = 1;
   private waiting = new Map<number, (message: any) => void>();
   private errors = "";
+  // What hush-agent sends without being asked, like the progress of a waiting call.
+  readonly notifications: { method: string; params: any }[] = [];
+  // Every request that got any response, errors too.
+  readonly answered = new Set<number>();
 
   private constructor(private readonly proc: Subprocess<"pipe", "pipe", "pipe">) {}
 
@@ -58,7 +62,21 @@ export class Mcp {
   }
 
   async tool(name: string, args: object = {}): Promise<ToolReply> {
-    const result = await this.request("tools/call", { name, arguments: args });
+    return this.begin(name, args).reply;
+  }
+
+  // A tool call with its request id, so a test can cancel it.
+  begin(name: string, args: object = {}, meta?: object): { id: number; reply: Promise<ToolReply> } {
+    const id = this.nextId;
+    return { id, reply: this.request("tools/call", { name, arguments: args, ...(meta ? { _meta: meta } : {}) }).then(Mcp.shape) };
+  }
+
+  notify(method: string, params: object = {}) {
+    this.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+    this.proc.stdin.flush();
+  }
+
+  private static shape(result: any): ToolReply {
     return {
       text: result.content.filter((c: any) => c.type === "text").map((c: any) => c.text).join("\n"),
       isError: result.isError === true,
@@ -83,6 +101,8 @@ export class Mcp {
       while ((newline = this.buffer.indexOf("\n")) >= 0) {
         const message = JSON.parse(this.buffer.slice(0, newline));
         this.buffer = this.buffer.slice(newline + 1);
+        if (message.id === undefined) this.notifications.push(message);
+        else this.answered.add(message.id);
         this.waiting.get(message.id)?.(message);
         this.waiting.delete(message.id);
       }

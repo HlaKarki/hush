@@ -42,11 +42,11 @@ async function peek() {
 }
 
 // The agent's idle clock runs on while the user holds a task, so a task could sleep the moment the user lets go. A call just
-// before Hand back restarts the clock, so the task stays awake for the next step. Hush refuses it while the user holds it.
+// before Hand back restarts the clock, so the task stays awake for the next step. A snapshot only reads, so it answers while held.
 async function handBack() {
   const s = await hush.state();
   expect(task(s).card.bar.button).toBe("Hand back");
-  await mcp.tool("execute", { task: "peek", code: "return 1" });
+  await mcp.tool("snapshot", { task: "peek" });
   await panel().click(...center(task(s).card.bar.buttonFrame));
   await hush.waitFor("the task running", s => task(s)?.state === "running");
   const bar = task(await hush.state()).card.bar;
@@ -182,25 +182,26 @@ test("Take over gives the user the page, the agent is refused until Hand back, a
   await hush.click(...spot);
   await hush.key("a");
 
-  const refused = await mcp.tool("execute", { task: "peek", code: "await page.evaluate(() => { document.title = 'ran' })" });
-  expect(refused.isError).toBe(true);
-  expect(refused.text).toStartWith("paused: the user took over task peek in Hush, so nothing ran.");
-  expect(refused.text).toContain("the user took over the task in Hush, so execute, dialog and task_end refuse");
+  // An older agent asks with no wait and is refused at once. A current one waits, which S21 checks.
+  await expect(hush.call("task.act", { name: "peek" })).rejects.toMatchObject({ code: "paused",
+    reason: expect.stringContaining("the user took over task peek in Hush, so nothing ran.") });
   const end = await mcp.tool("task_end", { task: "peek" });
   expect(end.isError).toBe(true);
   expect(end.text).toStartWith("paused:");
+  expect(end.text).toContain("the user took over the task in Hush, so execute and dialog wait until the user hands it back, and task_end refuses");
   expect((await mcp.tool("task_list", {})).text).toStartWith("peek (general) paused, held here");
 
   await Bun.sleep(twoIntervals);
   expect(task(await hush.state()).pages[0].title).toBe("Form");
 
-  // Hush refused both calls above and the one before Hand back, so none of them is work and the row doesn't spin.
+  // Nothing above was a step the agent got to take, so the row doesn't spin.
   expect((await handBack()).sidebar.claude.rows).toMatchObject([{ task: "peek", working: false, spins: false }]);
   // The page goes back into the task's own window, where the agent's next read keeps it drawing.
   await hush.waitFor("the page back in its window", s => task(s).pages.every((p: any) => p.host === "task"));
-  const after = await mcp.tool("execute", { task: "peek", code: "return 7" });
-  expect(after.text).toStartWith("value: 7");
-  expect(after.text).toContain("the user handed the task back");
+  const heard = await mcp.tool("execute", { task: "peek", code: "return 7" });
+  expect(heard.text).toStartWith("handed_back: ");
+  expect(heard.text).toContain("the user handed the task back");
+  expect((await mcp.tool("execute", { task: "peek", code: "return 7" })).text).toStartWith("value: 7");
   expect(logged().map(e => e.event).filter(e => e === "paused" || e === "resumed")).toEqual(["paused", "resumed"]);
   // The page heard the click and the key the user made while they had it, and nothing from before.
   // WebKit queues a mouse up behind its mouse down but sends a key at once, so the key can come before the click.
@@ -237,6 +238,7 @@ test("on Claude's page, Cmd+Shift+L takes over and hands back, Cmd+F is off, the
   await hush.key("escape");
   await peek();
   await handBack();
+  expect((await mcp.tool("execute", { task: "peek", code: "return 1" })).text).toStartWith("handed_back: ");
 });
 
 test("a task with two pages gets a page picker in the strip, and picking a page shows it without taking the task over", async () => {

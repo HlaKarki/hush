@@ -10,7 +10,7 @@
 // drive works in the tab the user lent the chat, by the lend's name in the prompt, and holds for a go file between steps so
 // the test reads each state: it adds milk, asks the user's OK on Send, then tries one more act and answers with what Hush
 // said. drive stay adds milk and waits for Stop. drive twice asks the user's OK, writes the answer to reject.json, asks again
-// after a go file and waits for Stop. drive frame asks the user's OK on the Pay button inside the page's frame and answers once the user clicks it.
+// after a go file and waits for Stop. drive late lets the OK's wait run out and asks again after a go file. drive frame asks the user's OK on the Pay button inside the page's frame and answers once the user clicks it.
 // read reads each tab the user added to the chat, by the lends the prompt lists, one per go file, writes what it read to
 // read.json, then tries to act in the first and answers after one more go file.
 // With --include-partial-messages, the text streams first, and say holds at each ⏸ (U+23F8) until the test writes a go
@@ -198,6 +198,15 @@ async function drive(how?: string) {
                                         code: `await ref("${refOf(page, 'textbox "Item"')}").fill("milk"); await ref("${refOf(page, 'button "Add"')}").click()` });
   put("added.json", JSON.stringify(added));
   if (how === "stay") return void setInterval(() => {}, 1 << 30);
+  if (how === "late") {
+    const ask = { task: lend, summary: "Send the list", ref: refOf(await call("snapshot", { task: lend, full: true }), 'button "Send"'), wait_s: 1 };
+    put("pending.json", JSON.stringify(await call("approve", ask)));
+    await go();
+    put("approve.json", JSON.stringify(await call("approve", ask)));
+    emit({ type: "result", subtype: "success", is_error: false, result: await say("Sent"), total_cost_usd: 0.01, duration_ms: 1200 });
+    agent.stdin.end();
+    return void await agent.exited;
+  }
   if (how !== "twice") await go();
   const ask = { task: lend, summary: "Send the list", ref: refOf(await call("snapshot", { task: lend, full: true }), 'button "Send"'), wait_s: 60 };
   if (how === "twice") {

@@ -79,9 +79,9 @@ final class SidebarModelBuilder {
     func claudeRows() -> [SidebarClaudeRow] {
         if host.isPrivate { return [] }
         // A chat shows its own work in its panel, so only a task from an agent outside Hush gets a row while it just runs.
-        return host.agents.live.values.filter { $0.ask != nil || host.claudeTask == $0.record.name || $0.run.flatMap(host.runs.run) == nil }
+        return host.agents.live.values.filter { $0.ask != nil || $0.waiting || host.claudeTask == $0.record.name || $0.run.flatMap(host.runs.run) == nil }
             .sorted { a, b in
-                let left = (a.ask == nil ? 1 : 0, a.record.name), right = (b.ask == nil ? 1 : 0, b.record.name)
+                let left = (a.ask == nil && !a.waiting ? 1 : 0, a.record.name), right = (b.ask == nil && !b.waiting ? 1 : 0, b.record.name)
                 return left < right
             }
             .map(claudeRow)
@@ -109,7 +109,8 @@ final class SidebarModelBuilder {
     func claudeRow(_ task: AgentHost.LiveTask) -> SidebarClaudeRow {
         let title = task.run.flatMap { host.runs.run($0)?.shownTitle } ?? task.record.name
         let working = task.working && task.ask == nil && task.paused == nil
-        return SidebarClaudeRow(task: task.record.name, title: title, needsYou: task.ask != nil, shown: host.claudeTask == task.record.name,
-                                working: working, doing: working ? task.doing : nil, yours: task.paused != nil && task.ask == nil)
+        return SidebarClaudeRow(task: task.record.name, title: title, needsYou: task.ask != nil || task.waiting, waiting: task.waiting,
+                                shown: host.claudeTask == task.record.name, working: working, doing: working ? task.doing : nil,
+                                yours: task.paused != nil && task.ask == nil)
     }
 }

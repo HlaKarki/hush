@@ -9,6 +9,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - Claude's page ignores your clicks and keys while Claude has it, so a stray click no longer stops Claude. The strip above it says so and lights Take over, which gives you the page. Scrolling and Copy Link still work.
 - Take over and Hand back are one button, and ⌘⇧L does the same from the keyboard. Pause is gone, since Take over does what it did.
 - The strip and the row say who has the page: "You have this page", with Yours on the row.
+- Hand back wakes Claude, so it carries on without you telling it in the terminal. While Claude waits for the page, the page and its row show an orange dot.
 
 ### Fixed
 
@@ -16,6 +17,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - Claude no longer loses its place in a field when you click away from the page or its page comes into view.
 - Claude no longer gives up on a task when its Space takes more than 15 seconds to open on a busy Mac.
 - Claude can empty a field and select all of it with ⌘A. Both failed on every page.
+- Claude no longer asks for your OK or your help a second time when you answered after it stopped waiting.
 - A shortcut Claude presses no longer runs one of your extensions.
 - You can pick a file to upload in a tab you lent to Claude, where the file picker never opened.
 - After you hand a page back, its row shows Claude at work only once Claude acts on it.

@@ -6,6 +6,8 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
     struct Info: Equatable {
         enum Kind: String { case handoff, approval }
         var needsYou = false
+        // A call waits for the page, so Hand back is the button to press.
+        var waiting = false
         // The ask shows here only while no chat in the panel shows the task's run.
         var kind: Kind?
         var message: String?
@@ -117,6 +119,7 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
             pause.title = press
             pause.toolTip = MenuCommands.tip(press, #selector(AppController.toggleLend(_:)))
         }
+        pause.solid = next.waiting ? .systemOrange : nil
         pause.isHidden = next.pause == nil || ask
         if next.held || next.needsYou { endHint() }
         paint()

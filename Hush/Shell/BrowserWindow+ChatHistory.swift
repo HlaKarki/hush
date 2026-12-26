@@ -24,7 +24,7 @@ extension BrowserWindow {
     func historyRows() -> [SidebarAgent] {
         let tasks = agents.live.values.filter { task in task.run.flatMap(runs.run) == nil }.map { task in
             SidebarAgent(name: task.record.name, color: spaceColor(task.record.space), paused: task.paused != nil, ask: task.ask?.kind,
-                         shown: claudeTask == task.record.name, used: task.record.created, working: task.working)
+                         waiting: task.waiting, shown: claudeTask == task.record.name, used: task.record.created, working: task.working)
         }
         return runs.all.map { runAgent($0) } + tasks
     }
@@ -226,7 +226,7 @@ extension BrowserWindow {
         let open = originOpen(run) || page != nil
         let script = run.script.flatMap { id in runs.savedScripts.first { $0.id == id } }
         return SidebarAgent(name: run.name, color: spaceColor(run.space), paused: task?.paused != nil, ask: task?.ask?.kind,
-                            wantsOK: app.waitingAsk?.ask.run == run.name, shown: task.map { claudeTask == $0.record.name } ?? false, used: run.used,
+                            waiting: task?.waiting ?? false, wantsOK: app.waitingAsk?.ask.run == run.name, shown: task.map { claudeTask == $0.record.name } ?? false, used: run.used,
                             run: SidebarRun(title: run.shownTitle, state: run.model.state,
                                             hasTask: task != nil, answer: run.model.answer, canRetry: open && runs.canRetry(run.name),
                                             canReplay: run.script != nil && !run.actedInTab && run.model.state != .running,

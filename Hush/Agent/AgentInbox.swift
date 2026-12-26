@@ -2,13 +2,17 @@ import Foundation
 import HushCore
 
 // What a task or a lent tab keeps for hush-agent between its calls: reports it hasn't read yet, the downloads its
-// calls wait on, and the calls waiting on the user's answer.
+// calls wait on, and the calls waiting on the user.
 @MainActor
 final class AgentInbox {
     private(set) var events: [JSON] = []
     private(set) var downloading: Set<String> = []
     private var askWaiters: [AskWaiter] = []
+    private var handBackWaiters: [AskWaiter] = []
     private var settleWaiters: [SettleWaiter] = []
+    var awaitsHandBack: Bool { !handBackWaiters.isEmpty }
+    // The answer to an ask no call was waiting for. It stays good until its event is read, so the user isn't asked twice.
+    private var missed: (kind: String, text: String, event: JSON, reply: JSON)?
 
     // A page that keeps redirecting would grow this forever while nobody asks, so only the newest stay.
     func report(_ event: JSON) {
@@ -45,9 +49,32 @@ final class AgentInbox {
         return events
     }
 
-    func waitForAnswer(wait: TimeInterval, timeout: ControlFailure) async throws -> JSON {
+    func miss(_ kind: String, _ text: String, event: String, reply: JSON) {
+        let event: JSON = ["type": JSON(event)]
+        report(event)
+        missed = (kind, text, event, reply)
+    }
+
+    func forgetMissed() {
+        missed = nil
+    }
+
+    // The words of an answered ask of this kind that Claude hasn't heard about.
+    func unread(_ kind: String) -> String? {
+        guard let missed, missed.kind == kind, events.contains(missed.event) else { return nil }
+        return missed.text
+    }
+
+    func takeMissed(_ kind: String, _ text: String) -> JSON? {
+        guard unread(kind) == text, let missed, let at = events.lastIndex(of: missed.event) else { return nil }
+        events.remove(at: at)
+        self.missed = nil
+        return missed.reply
+    }
+
+    func waitForAnswer(wait: TimeInterval, timeout: ControlFailure, client: Int, call: String?) async throws -> JSON {
         try await withCheckedThrowingContinuation { continuation in
-            let waiter = AskWaiter(continuation)
+            let waiter = AskWaiter(continuation, client: client, call: call)
             askWaiters.append(waiter)
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
                 MainActor.assumeIsolated {
@@ -58,10 +85,33 @@ final class AgentInbox {
         }
     }
 
+    // No time limit, since the user may hold the page all day.
+    func waitForHandBack(client: Int, call: String?, joined: () -> Void) async throws -> JSON {
+        try await withCheckedThrowingContinuation { continuation in
+            handBackWaiters.append(AskWaiter(continuation, client: client, call: call))
+            joined()
+        }
+    }
+
     // The caller finishes the waiters once it has settled the rest of the task, so the answer comes last.
     func takeWaiters() -> [AskWaiter] {
         defer { askWaiters = [] }
         return askWaiters
+    }
+
+    func takeHandBackWaiters() -> [AskWaiter] {
+        defer { handBackWaiters = [] }
+        return handBackWaiters
+    }
+
+    // False when nothing matched.
+    @discardableResult
+    func drop(_ failure: ControlFailure, where matches: (AskWaiter) -> Bool) -> Bool {
+        let dropped = askWaiters.filter(matches) + handBackWaiters.filter(matches)
+        askWaiters.removeAll(where: matches)
+        handBackWaiters.removeAll(where: matches)
+        dropped.finish(.failure(failure))
+        return !dropped.isEmpty
     }
 
     static func text(_ args: [String: JSON], key: String) throws -> String {
@@ -96,9 +146,14 @@ extension [AskWaiter] {
 @MainActor
 final class AskWaiter {
     private var continuation: CheckedContinuation<JSON, Error>?
+    // The connection that waits, and its own name for the call, so it can be dropped alone.
+    let client: Int
+    let call: String?
 
-    init(_ continuation: CheckedContinuation<JSON, Error>) {
+    init(_ continuation: CheckedContinuation<JSON, Error>, client: Int, call: String?) {
         self.continuation = continuation
+        self.client = client
+        self.call = call
     }
 
     func finish(_ result: Result<JSON, Error>) {

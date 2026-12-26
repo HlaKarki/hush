@@ -71,14 +71,15 @@ export class ControlClient {
     return client;
   }
 
+  // A timeoutMs of 0 waits as long as Hush does.
   call<T = any>(verb: string, args: Record<string, unknown> = {}, timeoutMs = 15000): Promise<T> {
     if (this.socket.destroyed) return Promise.reject(new ControlError("closed", `${verb}: control socket closed`));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = timeoutMs ? setTimeout(() => {
         this.waiting.delete(id);
         reject(new ControlError("timeout", `${verb} got no reply in ${timeoutMs} ms`));
-      }, timeoutMs);
+      }, timeoutMs) : undefined;
       this.waiting.set(id, reply => {
         clearTimeout(timer);
         if (reply.ok) resolve(reply.result);

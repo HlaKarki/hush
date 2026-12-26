@@ -122,6 +122,7 @@ extension BrowserWindow {
         refreshClaudeChrome()
         refreshSidebar()
         refreshPanel()
+        agents.userMoved()
     }
 
     func toggleClaudePage(_ name: String) {
@@ -145,14 +146,15 @@ extension BrowserWindow {
             let place = (url?.host() ?? "") + (path == "/" ? "" : path)
             let ask = task.ask
             let inChat = shell?.panelShown == true && task.run != nil && answerCard?.run == task.run
-            return ClaudePageBar.Info(needsYou: ask != nil,
+            return ClaudePageBar.Info(needsYou: ask != nil || task.waiting,
+                                      waiting: task.waiting,
                                       kind: ask.map { $0.kind == .handoff ? .handoff : .approval },
                                       message: inChat ? nil : ask?.text,
                                       instruction: inChat || ask?.kind != .approval ? nil : NeedsYouCard.approvalHint,
                                       frame: inChat ? nil : ask?.frame,
                                       pause: ask != nil ? nil : (task.paused == nil ? "Take over" : "Hand back"),
                                       held: ask == nil && task.paused != nil,
-                                      address: place,
+                                      address: task.waiting ? "Claude is waiting for it" : place,
                                       doing: task.working && ask == nil && task.paused == nil ? task.doing : nil)
         } ?? ClaudePageBar.Info()
         let names = task.window.pages.map(Self.pageTitle)

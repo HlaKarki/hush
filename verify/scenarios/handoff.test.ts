@@ -12,6 +12,7 @@ import { center } from "../lib/sidebar";
 // so a click on an ask still reaches Hush.
 // S21 staged approval: an agent that filled in a send calls approve with the Send button's ref, and the user's own click on
 // the outlined button is the OK and the send at once, while Reject says no. Both ride the same waiter as a handoff.
+// A call made while the user holds the page waits in Hush, and Hand back wakes it.
 const fixtures = serveFixtures();
 let hush: Hush;
 let mcp: Mcp;
@@ -65,9 +66,9 @@ test("a handoff waits with a notification and no window, the user's click on it 
   expect(waiting.toolbar.ask).toMatchObject({ spins: false, dot: "orange", label: "Ask Claude ⌘E\nsignin needs you" });
   expect(waiting.app.active).toBe(false);
 
-  const refused = await mcp.tool("execute", { task: "signin", code: "await page.evaluate(() => { document.title = 'ran' })" });
-  expect(refused.isError).toBe(true);
-  expect(refused.text).toStartWith(`paused: Task signin waits on the user for the handoff "${signIn}", so nothing ran.`);
+  // An older agent asks with no wait, so Hush refuses it at once.
+  await expect(hush.call("task.act", { name: "signin" })).rejects.toMatchObject({ code: "paused",
+    reason: expect.stringContaining(`Task signin waits on the user for the handoff "${signIn}", so nothing ran.`) });
   expect((await mcp.tool("task_list", {})).text).toStartWith(`signin (general) paused, held here, waiting on the user: ${signIn}`);
 
   await hush.call("debug.notification", { task: "signin" });
@@ -172,8 +173,8 @@ test("an approval outlines the control, the user's click on it is the OK and the
   expect(row(waiting, "mail")).toMatchObject({ needsYou: true, mark: "needsYou" });
   expect(task(waiting, "mail")).toMatchObject({ state: "paused", approval: send, handoff: null, shownInCard: false, card: null });
   expect(waiting.notifications).toEqual([{ task: "mail", title: "Claude wants your OK", subtitle: "mail in General", body: send }]);
-  expect((await mcp.tool("execute", { task: "mail", code: "return 1" })).text)
-    .toStartWith(`paused: Task mail waits on the user's OK for "${send}", so nothing ran.`);
+  await expect(hush.call("task.act", { name: "mail" })).rejects.toMatchObject({ code: "paused",
+    reason: expect.stringContaining(`Task mail waits on the user's OK for "${send}", so nothing ran.`) });
   expect((await mcp.tool("task_list", {})).text).toContain(`mail (general) paused, held here, waiting on the user's OK: ${send}`);
 
   await hush.call("debug.notification", { task: "mail" });
@@ -692,4 +693,313 @@ test("a click the user approves in the card stays on the allow list", async () =
   expect(refusals("kept")).toBe(1);
   expect(task(await hush.state(), "kept").pages[0].title).toBe("Oidc");
   expect((await mcp.tool("task_end", { task: "kept" })).isError).toBe(false);
+});
+
+const allow = ["127.0.0.1"];
+const mark = "await page.evaluate(() => { document.title = 'ran' })";
+const title = "return await page.title()";
+const handedBack = "handed_back: the user had this page and handed it back, so nothing ran\n";
+const notWaiting = "Claude isn't waiting on this page";
+const start = (name: string, path: string, agent = mcp) => agent.tool("task_start", { name, space: "general", allow })
+  .then(() => agent.tool("execute", { task: name, code: `await page.goto(${JSON.stringify(fixtures.url(path))})` }));
+const run = (name: string, code: string, agent = mcp) => agent.tool("execute", { task: name, code });
+const bar = async (name: string) => task(await hush.state(), name).card.bar;
+// The strip's one button reads Pause while Claude has the page and Hand back while the user does.
+const press = async (name: string) => {
+  await panel(name).open();
+  await panel(name).click(...center((await bar(name)).buttonFrame));
+};
+const take = async (name: string) => {
+  await press(name);
+  return hush.waitFor("the takeover", s => task(s, name).reason === "user");
+};
+const waits = (name: string) => hush.waitFor("the waiting call", s => task(s, name)?.waiting === true);
+const settled = <T>(call: Promise<T>, what: string) => Promise.race([call,
+  Bun.sleep(10_000).then((): never => { throw new Error(`${what} never answered`) })]);
+const notes = (s: any, name: string) => s.notifications.filter((n: any) => n.task === name);
+const claudeRow = (s: any, name: string) => s.sidebar.claude.rows.find((r: any) => r.task === name);
+// Back to your tab, from the task's page in the card.
+const leave = async (name: string) => {
+  await panel(name).open();
+  await panel(name).click(...center((await bar(name)).backFrame));
+  await hush.waitFor("the card gone", s => task(s, name).shownInCard === false);
+};
+const posted = (name: string) => hush.log().split(`banner posted: ask-${name}\n`).length - 1;
+
+test("calls made while the user has the page wait, the strip and the row say Claude is waiting, and Hand back wakes them", async () => {
+  expect((await start("form", "/compose")).isError).toBe(false);
+  expect((await run("form", "await page.locator('textarea').fill('Draft')")).isError).toBe(false);
+  const held = await take("form");
+  expect(task(held, "form")).toMatchObject({ waiting: false, card: { bar: { needsYou: false, button: "Hand back", buttonFill: null } } });
+  await expect(hush.call("task.act", { name: "form" })).rejects.toMatchObject({ code: "paused" });
+
+  const first = run("form", mark);
+  await waits("form");
+  const second = run("form", mark);
+  await Bun.sleep(500);
+  const waiting = await hush.state();
+  expect(task(waiting, "form")).toMatchObject({ waiting: true, state: "paused",
+    card: { bar: { needsYou: true, address: "Claude is waiting for it", button: "Hand back", buttonFill: "systemOrangeColor" } } });
+  expect(claudeRow(waiting, "form")).toMatchObject({ needsYou: true, tip: "Claude is waiting for you", label: "form, Claude is waiting for you" });
+  expect(waiting.toolbar.ask).toMatchObject({ dot: "orange", label: "Ask Claude ⌘E\nform needs you" });
+  await panel("form").capture("waiting");
+  // The user is on the page, so the notice waits until they leave it, and going back and away again says nothing new.
+  expect(notes(waiting, "form")).toEqual([]);
+  await leave("form");
+  const left = await hush.waitFor("the notice", s => notes(s, "form").length === 1);
+  expect(notes(left, "form")).toEqual([{ task: "form", title: "Claude is waiting for you", subtitle: "form in General",
+    body: "Hand the page back when you're done with it." }]);
+  await leave("form");
+  expect(posted("form")).toBe(1);
+  await panel("form").open();
+
+  const { x, y, w, h } = task(waiting, "form").card.frame;
+  await panel("form").click(x + w * 0.9, y + h * 0.45);
+  await panel("form").type(" and more");
+  // Hush answers when the keys are sent, so the page gets a moment to take them.
+  await Bun.sleep(500);
+  await press("form");
+  const replies = [await settled(first, "the first call"), await settled(second, "the second call")];
+  for (const reply of replies) {
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toStartWith(`${handedBack}page p1: Compose\nurl: ${fixtures.url("/compose")}\n`);
+  }
+  expect(replies.map(r => r.text).join()).toContain("and more");
+  const after = await hush.state();
+  expect(task(after, "form")).toMatchObject({ waiting: false, state: "running", card: { bar: { needsYou: false, button: "Pause" } } });
+  expect(claudeRow(after, "form")).toMatchObject({ needsYou: false, tip: null, label: "form" });
+  expect(after.toolbar.ask.dot).toBeNull();
+  expect(notes(after, "form")).toEqual([]);
+  expect(after.toast?.text).not.toBe(notWaiting);
+  expect((await run("form", title)).text).toStartWith("value: Compose");
+  expect(logged("form")).toEqual(["paused", "resumed"]);
+
+  // Taking the page again right after Hand back starts a new hold, with its own wait and notification.
+  await take("form");
+  const third = run("form", mark);
+  await waits("form");
+  await press("form");
+  await take("form");
+  expect((await settled(third, "the call before the second takeover")).text).toStartWith(handedBack);
+  const fourth = run("form", mark);
+  await waits("form");
+  await leave("form");
+  await hush.waitFor("the new notice", s => notes(s, "form").length === 1);
+  expect(posted("form")).toBe(2);
+  await press("form");
+  expect((await settled(fourth, "the call after the second takeover")).text).toStartWith(handedBack);
+});
+
+test("Hand back with no call waiting says so, and the next step hears once that the page changed hands", async () => {
+  await take("form");
+  await press("form");
+  const back = await hush.waitFor("the toast", s => s.toast?.shown && s.toast.text === notWaiting);
+  expect(task(back, "form")).toMatchObject({ state: "running", waiting: false });
+  expect((await run("form", mark)).text).toStartWith(handedBack);
+  expect((await run("form", title)).text).toStartWith("value: Compose");
+
+  // A task_start reads the page fresh, so joining the task clears it.
+  await take("form");
+  await press("form");
+  expect((await mcp.tool("task_start", { name: "form", space: "general", allow })).isError).toBe(false);
+  expect((await run("form", title)).text).toStartWith("value: Compose");
+
+  // An agent that never asks to wait has its steps refused until its next act, which gives them back.
+  await take("form");
+  await press("form");
+  const open = { name: "form", url: "about:blank" };
+  await expect(hush.call("task.open", open)).rejects.toMatchObject({ code: "paused" });
+  expect(await hush.call("task.act", { name: "form" })).toEqual({});
+  expect((await run("form", title)).text).toStartWith("value: Compose");
+
+  // A handoff's answer brings a fresh read, so it tells of the hand back too.
+  await take("form");
+  await press("form");
+  const handoff = mcp.tool("handoff", { task: "form", message: signIn });
+  await hush.waitFor("the handoff", s => task(s, "form").reason === "handoff");
+  await panel("form").open();
+  await panel("form").click(...center((await bar("form")).done));
+  expect((await settled(handoff, "the handoff")).text).toStartWith("done: ");
+  expect((await run("form", title)).text).toStartWith("value: Compose");
+});
+
+test("a call made during a handoff waits for Done too, with no second notification and no toast", async () => {
+  await hush.waitFor("the last toast gone", s => !s.toast?.shown);
+  const handoff = mcp.tool("handoff", { task: "form", message: signIn });
+  await hush.waitFor("the handoff", s => task(s, "form").reason === "handoff");
+  const step = run("form", mark);
+  await Bun.sleep(500);
+  const waiting = await hush.state();
+  expect(task(waiting, "form")).toMatchObject({ waiting: false, reason: "handoff" });
+  expect(notes(waiting, "form").map((n: any) => n.title)).toEqual(["Claude needs you"]);
+  await panel("form").open();
+  await panel("form").click(...center((await bar("form")).done));
+  expect((await settled(handoff, "the handoff")).text).toStartWith("done: ");
+  expect((await settled(step, "the call behind the handoff")).text).toStartWith(handedBack);
+  expect((await hush.state()).toast?.shown).toBeFalsy();
+  expect((await mcp.tool("task_end", { task: "form" })).isError).toBe(false);
+});
+
+test("a page the user closed while holding it is named as gone", async () => {
+  expect((await start("closer", "/popup")).isError).toBe(false);
+  expect((await run("closer", `const [next] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);
+    await next.waitForLoadState(); await next.evaluate(() => { document.body.innerHTML = '<button style="position:fixed;inset:0" onclick="window.close()">Shut</button>' })`)).isError).toBe(false);
+  await take("closer");
+  const step = run("closer", mark);
+  const waiting = await waits("closer");
+  const { x, y, w, h } = task(waiting, "closer").card.frame;
+  await panel("closer").click(x + w / 2, y + h / 2);
+  await hush.waitFor("the page closed", s => task(s, "closer").pages.length === 1);
+  await press("closer");
+  const reply = await settled(step, "the call on the closed page");
+  expect(reply.text).toStartWith(`${handedBack}page p2 is gone, the user closed it\npage p1: Popup\n`);
+  expect((await mcp.tool("task_end", { task: "closer" })).isError).toBe(false);
+});
+
+test("a waiting call goes with its agent, and fails when another session takes the task", async () => {
+  const leaver = await Mcp.start(join(hush.dir, "control.sock"));
+  const taker = await Mcp.start(join(hush.dir, "control.sock"));
+  try {
+    expect((await start("left", "/compose", leaver)).isError).toBe(false);
+    await take("left");
+    run("left", mark, leaver).catch(() => {});
+    await waits("left");
+    leaver.kill();
+    const gone = await hush.waitFor("the orange gone", s => task(s, "left").waiting === false);
+    expect(task(gone, "left")).toMatchObject({ state: "paused", card: { bar: { needsYou: false } } });
+    expect(claudeRow(gone, "left")).toMatchObject({ needsYou: false });
+    expect(notes(gone, "left")).toEqual([]);
+    await press("left");
+    await hush.waitFor("the toast", s => s.toast?.shown && s.toast.text === notWaiting);
+
+    expect((await mcp.tool("task_start", { name: "left", space: "general", allow })).isError).toBe(false);
+    await take("left");
+    const old = run("left", mark);
+    await waits("left");
+    await leave("left");
+    await hush.waitFor("the notice", s => notes(s, "left").length === 1);
+    expect((await taker.tool("task_start", { name: "left", space: "general", allow, take: true })).isError).toBe(false);
+    expect((await settled(old, "the call of the session that lost the task")).text).toStartWith("task_held: another agent session holds task left");
+    expect(notes(await hush.state(), "left")).toEqual([]);
+    expect((await run("left", title)).text).toStartWith("task_held: ");
+    const mine = run("left", mark, taker);
+    await waits("left");
+    await hush.waitFor("the new call's notice", s => notes(s, "left").length === 1);
+    await press("left");
+    expect((await settled(mine, "the new session's call")).text).toStartWith(handedBack);
+    expect((await taker.tool("task_end", { task: "left" })).isError).toBe(false);
+  } finally {
+    leaver.kill();
+    taker.kill();
+  }
+});
+
+test("a handoff asks again until the user answers, and an answer that lands between two asks isn't asked for twice", async () => {
+  const patient = await Mcp.start(join(hush.dir, "control.sock"), { HUSH_AGENT_SLICE_MS: "1000" });
+  try {
+    expect((await start("patient", "/signin", patient)).isError).toBe(false);
+    const call = patient.tool("handoff", { task: "patient", message: duo });
+    await hush.waitFor("the handoff", s => task(s, "patient").reason === "handoff");
+    await Bun.sleep(2500);
+    const waiting = await hush.state();
+    expect(notes(waiting, "patient")).toHaveLength(1);
+    expect(logged("patient")).toEqual(["handoff"]);
+    await panel("patient").open();
+    await panel("patient").click(...center((await bar("patient")).done));
+    expect((await settled(call, "the handoff")).text).toStartWith(`done: the user finished: ${duo}`);
+
+    expect((await patient.tool("execute", { task: "patient", code: `await page.goto(${JSON.stringify(fixtures.url("/file-form"))})` })).isError).toBe(false);
+    const ref = (await patient.tool("snapshot", { task: "patient", full: true })).text.match(/button "File" \[ref=(e\d+)\]/)![1]!;
+    const approval = patient.tool("approve", { task: "patient", summary: send, ref });
+    await hush.waitFor("the approval", s => task(s, "patient").reason === "approval");
+    await Bun.sleep(2500);
+    expect(notes(await hush.state(), "patient")).toHaveLength(1);
+    await panel("patient").open();
+    const { x, y, w, h } = task(await hush.state(), "patient").card.frame;
+    await panel("patient").click(x + w / 2, y + h * 0.75);
+    expect((await settled(approval, "the approval")).text).toStartWith(`approved: the user clicked it: ${send}\npage p1: Filed\n`);
+    expect((await patient.tool("task_end", { task: "patient" })).isError).toBe(false);
+    expect(await patient.close()).toBe(0);
+    expect(patient.stderr).toBe("");
+  } finally {
+    patient.kill();
+  }
+
+  await hush.call("task.start", { name: "gap", space: "general", allow });
+  const ask = { name: "gap", message: duo, wait_s: 1 };
+  const done = async () => {
+    await panel("gap").open();
+    await panel("gap").click(...center((await bar("gap")).done));
+    await hush.waitFor("the answer", s => task(s, "gap").state === "running");
+  };
+  await expect(hush.call("task.handoff", ask)).rejects.toMatchObject({ code: "handoff_pending" });
+  await done();
+  // No call took the answer, so asking the same again reads it and the user isn't asked twice.
+  expect(await hush.call("task.handoff", ask)).toMatchObject({ answer: "done" });
+  expect(task(await hush.state(), "gap")).toMatchObject({ state: "running", handoff: null });
+  expect(posted("gap")).toBe(1);
+  expect(await hush.call("task.events", { name: "gap" })).toEqual({ events: [] });
+  // Once a result told Claude, the same words are a new ask.
+  await expect(hush.call("task.handoff", ask)).rejects.toMatchObject({ code: "handoff_pending" });
+  await done();
+  expect((await hush.call("task.events", { name: "gap" })).events).toContainEqual({ type: "handoff_done" });
+  await expect(hush.call("task.handoff", ask)).rejects.toMatchObject({ code: "handoff_pending" });
+  await done();
+  await hush.call("task.end", { name: "gap" });
+});
+
+test("an approve repeated after its wait ran out reads the click the user already made", async () => {
+  expect((await start("twice", "/file-form")).isError).toBe(false);
+  const ref = (await mcp.tool("snapshot", { task: "twice", full: true })).text.match(/button "File" \[ref=(e\d+)\]/)![1]!;
+  const ask = { task: "twice", summary: send, ref, wait_s: 1 };
+  expect((await mcp.tool("approve", ask)).text).toStartWith("approval_pending: ");
+  await panel("twice").open();
+  const { x, y, w, h } = task(await hush.state(), "twice").card.frame;
+  await panel("twice").click(x + w / 2, y + h * 0.75);
+  await hush.waitFor("the page filed", s => task(s, "twice").pages[0].title === "Filed");
+  // The call that ran out is over, so a Hand back with nothing waiting says so.
+  await hush.waitFor("the last toast gone", s => !s.toast?.shown);
+  await take("twice");
+  await press("twice");
+  await hush.waitFor("the toast", s => s.toast?.shown && s.toast.text === notWaiting);
+  expect((await mcp.tool("approve", ask)).text).toStartWith(`approved: the user clicked it: ${send}\npage p1: Filed\n`);
+  expect(posted("twice")).toBe(1);
+  expect((await run("twice", title)).text).toStartWith("value: Filed");
+  expect((await mcp.tool("task_end", { task: "twice" })).isError).toBe(false);
+});
+
+test("Hand back from the task's row names the page the user had, and none when they never had one", async () => {
+  expect((await start("two", "/popup")).isError).toBe(false);
+  expect((await run("two", `const [next] = await Promise.all([context.waitForEvent("page"), page.click("#open")]);
+    await next.waitForLoadState(); use("p1")`)).isError).toBe(false);
+  const pick = async (item: string) => hush.menu(...center(claudeRow(await hush.state(), "two").frame), item);
+  // The card never showed a page, so Claude stays on its own page, and the notice goes out at once.
+  await pick("Pause");
+  const unseen = run("two", mark);
+  await waits("two");
+  expect(notes(await hush.state(), "two")).toHaveLength(1);
+  await pick("Hand Back");
+  expect((await settled(unseen, "the call on the unseen task")).text).toStartWith(`${handedBack}page p1: Popup\n`);
+  // Taking over shows the newest page, which stays the one the user had after they leave it.
+  await take("two");
+  const seen = run("two", mark);
+  await waits("two");
+  await leave("two");
+  await pick("Hand Back");
+  expect((await settled(seen, "the call on the seen page")).text).toStartWith(`${handedBack}page p2: `);
+  expect((await mcp.tool("task_end", { task: "two" })).isError).toBe(false);
+});
+
+test("an ask waits out a Hush that answers late, as a sleeping Mac makes it", async () => {
+  expect((await start("asleep", "/signin")).isError).toBe(false);
+  const call = mcp.tool("handoff", { task: "asleep", message: duo, wait_s: 3 });
+  await hush.waitFor("the handoff", s => task(s, "asleep").reason === "handoff");
+  // A stopped Hush's timers stand still while the agent's clock runs on, as they do through a sleep.
+  process.kill(hush.pid, "SIGSTOP");
+  try {
+    await Bun.sleep(9000);
+  } finally {
+    process.kill(hush.pid, "SIGCONT");
+  }
+  expect((await settled(call, "the handoff")).text).toStartWith("handoff_pending: ");
 });

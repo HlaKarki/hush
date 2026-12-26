@@ -1051,6 +1051,185 @@ test("Hush's own scripts give a task page and its frame no activation, while the
   await hush.call("task.end", { name: "quiet" });
 });
 
+const onTask = (s: any, name: string) => s.tasks.find((t: any) => t.name === name);
+// The strip's one button reads Pause while Claude has the page and Hand back while the user does.
+const press = async (name: string) => {
+  await hush.panel(name).open();
+  await hush.panel(name).click(...center(onTask(await hush.state(), name).card.bar.buttonFrame));
+};
+const take = async (name: string) => {
+  await press(name);
+  await hush.waitFor("the takeover", s => onTask(s, name).reason === "user");
+};
+const waits = (name: string) => hush.waitFor("the waiting call", s => onTask(s, name)?.waiting === true);
+const within = <T>(call: Promise<T>, what: string) => Promise.race([call,
+  Bun.sleep(10_000).then((): never => { throw new Error(`${what} never answered`) })]);
+const handedBack = "handed_back: the user had this page and handed it back";
+const startOn = async (agent: Mcp, name: string, path: string) => {
+  expect((await agent.tool("task_start", { name, space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  expect((await agent.tool("execute", { task: name, code: `await page.goto(${JSON.stringify(fixtures.url(path))})` })).isError).toBe(false);
+};
+
+test("a takeover stops a running script, and execute answers after Hand back with where it stopped", async () => {
+  const agent = await Mcp.start(join(hush.dir, "control.sock"));
+  await startOn(agent, "halt", "/compose");
+  const titled = (title: string) => hush.waitFor(`the title ${title}`, s => onTask(s, "halt").pages[0].title === title);
+  const stops = agent.tool("execute", { task: "halt", code: `await page.evaluate(() => { document.title = 'first' });
+await new Promise(r => setTimeout(r, 2000));
+await page.locator('textarea').fill('two');
+await page.evaluate(() => { document.title = 'ran' })` });
+  await titled("first");
+  await take("halt");
+  await waits("halt");
+  await press("halt");
+  const stopped = await within(stops, "the stopped script");
+  expect(stopped.isError).toBe(true);
+  expect(stopped.text).toStartWith(handedBack);
+  expect(stopped.text).toContain("at line 3 of the code");
+  expect(stopped.text).toContain("nothing after that ran");
+  expect(stopped.text).toContain(`page p1: first\nurl: ${fixtures.url("/compose")}\n`);
+  expect(stopped.text).toContain("snapshot");
+  expect(stopped.text).not.toContain("stays paused");
+
+  const catches = agent.tool("execute", { task: "halt", code: `await page.evaluate(() => { document.title = 'second' });
+await new Promise(r => setTimeout(r, 2000));
+try { await page.locator('textarea').fill('two') } catch {}
+try { await page.evaluate(() => { document.title = 'ran' }) } catch {}
+return 'carried on'` });
+  await titled("second");
+  await take("halt");
+  await waits("halt");
+  await press("halt");
+  const caught = await within(catches, "the script that caught the refusal");
+  expect(caught.text).toStartWith(handedBack);
+  expect(caught.text).toContain("nothing after that ran");
+  expect(caught.text).not.toContain("carried on");
+  expect((await agent.tool("execute", { task: "halt", code: "return await page.title()" })).text).toStartWith("value: second\n");
+  expect((await agent.tool("task_end", { task: "halt" })).isError).toBe(false);
+  expect(await agent.close()).toBe(0);
+  expect(agent.stderr).toBe("");
+});
+
+test("a script between two steps at the takeover runs no more of them, and hears of the hand back", async () => {
+  const agent = await Mcp.start(join(hush.dir, "control.sock"));
+  await startOn(agent, "edit", "/compose");
+  const titled = (title: string) => hush.waitFor(`the title ${title}`, s => onTask(s, "edit").pages[0].title === title);
+  const script = (title: string) => agent.tool("execute", { task: "edit", code: `await page.evaluate(() => { document.title = '${title}' });
+await new Promise(r => setTimeout(r, 4000));
+await page.evaluate(() => { document.title = 'ran' })` });
+  const read = "return await page.title()";
+
+  // Nothing waits at this Hand back, but Claude is still inside its call, so the user hears nothing of it.
+  await hush.waitFor("the last toast gone", s => !s.toast?.shown);
+  const between = script("first");
+  await titled("first");
+  await take("edit");
+  await press("edit");
+  const back = await hush.waitFor("running", s => onTask(s, "edit").state === "running");
+  expect(back.toast?.shown).toBeFalsy();
+  const stopped = await within(between, "the script between two steps");
+  expect(stopped.text).toStartWith(handedBack);
+  expect(stopped.text).toContain("nothing after that ran");
+  expect((await agent.tool("execute", { task: "edit", code: read })).text).toStartWith("value: first\n");
+
+  // Another call takes the Hand back first, and the script still stops.
+  const running = script("second");
+  await titled("second");
+  await take("edit");
+  const woken = agent.tool("execute", { task: "edit", code: "await page.evaluate(() => { document.title = 'ran' })" });
+  await waits("edit");
+  expect((await agent.tool("snapshot", { task: "edit" })).isError).toBe(false);
+  await press("edit");
+  expect((await within(woken, "the waiting call")).text).toStartWith(`${handedBack}, so nothing ran\n`);
+  const late = await within(running, "the script behind it");
+  expect(late.text).toStartWith(handedBack);
+  expect(late.text).toContain("nothing after that ran");
+  expect((await agent.tool("execute", { task: "edit", code: read })).text).toStartWith("value: second\n");
+
+  // A call that failed is over, so a Hand back with nothing waiting says so again.
+  expect((await agent.tool("dialog", { task: "edit", accept: true, page: "p9" })).isError).toBe(true);
+  await take("edit");
+  await press("edit");
+  await hush.waitFor("the toast", s => s.toast?.shown && s.toast.text === "Claude isn't waiting on this page");
+  expect((await agent.tool("task_end", { task: "edit" })).isError).toBe(false);
+  expect(await agent.close()).toBe(0);
+  expect(agent.stderr).toBe("");
+});
+
+test("a waiting call reports progress to a client that asked, and execute, dialog and approve all run nothing", async () => {
+  const agent = await Mcp.start(join(hush.dir, "control.sock"), { HUSH_AGENT_PROGRESS_MS: "200" });
+  const progress = (token: string) => agent.notifications.filter(n => n.method === "notifications/progress" && n.params.progressToken === token);
+  try {
+    await startOn(agent, "slow", "/compose");
+    const ref = refOf((await agent.tool("snapshot", { task: "slow", full: true })).text, /button "Send"/)!;
+    await take("slow");
+    const run = agent.begin("execute", { task: "slow", code: "await page.evaluate(() => { document.title = 'ran' })" }, { progressToken: "run" });
+    const dialog = agent.begin("dialog", { task: "slow", accept: true }, { progressToken: "dialog" });
+    const approve = agent.tool("approve", { task: "slow", summary: "Send the draft.", ref });
+    await waits("slow");
+    await Bun.sleep(1500);
+    const seen = progress("run").map(n => n.params.progress);
+    expect(seen.length).toBeGreaterThan(3);
+    expect(seen).toEqual([...seen].sort((a, b) => a - b));
+    expect(new Set(seen).size).toBe(seen.length);
+    expect(progress("dialog").length).toBeGreaterThan(3);
+    expect(agent.notifications.every(n => ["run", "dialog"].includes(n.params.progressToken))).toBe(true);
+    expect(onTask(await hush.state(), "slow")).toMatchObject({ state: "paused", waiting: true, approval: null });
+
+    await press("slow");
+    for (const call of [run.reply, dialog.reply, approve]) {
+      const reply = await within(call, "a waiting call");
+      expect(reply.isError).toBe(true);
+      expect(reply.text).toStartWith(`${handedBack}, so nothing ran\npage p1: Compose\n`);
+    }
+    const after = progress("run").length;
+    await Bun.sleep(600);
+    expect(progress("run")).toHaveLength(after);
+    expect(await agent.close()).toBe(0);
+    expect(agent.stderr).toBe("");
+  } finally {
+    agent.kill();
+  }
+  await hush.call("task.end", { name: "slow" });
+});
+
+test("a cancelled call stops waiting, sends no response, and its handoff stays on the user's screen", async () => {
+  const agent = await Mcp.start(join(hush.dir, "control.sock"));
+  try {
+    await startOn(agent, "quit", "/compose");
+    await take("quit");
+    const run = agent.begin("execute", { task: "quit", code: "await page.evaluate(() => { document.title = 'ran' })" });
+    run.reply.catch(() => {});
+    await waits("quit");
+    agent.notify("notifications/cancelled", { requestId: run.id });
+    await hush.waitFor("the orange gone", s => onTask(s, "quit").waiting === false);
+    await press("quit");
+    await hush.waitFor("the toast", s => s.toast?.shown && s.toast.text === "Claude isn't waiting on this page");
+    await Bun.sleep(500);
+    expect(agent.answered.has(run.id)).toBe(false);
+    expect(onTask(await hush.state(), "quit").pages[0].title).toBe("Compose");
+
+    const handoff = agent.begin("handoff", { task: "quit", message: "Sign in to the portal." });
+    handoff.reply.catch(() => {});
+    await hush.waitFor("the handoff", s => onTask(s, "quit").reason === "handoff");
+    agent.notify("notifications/cancelled", { requestId: handoff.id });
+    await Bun.sleep(500);
+    expect(agent.answered.has(handoff.id)).toBe(false);
+    const asked = onTask(await hush.state(), "quit");
+    expect(asked).toMatchObject({ reason: "handoff", handoff: "Sign in to the portal." });
+    await hush.panel("quit").open();
+    await hush.panel("quit").click(...center(onTask(await hush.state(), "quit").card.bar.done));
+    await hush.waitFor("the handoff done", s => onTask(s, "quit").reason === null);
+    // No call took the answer, so it waits for the agent as an event.
+    expect((await hush.call("task.events", { name: "quit" })).events).toContainEqual({ type: "handoff_done" });
+    expect(await agent.close()).toBe(0);
+    expect(agent.stderr).toBe("");
+  } finally {
+    agent.kill();
+  }
+  await hush.call("task.end", { name: "quit" });
+});
+
 test("the user's alert stayed up through all of it, and Hush quits clean", async () => {
   expect(await userTab()).toEqual({ sheet: true, title: alertTitle });
   expect(existsSync(join(hush.dir, "tasks/form/task.json"))).toBe(true);

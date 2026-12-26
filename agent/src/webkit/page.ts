@@ -385,7 +385,7 @@ export class Page {
   // Runs in the page's own world like Playwright's evaluate, so page globals are there and Hush's helpers are not.
   async evaluate<T>(fn: string | ((arg: any) => T), arg?: unknown): Promise<T> {
     const body = typeof fn === "string" ? `return (${fn});` : `return await (${fn.toString()})(arg);`;
-    return this.call("js", { world: "page", body, args: { arg: arg ?? null } }, 600_000);
+    return await this.call("js", { world: "page", body, args: { arg: arg ?? null } }, 600_000);
   }
 
   async waitForFunction(fn: string | ((arg: any) => unknown), arg?: unknown, options: { timeout?: number; polling?: number } = {}) {
@@ -591,7 +591,8 @@ export class Page {
   }
 
   async hush(frame: string | null, body: string, args: Record<string, unknown> = {}): Promise<any> {
-    return this.call("js", { body, args, frame: frame ?? undefined });
+    // Awaited so a refusal's stack still reaches the script's line.
+    return await this.call("js", { body, args, frame: frame ?? undefined });
   }
 
   async perform(selector: "selectAll:" | "deleteBackward:") {
@@ -762,7 +763,7 @@ export class Locator {
   }
 
   private async run<T>(body: string, args: Record<string, unknown> = {}): Promise<T> {
-    return this.host.hush(await this.frame(), `${prelude}\n${body}`, { selector: this.selector, ...args });
+    return await this.host.hush(await this.frame(), `${prelude}\n${body}`, { selector: this.selector, ...args });
   }
 
   // Retries a check that answers { wait: reason } until it answers anything else or the timeout passes.

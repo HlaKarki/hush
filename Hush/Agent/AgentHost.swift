@@ -23,6 +23,16 @@ final class AgentHost {
         var approval: String? { ask?.kind == .approval ? ask?.text : nil }
         // The user can see or hold the task, so it must not sleep under the user.
         var withUser: Bool { paused != nil || window.isInCard }
+        // A call waits for Hand back. A handoff or approval shows itself instead.
+        var waiting: Bool { (paused == "user" || paused == "touched") && inbox.awaitsHandBack }
+        // Stays true until the hold ends, so the user gets one notice per hold.
+        fileprivate var toldWaiting = false
+        // The user handed the page back while no call waited, so the next step hears of it instead of running.
+        fileprivate var handedBack = false
+        // Set from an act to the drain that ends the call, so a Hand back while Claude is inside one says nothing.
+        fileprivate var inCall = false
+        // The page the user last had in the card during this hold, which a hand back names.
+        fileprivate weak var had: HushPage?
         // The Ask Claude run that started or last joined the task, so its sidebar row folds the task in.
         var run: String?
         // Stays true for workingFor after a call, so the mark doesn't flicker while the agent thinks.
@@ -63,6 +73,11 @@ final class AgentHost {
     var onChange: (() -> Void)?
     // An ask tells the user outside the window. A nil ask takes the notice back.
     var onAsk: ((_ task: String, _ space: String, _ ask: Ask?) -> Void)?
+    // A call waits on a page the user holds. A nil onAsk takes this notice back too.
+    var onWaiting: ((_ task: String, _ space: String) -> Void)?
+    // Whether the task's page is in front of the user, who then needs no notice.
+    var userSees: (String) -> Bool = { _ in false }
+    var onToast: ((String) -> Void)?
     // Writes a line to one control connection. A page reports its changes this way, since nothing else tells hush-agent.
     var push: ((Data, Int) -> Void)?
     // hush-agent's scripts, which every task page gets before its first load.
@@ -91,7 +106,7 @@ final class AgentHost {
     func handle(_ request: ControlRequest, client: Int) async throws -> JSON? {
         let args = request.args
         if let name = args["name"]?.string, Lends.isLent(name),
-           let reply = try await lends.handle(request.verb, name: name, args: args) {
+           let reply = try await lends.handle(request.verb, name: name, args: args, client: client) {
             return reply
         }
         if request.verb == "task.act" || request.verb == "task.events", let task = args["name"]?.string.flatMap({ live[$0] }) { worked(task) }
@@ -123,8 +138,17 @@ final class AgentHost {
             return [:]
         case "task.act":
             let task = try liveTask(try args.required("name"))
+            if args["wait"]?.bool == true { return try await act(task, client: client, call: args["call"]?.string) }
+            // An agent that asks without wait expects to hear at once.
             if task.paused != nil { throw pausedFailure(task) }
+            // This is all the word an older agent gets of a hand back, so its later steps run.
+            task.handedBack = false
+            task.inCall = true
             task.window.wake(for: awakeFor)
+            return [:]
+        case "task.unwait":
+            let call: String = try args.required("call")
+            dropWaiters { $0.client == client && $0.call == call }
             return [:]
         case "task.suspend":
             let reply = try suspend(try args.required("name"), reason: args["reason"]?.string ?? "idle", client: client)
@@ -137,13 +161,14 @@ final class AgentHost {
             return ["targetIDs": .array(targetIDs(task).map { JSON($0) })]
         case "task.open":
             let task = try liveTask(try args.required("name"))
-            if task.paused != nil { throw pausedFailure(task) }
+            if task.paused != nil || task.handedBack { throw pausedFailure(task) }
             let url = args["url"]?.string.flatMap(URL.init(string:)) ?? URL(string: "about:blank")!
             let page = task.window.open(url)
             task.window.wake(for: awakeFor)
             return ["targetID": JSON(driven(page).agentID)]
         case "task.events":
             let task = try liveTask(try args.required("name"))
+            task.inCall = false
             return ["events": .array(await task.inbox.take(settle: args["settle_ms"]?.number))]
         case "task.handoff", "task.approve":
             let task = try liveTask(try args.required("name"))
@@ -151,10 +176,13 @@ final class AgentHost {
             let key = kind == .handoff ? "message" : "summary"
             let text = try AgentInbox.text(args, key: key)
             let wait = AgentInbox.waitSeconds(args)
+            try checkHolder(task, client)
+            // An approved page has moved on and lost its stage, so this comes before the stage check.
+            if let reply = takeMissed(task, kind, text) { return reply }
             // The stage's frame can leave before the ask lands, and then the user's click could never answer it.
             if kind == .approval, !task.window.pages.contains(where: { driven($0).agentStaged }) { throw Self.lost }
             let frame = kind == .approval ? frameLine(task) : nil
-            return try await ask(task, Ask(kind: kind, text: text, frame: frame), wait: wait, client: client)
+            return try await ask(task, Ask(kind: kind, text: text, frame: frame), wait: wait, client: client, call: args["call"]?.string)
         case "wk.prepare":
             let prepared = (script: try args.required("script") as String, hook: try args.required("hook") as String)
             self.prepared = prepared
@@ -228,6 +256,9 @@ final class AgentHost {
             self.refused(task, refusal)
         }
         window.handoffWaits = { [weak task] in task?.handoff != nil }
+        window.onShown = { [weak task] page in
+            if task?.paused != nil { task?.had = page }
+        }
         window.onDownload = { [weak self, weak task] download in
             guard let self, let task else { return }
             self.downloaded(task, download)
@@ -260,7 +291,14 @@ final class AgentHost {
             throw ControlFailure("space_mismatch", "task \(task.record.name) runs in the \(task.record.space) Space")
         }
         if !take { try checkHolder(task, client, hint: ", pass take: true to take it over") }
+        if let holder = task.holder, holder != client {
+            task.inbox.takeHandBackWaiters().finish(.failure(ControlFailure("task_held", "another agent session holds task \(task.record.name)")))
+            waitingChanged(task)
+        }
         task.holder = client
+        // A session that starts the task reads its page fresh.
+        task.handedBack = false
+        task.inCall = false
         task.unclaimed?.cancel()
         task.unclaimed = nil
         task.window.wake(for: awakeFor)
@@ -296,7 +334,7 @@ final class AgentHost {
             }
             rows.append(["name": JSON(task.record.name), "space": JSON(task.record.space),
                          "state": JSON(task.paused == nil ? "running" : "paused"), "handoff": JSON(task.handoff),
-                         "approval": JSON(task.approval),
+                         "approval": JSON(task.approval), "answered": JSON(task.inbox.unread("approval")),
                          "allow": .array(task.record.allow.map { JSON($0) }), "pages": .array(pages)])
         }
         return .array(rows + lends.rows(for: caller))
@@ -315,6 +353,7 @@ final class AgentHost {
         task.record.pages = []
         log(name, ["event": "ended"])
         write(task.record)
+        release(task, ControlFailure("task_closed", "task \(name) ended while this call waited for the user, so nothing ran"))
         task.window.close()
         onChange?()
         return ["ended": JSON(name)]
@@ -352,8 +391,10 @@ final class AgentHost {
     // A task whose agent went away keeps running for a while, so a restarted hush-agent can pick it up as it was.
     func clientClosed(_ client: Int) {
         if !starting.isEmpty { gone.insert(client) }
+        dropWaiters { $0.client == client }
         for task in live.values where task.holder == client {
             task.holder = nil
+            task.inCall = false
             armUnclaimed(task)
         }
     }
@@ -373,10 +414,88 @@ final class AgentHost {
     func togglePause(_ name: String) {
         guard let task = live[name] else { return }
         if let ask = task.ask { return answer(task, yes: ask.kind == .handoff) }
-        if task.paused == nil { pause(task, reason: "user") } else { resume(task) }
+        if task.paused == nil { pause(task, reason: "user") } else { handBack(task) }
     }
 
-    private func ask(_ task: LiveTask, _ ask: Ask, wait: TimeInterval, client: Int) async throws -> JSON {
+    private func handBack(_ task: LiveTask) {
+        if !task.inbox.awaitsHandBack {
+            task.handedBack = true
+            if !task.inCall { onToast?("Claude isn't waiting on this page") }
+        }
+        resume(task)
+    }
+
+    // A step planned before the user had the page would run on a changed one, so the agent hears of the hand back first.
+    private func act(_ task: LiveTask, client: Int, call: String?) async throws -> JSON {
+        try checkHolder(task, client)
+        task.inCall = true
+        if task.paused != nil {
+            return try await task.inbox.waitForHandBack(client: client, call: call) { waitingChanged(task) }
+        }
+        task.window.wake(for: awakeFor)
+        guard task.handedBack else { return [:] }
+        task.handedBack = false
+        return handedBackReply(task)
+    }
+
+    // The agent moves to the page the user had. With none to name, it stays on its own.
+    private func handedBackReply(_ task: LiveTask) -> JSON {
+        var reply: [String: JSON] = ["handed_back": true]
+        if let page = task.had, task.window.pages.contains(where: { $0 === page }) {
+            reply["url"] = JSON(page.url?.absoluteString)
+            reply["page"] = JSON(driven(page).agentID)
+        }
+        return .object(reply)
+    }
+
+    private func waitingChanged(_ task: LiveTask) {
+        if task.waiting {
+            tellWaiting(task)
+        } else {
+            if task.toldWaiting, task.ask == nil { onAsk?(task.record.name, spaceName(task), nil) }
+            task.toldWaiting = false
+        }
+        onChange?()
+    }
+
+    // Once per hold, and only for a user who is somewhere else.
+    private func tellWaiting(_ task: LiveTask) {
+        guard task.waiting, !task.toldWaiting, !userSees(task.record.name) else { return }
+        task.toldWaiting = true
+        onWaiting?(task.record.name, spaceName(task))
+    }
+
+    // The user may have left a page Claude waits on, so it's time to tell them.
+    func userMoved() {
+        for task in live.values { tellWaiting(task) }
+    }
+
+    // A call nobody reads must not hold the strip orange or swallow the user's answer.
+    private func dropWaiters(where matches: (AskWaiter) -> Bool) {
+        let failure = ControlFailure("cancelled", "the agent stopped waiting for the user")
+        for task in live.values where task.inbox.drop(failure, where: matches) {
+            task.inCall = false
+            waitingChanged(task)
+        }
+        lends.drop(failure, where: matches)
+    }
+
+    // Nothing can answer a closed task, so its waiting calls fail and its notice goes.
+    private func release(_ task: LiveTask, _ failure: ControlFailure) {
+        if task.ask != nil || task.toldWaiting { onAsk?(task.record.name, spaceName(task), nil) }
+        task.ask = nil
+        (task.inbox.takeWaiters() + task.inbox.takeHandBackWaiters()).finish(.failure(failure))
+    }
+
+    private func takeMissed(_ task: LiveTask, _ kind: Ask.Kind, _ text: String) -> JSON? {
+        guard task.ask == nil, let reply = task.inbox.takeMissed(kind.rawValue, text) else { return nil }
+        // The answer brings a fresh read, so it tells of any hand back too.
+        task.handedBack = false
+        task.window.wake(for: awakeFor)
+        return reply
+    }
+
+    private func ask(_ task: LiveTask, _ ask: Ask, wait: TimeInterval, client: Int, call: String?) async throws -> JSON {
         let name = task.record.name
         try checkHolder(task, client)
         if let current = task.ask, current.kind != ask.kind {
@@ -385,6 +504,8 @@ final class AgentHost {
         // The agent staged the control in a page the user may be using right now, so the user's hold comes first.
         if ask.kind == .approval, task.ask == nil, task.paused != nil { throw pausedFailure(task) }
         if task.ask != ask {
+            task.inbox.forgetMissed()
+            task.had = task.window.isInCard ? task.window.shown : nil
             task.paused = ask.kind.rawValue
             task.ask = ask
             log(name, ["event": JSON(ask.kind.rawValue), ask.kind == .handoff ? "message" : "summary": JSON(ask.text)])
@@ -393,7 +514,8 @@ final class AgentHost {
         }
         let again = ask.kind == .handoff ? "call handoff again" : "call approve again with the same summary and ref"
         return try await task.inbox.waitForAnswer(wait: wait, timeout: ControlFailure(
-            "\(ask.kind.rawValue)_pending", "the user hasn't answered in \(Int(wait)) s. The task keeps waiting in Hush, so \(again) to keep waiting, or check task_list."))
+            "\(ask.kind.rawValue)_pending", "the user hasn't answered in \(Int(wait)) s. The task keeps waiting in Hush, so \(again) to keep waiting, or check task_list."),
+            client: client, call: call)
     }
 
     // The outlined control's document went away, so the user's click can never answer the ask and the bar drops it.
@@ -428,13 +550,19 @@ final class AgentHost {
         case (.approval, false): "rejected"
         }
         let event = "\(ask.kind.rawValue)_\(yes ? "done" : word)"
-        if waiters.isEmpty { report(task, ["type": JSON(event)]) } else { log(name, ["event": JSON(event)]) }
+        let reply: JSON = ["answer": JSON(word), "url": JSON(url)]
+        if waiters.isEmpty {
+            task.inbox.miss(ask.kind.rawValue, ask.text, event: event, reply: reply)
+        } else {
+            task.handedBack = false
+        }
+        log(name, ["event": JSON(event)])
         onAsk?(name, spaceName(task), nil)
         resume(task, quietly: true)
         // An approved control stays on Claude's page so the user sees what it did; every other answer takes the user back.
         if task.window.isInCard, !(ask.kind == .approval && yes) { task.window.takeBack(wakeFor: awakeFor) }
         leaseForReply(task, waiters)
-        waiters.finish(.success(["answer": JSON(word), "url": JSON(url)]))
+        waiters.finish(.success(reply))
     }
 
     // hush-agent reads the page as soon as a waiting call gets its answer, and a hidden page's renderer starves under load, so the answer gives the pages an acting call's lease.
@@ -453,6 +581,7 @@ final class AgentHost {
 
     private func pause(_ task: LiveTask, reason: String) {
         guard task.paused == nil else { return }
+        task.had = task.window.isInCard ? task.window.shown : nil
         task.paused = reason
         report(task, ["type": "paused", "reason": JSON(reason)])
         onChange?()
@@ -463,11 +592,25 @@ final class AgentHost {
         guard task.paused != nil else { return }
         task.paused = nil
         if !quietly { report(task, ["type": "resumed"]) }
+        if task.toldWaiting {
+            task.toldWaiting = false
+            onAsk?(task.record.name, spaceName(task), nil)
+        }
+        let waiters = task.inbox.takeHandBackWaiters()
+        if !waiters.isEmpty {
+            // These calls hear of the hand back now, so a later step doesn't hear of it again.
+            task.handedBack = false
+            task.window.wake(for: awakeFor)
+            waiters.finish(.success(handedBackReply(task)))
+        }
         onChange?()
     }
 
     private func pausedFailure(_ task: LiveTask) -> ControlFailure {
         let name = task.record.name
+        if task.paused == nil {
+            return ControlFailure("paused", "the user had task \(name)'s page and handed it back, so nothing ran")
+        }
         if let message = task.handoff {
             return ControlFailure("paused", "Task \(name) waits on the user for the handoff \"\(message)\", so nothing ran. It runs again when the user presses Done.")
         }
@@ -486,6 +629,7 @@ final class AgentHost {
             onAsk?(task.record.name, spaceName(task), nil)
             task.inbox.takeWaiters().finish(.failure(ControlFailure("task_gone", "task \(task.record.name) was suspended (\(reason)) before the user answered")))
         }
+        release(task, ControlFailure("task_closed", "task \(task.record.name) was suspended (\(reason)) while this call waited for the user, so nothing ran"))
         task.window.onPagesChanged = nil
         task.record.pages = currentURLs(task)
         task.record.state = .suspended
@@ -726,8 +870,12 @@ final class AgentHost {
             let known = task.window.pages.map { driven($0).agentID }.joined(separator: ", ")
             throw ControlFailure("unknown_page", "task \(task.record.name) has no page \(id), its pages are \(known.isEmpty ? "none" : known)")
         }
-        // Reads still work while the user holds the task, but nothing the agent sends may move the page under the user.
-        if task.paused != nil, ["input", "load", "go", "close", "files", "size"].contains(verb) { throw pausedFailure(task) }
+        // Reads still work while the user has the page, but no step may move it. A script's own reads count as steps,
+        // and a page just handed back takes none until the agent has heard of it.
+        if task.paused != nil || task.handedBack,
+           args["script"]?.bool == true || ["input", "load", "go", "close", "files", "size"].contains(verb) {
+            throw pausedFailure(task)
+        }
         if verb == "dialog" { return try answerDialog(task, page, args) }
         worked(task)
         if verb == "size" {

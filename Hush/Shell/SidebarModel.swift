@@ -45,6 +45,8 @@ struct SidebarAgent: Equatable {
     let color: NSColor
     let paused: Bool
     let ask: AgentHost.Ask.Kind?
+    // A call waits for the user to hand the page back.
+    var waiting = false
     // Claude's ask to change the user's Spaces came from this chat and waits on the user.
     var wantsOK = false
     let shown: Bool
@@ -57,7 +59,7 @@ struct SidebarAgent: Equatable {
     var group: ChatOrder.Group {
         switch run?.state {
         case .done?, .failed?, .stopped?: .finished
-        case .running?, nil: ask != nil || wantsOK ? .needsYou : .running
+        case .running?, nil: ask != nil || waiting || wantsOK ? .needsYou : .running
         }
     }
 }
@@ -110,6 +112,7 @@ struct SidebarClaudeRow: Equatable {
     let task: String
     let title: String
     let needsYou: Bool
+    var waiting = false
     let shown: Bool
     let working: Bool
     var doing: String? = nil

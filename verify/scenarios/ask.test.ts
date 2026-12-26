@@ -200,8 +200,8 @@ test("Cmd+E opens a panel beside the page whose field asks Claude about the show
     type: "stdio", command: join(homedir(), ".bun/bin/bun"), args: [join(repo, "agent/src/main.ts")],
     env: { HUSH_SOCKET: join(hush.dir, "control.sock"), HUSH_RUN: "ask:1" },
   } } });
-  // A handoff waits up to 600 s, so Claude Code's tool timeout outlasts it.
-  expect(env.MCP_TOOL_TIMEOUT).toBe("660000");
+  // A call waits as long as the user does, so Hush leaves Claude Code's own tool timeout alone.
+  expect(env.MCP_TOOL_TIMEOUT).toBeNull();
 
   // The panel shows the chat it asked, and the field takes focus back for a follow-up once the answer lands.
   s = await hush.waitFor("the chat", s => s.answerCard.run === "ask:1" && s.answerCard.inField && s.answerCard.canSend);
@@ -1229,6 +1229,31 @@ for (const [where, path, shot] of [
   await closePanel();
   await hush.key("w", "cmd");
   await hush.waitFor("the checkout tab closed", s => !s.tabs.general.open.some((t: any) => t.url.includes("/checkout")));
+});
+
+test("a chat's OK asked again after its wait ran out reads the click the user already made", async () => {
+  await hush.newTab(fixtures.url("/todo"));
+  let s = await hush.waitFor("the to-do tab", s => s.page?.title === "To do" && !s.page.loading);
+  await hush.key("e", "cmd");
+  await hush.waitFor("the empty panel", s => s.answerCard.open && s.answerCard.inField);
+  await hush.type("drive late");
+  await hush.key("return");
+  s = await hush.waitFor("Claude asking the user's OK", s => s.lends[0]?.drive === "asking" && s.drives[0]?.button.title === "Reject");
+  const chat = s.runs.at(-1).name;
+  const dir = join(hush.dir, "ask", chat.split(":")[1]);
+  const read = (file: string) => JSON.parse(readFileSync(join(dir, file), "utf8"));
+  await hush.waitFor("the wait that ran out", () => existsSync(join(dir, "pending.json")));
+  expect(read("pending.json")).toStartWith("approval_pending: ");
+  const page = s.drives[0].frame;
+  await hush.click(page.x + page.w / 2, page.y + page.h * 0.75);
+  await hush.waitFor("the user's OK sent the list", s => s.page?.title.startsWith("Sent"));
+  writeFileSync(join(dir, "go"), "");
+  await hush.waitFor("the repeated ask's answer", () => existsSync(join(dir, "approve.json")));
+  expect(read("approve.json")).toStartWith("approved: the user clicked it: Send the list");
+  await hush.waitFor("the chat's answer", s => run(s, chat)?.state === "done" && s.lends.length === 0);
+  await remove(chat);
+  await closePanel();
+  await hush.key("w", "cmd");
 });
 
 // The outline sits on a control in an open shadow root, which a sweep of the document alone never reaches.

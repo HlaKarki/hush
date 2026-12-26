@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { Cancelled, type Call } from "./call";
 import { ControlError } from "./control";
 import { foldRepeats } from "./events";
 import type { HushLink } from "./link";
@@ -214,7 +215,8 @@ export const definitions = [
       "Pages keep the user's color scheme, motion and contrast settings. The pointer stays where a click left it, so when a " +
       "page's hover tooltip covers something, move it away with page.mouse.move(x, y). Reach into an iframe with " +
       "page.frameLocator(selector). A page starts at 1280x800, and page.setViewportSize({ width, height }) sizes the current " +
-      "one alone, as a desktop page with no touch.",
+      "one alone, as a desktop page with no touch. A call waits while the user has the page in Hush. A handed_back result " +
+      "means the user had the page and nothing ran, or the code stopped where they took it, so read the page before the next step.",
     inputSchema: {
       type: "object",
       properties: {
@@ -230,7 +232,7 @@ export const definitions = [
   {
     name: "dialog",
     description: "Answer the dialog that paused a task's code, then wait for that code and return its result like " +
-      "execute. Hush dismisses a dialog nobody answers within 2 minutes.",
+      "execute. Hush dismisses a dialog nobody answers within 2 minutes. Like execute, it waits while the user has the page.",
     inputSchema: {
       type: "object",
       properties: {
@@ -246,7 +248,7 @@ export const definitions = [
     name: "handoff",
     description: "Ask the user to do a step only a person can do: a sign-in, a 2FA code, a push approval, a passkey or a captcha. " +
       "Hush notifies the user and waits until the user presses Done or Cancel in the task's bar, then returns the answer and the " +
-      "page as it is now. While it waits, execute, dialog and task_end refuse with paused. Never type or guess the user's " +
+      "page as it is now. While the user has the page, execute and dialog wait too, and task_end refuses with paused. Never type or guess the user's " +
       "credentials. When events say a saved password filled the sign-in, press its sign-in button instead of asking the user. " +
       "A tab the user lent is the user's own and the user is at it, so handoff refuses there: say in your answer what the user should do.",
     inputSchema: {
@@ -256,8 +258,8 @@ export const definitions = [
         message: { type: "string", description: "One sentence for the user, up to 300 characters, like: Sign in to GitHub with your work account." },
         wait_s: {
           type: "number",
-          description: "How long to wait, 1 to 600 seconds. Defaults to 600. When it runs out the task keeps waiting in " +
-            "Hush and handoff_pending comes back, so call handoff again with the same message.",
+          description: "Leave it out to wait until the user answers. With it, 1 to 600 seconds, handoff_pending comes back " +
+            "when the time runs out, while the task keeps waiting in Hush, so call handoff again with the same message.",
         },
       },
       required: ["task", "message"],
@@ -268,8 +270,9 @@ export const definitions = [
     description: "Ask the user's OK for a step that sends, posts, pays or deletes. Fill everything in first, then pass the ref of " +
       "the control that does the step, like the Send button. Hush outlines that control and notifies the user, and the user's own " +
       "click on it is the OK and the step at once, so never click it yourself. Returns approved or rejected and the page " +
-      "as it is now. While it waits, execute, dialog and task_end refuse with paused. On a tab the user lent, only the " +
-      "Ask Claude chat that was asked from that tab can ask.",
+      "as it is now. While it waits, execute and dialog wait too, and task_end refuses with paused. While the user has the " +
+      "page, approve waits until they hand it back and returns handed_back without asking, so take a new snapshot and call " +
+      "it again. On a tab the user lent, only the Ask Claude chat that was asked from that tab can ask.",
     inputSchema: {
       type: "object",
       properties: {
@@ -278,8 +281,8 @@ export const definitions = [
         ref: { type: "string", description: "The control's ref, like e12, from the current page's latest snapshot." },
         wait_s: {
           type: "number",
-          description: "How long to wait, 1 to 600 seconds. Defaults to 600. When it runs out the task keeps waiting in " +
-            "Hush and approval_pending comes back, so call approve again with the same summary and ref.",
+          description: "Leave it out to wait until the user answers. With it, 1 to 600 seconds, approval_pending comes back " +
+            "when the time runs out, while the task keeps waiting in Hush, so call approve again with the same summary and ref.",
         },
       },
       required: ["task", "summary", "ref"],
@@ -313,7 +316,7 @@ export const definitions = [
 
 // A task nobody has used for this long gives its pages back, and task_start wakes it where it was.
 const idleMs = Number(process.env.HUSH_AGENT_IDLE_MS) || 10 * 60_000;
-const heldTools = "execute, dialog and task_end";
+const whileHeld = "execute and dialog wait until the user hands it back, and task_end refuses";
 
 export class Tools {
   private sessions = new Map<string, WebKitSession>();
@@ -333,20 +336,20 @@ export class Tools {
   }
 
   // A replay passes the refs its step recorded, and the task's ref() finds each one again in today's snapshot.
-  async call(name: string, args: Record<string, any>, refs?: Step["refs"]): Promise<ToolResult> {
+  async call(name: string, args: Record<string, any>, refs?: Step["refs"], call?: Call): Promise<ToolResult> {
     const target = name === "task_start" ? args.name : args.task;
     // A field read can wait 1.5 s on a hidden page's renderer under load, so the idle clock holds from the call's start to its answer.
     const watched = typeof target === "string" && name !== "task_end" ? this.busy(target) : undefined;
     try {
       // Hush has already closed the pages of a suspend on its way, so the call waits until the sleep is undone.
       if (typeof target === "string") await this.suspending.get(target);
-      return await this.answer(name, args, target, refs);
+      return await this.answer(name, args, target, refs, call);
     } finally {
       if (watched) this.done(watched);
     }
   }
 
-  private async answer(name: string, args: Record<string, any>, target: any, refs?: Step["refs"]): Promise<ToolResult> {
+  private async answer(name: string, args: Record<string, any>, target: any, refs?: Step["refs"], call?: Call): Promise<ToolResult> {
     const records = this.record && actingTools.has(name) && typeof target === "string" && !lentName(target);
     const before = typeof target === "string" ? this.sessions.get(target) : undefined;
     const from = before && !before.gone ? before.where() : null;
@@ -355,7 +358,7 @@ export class Tools {
     if (typeof target === "string" && doingTools.has(name)) this.doing(target, name, args.doing);
     // Acting code can read a field and then leave its page, so the fields are read before it runs too.
     if (before && !before.gone && actingTools.has(name) && !readsAfterAct.has(name)) await before.collect();
-    const result = await this.dispatch(name, args);
+    const result = await this.dispatch(name, args, call);
     const after = typeof target === "string" && name !== "task_end" ? this.sessions.get(target) : undefined;
     if (after && !after.gone) await after.collect();
     if (records) await this.step(target, { tool: name, args, refs: {}, from, to: null }, result);
@@ -389,7 +392,7 @@ export class Tools {
     return session && !session.gone ? session.frame() : null;
   }
 
-  private async dispatch(name: string, args: Record<string, any>): Promise<ToolResult> {
+  private async dispatch(name: string, args: Record<string, any>, call?: Call): Promise<ToolResult> {
     try {
       switch (name) {
         case "spaces_list":
@@ -440,24 +443,24 @@ export class Tools {
         case "execute": {
           const session = await this.session(want(args, "task"));
           if (typeof args.code !== "string") throw new ToolError("bad_args", "code must be a string");
-          return executed(await session.execute(args.code, typeof args.timeout_ms === "number" ? args.timeout_ms : undefined));
+          return executed(await session.execute(args.code, typeof args.timeout_ms === "number" ? args.timeout_ms : undefined, call));
         }
         case "dialog": {
           const session = await this.session(want(args, "task"));
           if (typeof args.accept !== "boolean") throw new ToolError("bad_args", "accept must be true or false");
-          return executed(await session.dialog(args.accept, typeof args.text === "string" ? args.text : undefined, args.page));
+          return executed(await session.dialog(args.accept, typeof args.text === "string" ? args.text : undefined, args.page, call));
         }
         case "handoff": {
           const session = await this.session(want(args, "task"));
           const message = want(args, "message").trim();
-          const { answer, proof, events } = await session.handoff(message, waitSeconds(args.wait_s));
+          const { answer, proof, events } = await session.handoff(message, waitSeconds(args.wait_s), call);
           const head = answer === "done" ? `done: the user finished: ${message}` : "cancelled: the user pressed Cancel, so stop this step and tell the user what you needed";
           return text([head, ...proofLines(proof), ...eventLines(events)].join("\n"));
         }
         case "approve": {
           const session = await this.session(want(args, "task"));
           const summary = want(args, "summary").trim();
-          const { answer, proof, events } = await session.approve(summary, want(args, "ref"), waitSeconds(args.wait_s));
+          const { answer, proof, events } = await session.approve(summary, want(args, "ref"), waitSeconds(args.wait_s), call);
           const head = answer === "approved" ? `approved: the user clicked it: ${summary}` : `rejected: the user said no to: ${summary}, so don't do it and tell the user`;
           return text([head, ...proofLines(proof), ...eventLines(events)].join("\n"));
         }
@@ -483,6 +486,7 @@ export class Tools {
           throw new ToolError("unknown_tool", `hush has no tool ${name}`);
       }
     } catch (error) {
+      if (error instanceof Cancelled) throw error;
       return failure(error);
     }
   }
@@ -591,7 +595,7 @@ export class Tools {
     const pages = session.pages().map(p => `  ${p.id} ${shownURL(p.url)}${p.current ? " (current)" : ""}`);
     const held = paused === "handoff" ? ["paused: the task waits on the user's handoff, so call handoff with the same message to wait for the answer"]
       : paused === "approval" ? ["paused: the task waits on the user's OK, so take a snapshot and call approve with the same summary and the control's ref to wait for the answer"]
-      : paused ? [`paused: the user holds this task in Hush, so ${heldTools} refuse until the user hands it back`] : [];
+      : paused ? [`paused: the user holds this task in Hush, so ${whileHeld}`] : [];
     return text([`task ${task} in ${space}, ${resumed ? "resumed" : "started"}`, ...notes, ...held, "pages:", ...pages,
       ...proofLines(await session.proof())].join("\n"));
   }
@@ -663,8 +667,8 @@ function askTimeout(args: Record<string, any>): number {
   return wait * 1000 + 5000;
 }
 
-function waitSeconds(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? Math.min(Math.max(value, 1), 600) : 600;
+function waitSeconds(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(Math.max(value, 1), 600) : undefined;
 }
 
 function want(args: Record<string, any>, key: string): string {
@@ -733,7 +737,7 @@ function eventLines(events: TaskEvent[]): string[] {
       case "finished": return event.ok ? `  the paused code finished${event.value === undefined ? "" : `: ${event.value}`}`
         : `  the paused code failed: ${event.error}`;
       case "dropped": return `  ${event.count} older events dropped`;
-      case "paused": return `  the user took over the task in Hush, so ${heldTools} refuse until the user hands it back`;
+      case "paused": return `  the user took over the task in Hush, so ${whileHeld}`;
       case "resumed": return "  the user handed the task back, so it runs again";
       case "handoff": return event.answer === "done" ? "  the user finished the handoff, so the task runs again"
         : "  the user cancelled the handoff, so stop that step and tell the user what you needed";

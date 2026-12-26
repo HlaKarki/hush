@@ -213,6 +213,8 @@ final class BrowserWindow: NSObject, SidebarSource {
                 MainActor.assumeIsolated {
                     if name == NSWindow.didBecomeKeyNotification, let self { self.app.lastKeyed = self; if self.isPrivate { self.app.lastPrivate = self } }
                     self?.settleFront()
+                    // A sheet takes the key a turn after its window gives it up.
+                    if name == NSWindow.didResignKeyNotification { DispatchQueue.main.async { self?.app.agents?.userMoved() } }
                 }
             }
         }

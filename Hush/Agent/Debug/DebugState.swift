@@ -274,6 +274,7 @@ extension AppController {
                                      "needsYou": JSON(bar.info.needsYou),
                                      "button": bar.pause.isHidden ? .null : JSON(bar.pause.title),
                                      "buttonFrame": bar.pause.isHidden ? .null : shellFrame(bar.pause),
+                                     "buttonFill": bar.pause.isHidden ? .null : Self.colorName(bar.pause.solid),
                                      "backFrame": shellFrame(bar.back),
                                      "pickerFrame": bar.picker.isHidden ? .null : shellFrame(bar.picker),
                                      "pickerTitle": bar.picker.isHidden ? .null : JSON(bar.picker.title),
@@ -289,7 +290,7 @@ extension AppController {
                         "claims": JSON(task.window.panel.claimsOrderedIn), "key": JSON(task.window.panel.reallyKey),
                         "shownInCard": JSON(subject.claudeTask == task.record.name), "card": card,
                         "state": JSON(task.paused == nil ? "running" : "paused"), "reason": JSON(task.paused),
-                        "needsYou": JSON(task.ask != nil),
+                        "needsYou": JSON(task.ask != nil), "waiting": JSON(task.waiting),
                         "handoff": JSON(task.handoff), "approval": JSON(task.approval),
                         "pages": .array(task.window.pages.map { p in
                             ["url": JSON(p.url?.absoluteString), "title": JSON(p.title), "visibility": JSON(p.visibility),
@@ -594,6 +595,7 @@ extension AppController {
                         sidebar.claudeRows.rows[item.task].map { row in
                             ["task": JSON(item.task), "title": JSON(item.title), "needsYou": JSON(item.needsYou),
                              "shown": JSON(item.shown), "working": JSON(item.working), "doing": JSON(row.doingShown), "mark": JSON(row.detailShown),
+                             "tip": JSON(row.toolTip), "label": JSON(row.accessibilityLabel()),
                              "spins": JSON(sidebar.claudeRows.spinners[item.task].map { !$0.isHidden && $0.spins } ?? false), "frame": shellFrame(row)]
                         }
                     })],

@@ -69,10 +69,12 @@ final class ClaudeRowsView: NSView {
                 spinners[item.task] = spinner
                 return made
             }()
+            let (tip, said): (String?, String?) = item.waiting ? ("Claude is waiting for you", "Claude is waiting for you")
+                : item.yours ? ("You have this page. Hand it back when you're done.", "you have this page") : (nil, nil)
             row.set(title: item.title, icon: NSImage(systemSymbolName: "bubble.left", accessibilityDescription: nil), selected: item.shown)
-            row.setDetail(item.yours ? "Yours" : nil, tip: item.yours ? "You have this page. Hand it back when you're done." : nil)
+            row.setDetail(item.yours && !item.waiting ? "Yours" : nil, tip: tip)
             row.setDoing(item.doing, marked: false)
-            row.spoken = item.yours ? "\(item.title), you have this page" : nil
+            row.spoken = said.map { "\(item.title), \($0)" }
             dots[item.task]?.color = item.needsYou ? .systemOrange : nil
             spinners[item.task]?.isHidden = !item.working
             spinners[item.task]?.spins = item.working

@@ -463,6 +463,14 @@ final class AppController: NSObject, NSApplicationDelegate {
             // A chat the user reads right now takes the page beside it the moment its task needs the user.
             if ask != nil { main.claudeNeeds(task: task) }
         }
+        agents.onWaiting = { [weak self] task, space in self?.notifier.post(waiting: task, space: space) }
+        agents.userSees = { [weak self] name in
+            self?.windows.contains { browser in
+                guard browser.claudeTask == name, let window = browser.window else { return false }
+                return window.isKeyWindow || window.attachedSheet?.isKeyWindow == true
+            } ?? false
+        }
+        agents.onToast = { [weak self] text in self?.main.toast?.show(text, .note) }
     }
 
     private func wireNotes() {

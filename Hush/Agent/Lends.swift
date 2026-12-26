@@ -172,15 +172,15 @@ final class Lends {
 
     // A call still waiting gets the answer, and an answer that comes after every call gave up waits in the lend's events.
     private func settle(_ lend: Lend, yes: Bool) {
-        guard case .asking = lend.drive else { return }
+        guard case .asking(let summary) = lend.drive else { return }
         let waiters = lend.inbox.takeWaiters()
         lend.drive = lend.drive.answered
         let event = yes ? "approval_done" : "approval_rejected"
-        if waiters.isEmpty { lend.inbox.report(["type": JSON(event)]) }
+        let reply: JSON = ["answer": JSON(yes ? "approved" : "rejected"), "url": JSON(lend.page?.url?.absoluteString)]
+        if waiters.isEmpty { lend.inbox.miss("approval", summary, event: event, reply: reply) }
         log(lend.name, ["event": JSON(event)])
         if !yes { lend.page?.clearStage() }
         onAsk?(lend, nil)
-        let reply: JSON = ["answer": JSON(yes ? "approved" : "rejected"), "url": JSON(lend.page?.url?.absoluteString)]
         waiters.finish(.success(reply))
     }
 
@@ -266,7 +266,7 @@ final class Lends {
     }
 
     // hush-agent drives a lent tab with the task verbs, so each one gets its lent meaning here. Nil means not a task verb.
-    func handle(_ verb: String, name: String, args: [String: JSON]) async throws -> JSON? {
+    func handle(_ verb: String, name: String, args: [String: JSON], client: Int) async throws -> JSON? {
         if verb == "task.start" {
             throw ControlFailure("bad_name", "lent- names belong to tabs the user lends, so read one with snapshot and screenshot without task_start")
         }
@@ -307,8 +307,9 @@ final class Lends {
             let wait = AgentInbox.waitSeconds(args)
             switch TabDrive.ask(lend.drive, summary, driver: lend.driver, caller: args["run"]?.string) {
             case .success(let drive):
+                if let reply = lend.inbox.takeMissed("approval", summary) { return reply }
                 if let page = lend.page, !driven(page).agentStaged { throw AgentHost.lost }
-                return try await ask(lend, drive, summary: summary, wait: wait)
+                return try await ask(lend, drive, summary: summary, wait: wait, client: client, call: args["call"]?.string)
             case .failure(.readOnly), .failure(.otherChat):
                 throw ControlFailure("lent_tab", "\(name) is the user's own tab, so tell the user in chat what to do")
             case .failure(let refusal):
@@ -339,15 +340,21 @@ final class Lends {
         onChange?()
     }
 
-    private func ask(_ lend: Lend, _ drive: TabDrive, summary: String, wait: TimeInterval) async throws -> JSON {
+    private func ask(_ lend: Lend, _ drive: TabDrive, summary: String, wait: TimeInterval, client: Int, call: String?) async throws -> JSON {
         if drive != lend.drive {
             lend.drive = drive
+            lend.inbox.forgetMissed()
             log(lend.name, ["event": "approval", "summary": JSON(summary)])
             onAsk?(lend, summary)
             onChange?()
         }
         return try await lend.inbox.waitForAnswer(wait: wait, timeout: ControlFailure(
-            "approval_pending", "the user hasn't answered in \(Int(wait)) s. The tab keeps waiting in Hush, so call approve again with the same summary and ref to keep waiting."))
+            "approval_pending", "the user hasn't answered in \(Int(wait)) s. The tab keeps waiting in Hush, so call approve again with the same summary and ref to keep waiting."),
+            client: client, call: call)
+    }
+
+    func drop(_ failure: ControlFailure, where matches: (AskWaiter) -> Bool) {
+        for lend in all.values { lend.inbox.drop(failure, where: matches) }
     }
 
     private func failure(_ refusal: TabDrive.Refusal, _ lend: Lend) -> ControlFailure {
@@ -374,6 +381,7 @@ final class Lends {
             var row: [String: JSON] = ["name": JSON(lend.name), "space": JSON(lend.space), "state": "lent",
                                        "mode": JSON(lend.access(for: caller)), "pages": .array(pages)]
             if case .asking(let summary) = lend.drive { row["approval"] = JSON(summary) }
+            row["answered"] = JSON(lend.inbox.unread("approval"))
             rows.append(.object(row))
         }
         return rows

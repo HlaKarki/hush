@@ -114,7 +114,7 @@ export function describe(error: unknown): string {
   if (log >= 0) text = text.slice(0, log) + text.slice(log).split("\n").slice(0, 4).join("\n");
   if (text.includes("aria-ref=")) text += "\nRefs change when the page does, so take a new snapshot.";
   // The Function constructor puts two header lines before the body.
-  const line = error.stack?.match(/at anonymous \([^)]*:(\d+):\d+\)/)?.[1];
+  const line = error.stack?.match(/at (?:async )?anonymous \([^)]*:(\d+):\d+\)/)?.[1];
   if (line && Number(line) > 2) text += `\nat line ${Number(line) - 2} of the code`;
   return clip(text.trim(), 2000);
 }

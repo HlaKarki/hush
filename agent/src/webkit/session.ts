@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { Cancelled, type Call } from "../call";
 import { ControlError, type ControlClient } from "../control";
 import { compareSnapshots, type SnapshotChange } from "../diff";
 import { withRun, type HushLink } from "../link";
@@ -20,12 +22,15 @@ import { Feed, MissingError, Page, strict, WkDialog, type Locator, type Wire, ty
 type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; snapshot?: string; snapshotURL?: string; dialog?: Held; filledURL?: string };
 type Held = { dialog: WkDialog; kind: string; message: string };
 type Outcome = { value?: unknown; failure?: unknown };
-type Paused = { run: Promise<Outcome>; code: string; from: string | null; started: number; claimed: boolean };
+type Script = { from: number; refused?: ControlError };
+type Paused = { run: Promise<Outcome>; script: Script; code: string; from: string | null; started: number; claimed: boolean };
 
 const frameWidth = 800;
 const frameBytes = 700_000;
 // A Space's profile once took 42 s to open on a Mac short of memory, so a start waits well past the control client's 15 s.
 const startLimit = 60_000;
+// Hush answers one ask within 600 s, so a longer wait asks again.
+const sliceMs = Number(process.env.HUSH_AGENT_SLICE_MS) || 600_000;
 
 // WebKit has no CDP, so each page of a task is driven through Hush's wk verbs and reports its changes on the control connection.
 export class WebKitSession implements Wire {
@@ -37,6 +42,12 @@ export class WebKitSession implements Wire {
   private queue: TaskEvent[] = [];
   private dropped = 0;
   private paused: Paused | undefined;
+  // Set for what a script itself sends. Once a takeover refuses one of its steps, none of the later ones reach the page.
+  private readonly scripts = new AsyncLocalStorage<Script>();
+  // A script that was running when the user had the page stops too, even when another call heard of the hand back.
+  private handBacks = 0;
+  // The page the last result showed, so a hand back can say it is gone.
+  private seen: Entry | undefined;
   private dialogWaiters = new Set<(entry: Entry) => void>();
   private staged: { entry: Entry; ref: string } | undefined;
   private notes: Map<string, RefDesc | null> | undefined;
@@ -160,13 +171,16 @@ export class WebKitSession implements Wire {
 
   async call(page: string, verb: string, args: Record<string, unknown> = {}, ms?: number): Promise<any> {
     this.check();
+    this.refuseStopped();
+    const script = this.scripts.getStore();
     try {
       // Hush lets only the Ask Claude chat that lent a tab act in it, so a lent tab's verbs say which chat is asking.
-      return await this.control.call(`wk.${verb}`, withRun({ name: this.name, page, ...args }), ms ?? 15_000);
+      return await this.control.call(`wk.${verb}`, withRun({ name: this.name, page, ...args, ...(script ? { script: true } : {}) }), ms ?? 15_000);
     } catch (error) {
       if (!(error instanceof ControlError)) throw error;
       if (error.code === "js") throw new Error(error.reason);
       if (error.code === "not_on_webkit") throw new MissingError(error.reason);
+      if (error.code === "paused" && script) script.refused = error;
       if (["paused", "read_only", "taken_back", "lent_tab", "lent_dialog", "size_refused", "unknown_task", "tab_asleep"].includes(error.code)) {
         throw new ToolError(error.code, error.reason);
       }
@@ -180,7 +194,13 @@ export class WebKitSession implements Wire {
 
   async newPage(): Promise<Page> {
     const seq = this.feed.seq;
-    const { targetID } = await this.control.call("task.open", { name: this.name, url: "about:blank" });
+    this.refuseStopped();
+    const { targetID } = await this.control.call("task.open", { name: this.name, url: "about:blank" }).catch((error: unknown) => {
+      if (!(error instanceof ControlError) || error.code !== "paused") throw error;
+      const script = this.scripts.getStore();
+      if (script) script.refused = error;
+      throw new ToolError(error.code, error.reason);
+    });
     const entry = this.track(targetID, true);
     // The blank page's own load would end a goto that starts before it finishes, so the page is handed over loaded.
     await this.feed.wait(e => e.page === targetID && e.type === "nav" && e.phase === "finish", 2000, seq).catch(() => {});
@@ -198,22 +218,29 @@ export class WebKitSession implements Wire {
     return new Promise(resolve => page.once("dialog", resolve));
   }
 
-  async execute(code: string, timeoutMs = 30_000): Promise<Executed> {
-    await this.act();
+  async execute(code: string, timeoutMs = 30_000, call?: Call): Promise<Executed> {
+    await this.act(call);
     await this.collect();
     const open = this.openDialog();
     if (open) {
       throw new ToolError("dialog_open", `${open.id} has a ${open.dialog!.kind} open, so answer it with the dialog tool first`,
         await this.proof(), await this.drain());
     }
-    const paused: Paused = { run: this.run(code, timeoutMs), code, from: this.current?.page.url() ?? null, started: performance.now(), claimed: true };
-    return this.follow(paused);
+    const script: Script = { from: this.handBacks };
+    const paused: Paused = { run: this.scripts.run(script, () => this.run(code, timeoutMs)), script, code, from: this.current?.page.url() ?? null, started: performance.now(), claimed: true };
+    return this.follow(paused, call);
   }
 
-  async dialog(accept: boolean, text?: string, page?: string): Promise<Executed> {
-    await this.act();
+  async dialog(accept: boolean, text?: string, page?: string, call?: Call): Promise<Executed> {
+    await this.act(call);
     await this.collect();
-    const entry = page ? this.pick(page) : this.openDialog();
+    let entry: Entry | undefined;
+    try {
+      entry = page ? this.pick(page) : this.openDialog();
+    } catch (error) {
+      if (!(error instanceof ToolError)) throw error;
+      throw new ToolError(error.code, error.message, await this.proof(), await this.drain());
+    }
     const held = entry?.dialog;
     if (!entry || !held) {
       throw new ToolError("no_dialog", `${page ?? `task ${this.name}`} has no dialog open, so check events for one Hush dismissed`,
@@ -225,11 +252,11 @@ export class WebKitSession implements Wire {
     if (paused) paused.claimed = true;
     await (accept ? held.dialog.accept(text) : held.dialog.dismiss()).catch(() => {});
     this.log({ event: "dialog", page: entry.id, kind: held.kind, accept });
-    if (paused) return this.follow(paused);
+    if (paused) return this.follow(paused, call);
     return { proof: await this.proof(), events: await this.drain(), ms: 0 };
   }
 
-  private async follow(paused: Paused): Promise<Executed> {
+  private async follow(paused: Paused, call?: Call): Promise<Executed> {
     let stop = () => {};
     const opened = new Promise<"dialog">(resolve => {
       const waiter = () => resolve("dialog");
@@ -247,7 +274,7 @@ export class WebKitSession implements Wire {
       this.log({ event: "execute", code: sha12(paused.code), from: paused.from, paused: true });
       return { proof, events, ms: Math.round(performance.now() - paused.started), paused: true };
     }
-    return this.settle(paused, first);
+    return this.settle(paused, first, call);
   }
 
   private run(code: string, timeoutMs: number): Promise<Outcome> {
@@ -269,8 +296,24 @@ export class WebKitSession implements Wire {
     }
   }
 
-  private async settle(paused: Paused, { value, failure }: Outcome): Promise<Executed> {
+  private async settle(paused: Paused, { value, failure }: Outcome, call?: Call): Promise<Executed> {
+    const script = paused.script, refused = script.refused;
     const ms = Math.round(performance.now() - paused.started);
+    if (refused && call) {
+      const planned = this.current;
+      // An older Hush refuses the wait too, so the script's own result stands.
+      const back = await this.waitForHandBack(call).catch((error: unknown) => {
+        if (!(error instanceof ControlError) || error.code !== "paused") throw error;
+        return undefined;
+      });
+      if (back || script.from !== this.handBacks) {
+        this.log({ event: "execute", code: sha12(paused.code), from: paused.from, ms, ok: false, ...this.why(failure ?? refused) });
+        const how = failure ? "The script stopped when the user took the page" : "The script caught the refusal and went on";
+        const where = failure ? describe(failure).replace(refused.reason, "").trim() : "";
+        throw await this.handedBack(back?.page, planned,
+          `the user had this page and handed it back. ${how}, and nothing after that ran on the page.${where ? `\n${where}` : ""}`);
+      }
+    }
     const proof = await this.proof(value === undefined || failure ? proofSnapshotCap : valueSnapshotCap);
     const events = await this.drain();
     this.log({ event: "execute", code: sha12(paused.code), from: paused.from, to: proof.page ? shownURL(proof.url) : null, ms, ok: !failure, ...this.why(failure) });
@@ -292,9 +335,10 @@ export class WebKitSession implements Wire {
     return { value: render(value), proof, events, ms };
   }
 
-  private finishedLate(paused: Paused, { value, failure }: Outcome) {
+  private finishedLate(paused: Paused, outcome: Outcome) {
     if (paused.claimed) return;
     if (this.paused === paused) this.paused = undefined;
+    const { value } = outcome, failure = outcome.failure ?? paused.script.refused;
     this.push(failure ? { type: "finished", ok: false, error: describe(failure) } : { type: "finished", ok: true, value: render(value) });
     this.log({ event: "execute", code: sha12(paused.code), from: paused.from, ms: Math.round(performance.now() - paused.started), ok: !failure, late: true, ...this.why(failure) });
   }
@@ -339,6 +383,7 @@ export class WebKitSession implements Wire {
     const entry = this.current;
     const none: Proof = { page: null, url: "", title: "", snapshot: { kind: "none" } };
     if (!entry || entry.page.closed) return none;
+    this.seen = entry;
     const title = entry.dialog ? "" : await within(2000, entry.page.title(), () => new Error("no title")).catch(() => "");
     let snapshot: Proof["snapshot"];
     try {
@@ -389,25 +434,74 @@ export class WebKitSession implements Wire {
       `and to see the network, ${watchInstead}`);
   }
 
-  async act() {
+  // With a call, a page the user holds keeps it open until the hand back. Without one, Hush refuses at once.
+  async act(call?: Call, planned = this.seen ?? this.current) {
     this.check();
+    let back: { page?: string } | undefined;
     try {
-      await this.control.call("task.act", withRun({ name: this.name }));
+      if (call) back = await this.waitForHandBack(call);
+      else await this.control.call("task.act", withRun({ name: this.name }));
     } catch (error) {
       if (error instanceof ControlError && error.code === "paused") {
         throw new ToolError(error.code, error.reason, await this.proof(), await this.drain());
       }
       throw error;
     }
+    if (back) throw await this.handedBack(back.page, planned, "the user had this page and handed it back, so nothing ran");
   }
 
-  async handoff(message: string, waitS: number): Promise<{ answer: "done" | "cancelled"; proof: Proof; events: TaskEvent[] }> {
+  private async waitForHandBack(call: Call): Promise<{ page?: string } | undefined> {
+    const id = randomUUID();
+    const reply = await call.wait(this.control.call("task.act", withRun({ name: this.name, wait: true, call: id }), 0), () => this.unwait(id));
+    return reply?.handed_back ? reply : undefined;
+  }
+
+  // An older Hush has no task.unwait and never waits, so a refusal here means nothing.
+  private unwait(id: string) {
+    this.control.call("task.unwait", { call: id }).catch(() => {});
+  }
+
+  private async handedBack(page: string | undefined, planned: Entry | undefined, head: string): Promise<ToolError> {
+    this.handBacks++;
+    // The user may have picked another of the task's pages, so the result shows the one they had.
+    const had = page ? this.byAgent.get(page) : undefined;
+    if (had) this.current = had;
+    const gone = planned?.page.closed ? `\npage ${planned.id} is gone, the user closed it` : "";
+    return new ToolError("handed_back", head + gone, await this.proof(), await this.drain());
+  }
+
+  private refuseStopped() {
+    const script = this.scripts.getStore();
+    if (!script) return;
+    if (script.from !== this.handBacks) script.refused ??= new ControlError("paused", "the user had this page and handed it back, so nothing ran");
+    if (script.refused) throw new ToolError("paused", script.refused.reason);
+  }
+
+  // With no waitS the ask waits as long as the user takes, and asking again tells them nothing new.
+  private async ask(verb: string, args: Record<string, unknown>, waitS: number | undefined, call?: Call): Promise<any> {
+    const seconds = waitS ?? Math.max(1, sliceMs / 1000);
+    const id = randomUUID();
+    const asks = async () => {
+      for (;;) {
+        try {
+          // Hush always answers by wait_s on a clock that stops while the Mac sleeps, so a timer here would fire first.
+          return await this.control.call(verb, { ...args, wait_s: seconds, call: id }, 0);
+        } catch (error) {
+          const pending = error instanceof ControlError && error.code.endsWith("_pending");
+          if (!pending || waitS !== undefined || call?.cancelled) throw error;
+        }
+      }
+    };
+    return call ? call.wait(asks(), () => this.unwait(id)) : asks();
+  }
+
+  async handoff(message: string, waitS?: number, call?: Call): Promise<{ answer: "done" | "cancelled"; proof: Proof; events: TaskEvent[] }> {
     this.check();
-    const reply = await this.control.call("task.handoff", { name: this.name, message, wait_s: waitS }, waitS * 1000 + 5000);
+    const reply = await this.ask("task.handoff", { name: this.name, message }, waitS, call);
     return { answer: reply.answer === "done" ? "done" : "cancelled", proof: await this.proof(), events: await this.drain() };
   }
 
-  async approve(summary: string, ref: string, waitS: number): Promise<{ answer: "approved" | "rejected"; proof: Proof; events: TaskEvent[] }> {
+  async approve(summary: string, ref: string, waitS?: number, call?: Call): Promise<{ answer: "approved" | "rejected"; proof: Proof; events: TaskEvent[] }> {
     this.check();
     // The stage would outline a control on the user's own tab before Hush could refuse, so only the chat that lent it gets that far.
     if (this.started.lent && !["drive", "taken"].includes((await lentInfo(this.control, this.name)).mode)) {
@@ -417,25 +511,44 @@ export class WebKitSession implements Wire {
     this.refuseDialog(entry);
     this.note(ref, entry);
     if (!(await this.armed(entry, ref))) {
-      // An armed stage on the user's tab already waits on the user, so only a new one asks Hush whether the chat may still act.
-      if (this.started.lent) await this.act();
-      await this.unstage();
-      await this.stage(entry, ref);
+      const asked = await this.asking(summary);
+      // An answered ask has nothing left to stage, and the user's click may have moved the page past the ref.
+      if (asked !== "answered") {
+        // An armed stage on the user's tab already waits on the user, so only a new one asks Hush whether the chat may still act.
+        if (this.started.lent) await this.act();
+        // A task already waiting on this OK would hold the act until the user answers, so only another one asks.
+        else if (asked !== "waiting") await this.act(call);
+        await this.unstage();
+        await this.stage(entry, ref);
+      }
     }
     const seq = this.feed.seq;
     let reply: any;
     try {
-      reply = await this.control.call("task.approve", withRun({ name: this.name, summary, wait_s: waitS }), waitS * 1000 + 5000);
+      reply = await this.ask("task.approve", withRun({ name: this.name, summary }), waitS, call);
     } catch (error) {
-      if (!(error instanceof ControlError && error.code === "approval_pending")) await this.unstage();
+      // The ask stays on the user's screen after a cancel or a wait that ran out, so its outline stays too.
+      if (!(error instanceof Cancelled || (error instanceof ControlError && error.code === "approval_pending"))) await this.unstage();
+      // The user can take the page between the act and the ask, so this waits for the hand back like the act would.
+      if (error instanceof ControlError && error.code === "paused" && !this.started.lent) await this.act(call, entry);
       if (error instanceof ControlError && (error.code === "paused" || error.code === "approval_lost")) {
         throw new ToolError(error.code, error.reason, await this.proof(), await this.drain());
       }
+      // Hush takes Claude as still inside the call until a drain, so a failure drains too.
+      if (error instanceof ControlError) throw new ToolError(error.code, error.reason, undefined, await this.drain());
       throw error;
     }
     await this.unstage();
     if (reply.answer === "approved") await entry.page.settleNavigation(seq);
     return { answer: reply.answer === "approved" ? "approved" : "rejected", proof: await this.proof(), events: await this.drain() };
+  }
+
+  // Hush keeps an answer no call heard until Claude reads it, and a repeat of the ask takes it.
+  private async asking(summary: string): Promise<"waiting" | "answered" | undefined> {
+    const tasks: { name: string; approval?: string | null; answered?: string | null }[] = await this.control.call("task.list");
+    const task = tasks.find(task => task.name === this.name);
+    if (task?.approval === summary.trim()) return "waiting";
+    if (task?.answered === summary.trim()) return "answered";
   }
 
   private async armed(entry: Entry, ref: string): Promise<boolean> {

@@ -64,6 +64,8 @@ final class AgentWindow {
     var onCrashed: ((HushPage, PageCrash) -> Void)?
     // Each page passes here before its first load, so a page hush-agent drives gets its scripts in time.
     var onTake: ((HushPage) -> Void)?
+    // A page came into the card.
+    var onShown: ((HushPage) -> Void)?
     private let downloads: URL
     private let profile: HushProfile
     private var rest: DispatchWorkItem?
@@ -141,6 +143,7 @@ final class AgentWindow {
         stage.adoptClaudePage(page)
         page.markVisible()
         lease(leased)
+        onShown?(page)
         onPagesChanged?()
         return true
     }
@@ -165,6 +168,7 @@ final class AgentWindow {
         shown = page
         stage.adoptClaudePage(page)
         page.markVisible()
+        onShown?(page)
         onPagesChanged?()
     }
 

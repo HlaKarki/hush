@@ -700,8 +700,6 @@ final class ClaudeRuns {
                                                model: run.pick ?? accountModel, effort: run.effort,
                                                prompt: ClaudeLaunch.prompt(space: run.spaceName, lend: run.lend,
                                                                            reads: run.reads.map { (name: $0.name, title: $0.title) }))
-            // A handoff waits up to 600 s, so Claude Code's own tool timeout has to outlast it.
-            environment["MCP_TOOL_TIMEOUT"] = "660000"
         }
         // macOS counts a child as Hush and opens the guarded profile folder to it, so the program starts as its own app.
         process.executableURL = paths.disclaim

@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, jest, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,8 +13,8 @@ afterAll(() => {
 });
 
 // A stand-in Hush that answers hello the way the real one does and the verbs a WebKit task start sends.
-// A test can drop its connections while it keeps listening.
-type Fake = { calls: string[]; drop(): void };
+// A test can drop its connections while it keeps listening, or name a verb it leaves unanswered.
+type Fake = { calls: string[]; mute?: string; drop(): void };
 const fakes = new Map<string, Fake>();
 function fakeHush(name: string): string {
   const path = join(dir, `${name}.sock`);
@@ -44,6 +44,7 @@ function fakeHush(name: string): string {
           const { id, verb, args } = JSON.parse(socket.data.buffer.slice(0, newline));
           socket.data.buffer = socket.data.buffer.slice(newline + 1);
           if (verb !== "hello") fake.calls.push(verb);
+          if (verb === fake.mute) continue;
           socket.write(JSON.stringify({ id, ok: true, result: answers[verb]?.(args) ?? {} }) + "\n");
         }
       },
@@ -85,6 +86,30 @@ test("a task_start on a task the lost connection held reaches Hush again, though
   expect(JSON.stringify(again.content[0])).toContain("task pay in general, resumed\\n");
   expect(fakes.get(path)!.calls.filter(verb => verb === "task.start").length).toBe(2);
   await tools.close();
+});
+
+test("a task_start waits a minute for a Space's profile to open, then says to call it again", async () => {
+  const path = fakeHush("slow");
+  const fake = fakes.get(path)!;
+  fake.mute = "task.start";
+  const tools = new Tools(new HushLink(path), { record: false });
+  const turn = () => new Promise(done => setImmediate(done));
+  jest.useFakeTimers();
+  try {
+    let said: string | undefined;
+    const started = tools.call("task_start", { name: "pay", space: "work", allow: ["127.0.0.1"] }).then(result => { said = JSON.stringify(result.content[0]); });
+    while (!fake.calls.includes("task.start")) await turn();
+    jest.advanceTimersByTime(59_000);
+    await turn();
+    expect(said).toBeUndefined();
+    jest.advanceTimersByTime(1_000);
+    await started;
+    expect(said).toContain("still_opening: Hush hasn't opened the work Space's profile in 60 s");
+    expect(said).toContain("call task_start again with the same name");
+  } finally {
+    jest.useRealTimers();
+    await tools.close();
+  }
 });
 
 test("the tasks folder sits beside the socket HUSH_SOCKET names, or else beside the default one", () => {

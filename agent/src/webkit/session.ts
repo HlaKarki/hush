@@ -24,6 +24,8 @@ type Paused = { run: Promise<Outcome>; code: string; from: string | null; starte
 
 const frameWidth = 800;
 const frameBytes = 700_000;
+// A Space's profile once took 42 s to open on a Mac short of memory, so a start waits well past the control client's 15 s.
+const startLimit = 60_000;
 
 // WebKit has no CDP, so each page of a task is driven through Hush's wk verbs and reports its changes on the control connection.
 export class WebKitSession implements Wire {
@@ -74,6 +76,10 @@ export class WebKitSession implements Wire {
     try {
       const started: Started = await control.call("task.start", {
         name: args.name, space: args.space, allow: args.allow, take: args.take ?? false, run: process.env.HUSH_RUN,
+      }, startLimit).catch((error: unknown) => {
+        if (!(error instanceof ControlError) || error.code !== "timeout") throw error;
+        throw new ToolError("still_opening", `Hush hasn't opened the ${args.space} Space's profile in ${startLimit / 1000} s, which happens when the Mac is ` +
+          "short of memory, so call task_start again with the same name to keep waiting");
       });
       const session = new WebKitSession(started, link, control, args.allow, secrets);
       session.stop = stop;

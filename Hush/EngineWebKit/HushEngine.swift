@@ -255,6 +255,7 @@ final class HushEngine: NSObject {
     func profile(folder: String?, name: String) async throws -> HushProfile {
         let map = await hostMap.value
         if let folder, let loaded = profiles[folder] { return loaded }
+        let start = Date()
         let entry: ProfileList.Entry
         if let folder, let known = book.entries.first(where: { $0.folder == folder }) {
             entry = known
@@ -275,7 +276,7 @@ final class HushEngine: NSObject {
         }
         profiles[profile.folder] = profile
         await profile.restoreSessionCookies()
-        Log.line("profile ready: \(profile.name) in \(profile.folder)")
+        Log.line("profile ready: \(profile.name) in \(profile.folder) after \(Int(Date().timeIntervalSince(start) * 1000)) ms")
         return profile
     }
 

@@ -5,8 +5,9 @@ MainActor.assumeIsolated { StallWatch.start() }
 
 // macOS's AutoFill popup joins the window as a child and AppKit then moves a test instance's task windows onto a screen, so a test instance turns it off.
 // AppKit draws a layer over 768 by 768 px on its GPU path, which takes 30 ms or more a redraw in a window on no screen, so a test instance turns that off too.
+// After a few killed launches macOS asks on the screen whether to reopen the windows, and some scenarios kill Hush, so a test instance ignores saved windows.
 if CommandLine.arguments.contains("--hush-test") {
-    UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicsEnabled": false, "NSViewCanUseGPUAcceleration": false])
+    UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicsEnabled": false, "NSViewCanUseGPUAcceleration": false, "ApplePersistenceIgnoreState": true])
     // A view made before the watch goes unseen, so a test instance starts it before anything can make one.
     HushEngine.watchStores()
 }

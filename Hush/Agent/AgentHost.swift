@@ -574,6 +574,7 @@ final class AgentHost {
     }
 
     private func worked(_ task: LiveTask) {
+        guard task.paused == nil else { return }
         task.rest?.cancel()
         let rest = DispatchWorkItem { [weak self, weak task] in
             task?.working = false

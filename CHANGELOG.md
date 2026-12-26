@@ -12,6 +12,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - Claude can empty a field and select all of it with ⌘A. Both failed on every page.
 - A shortcut Claude presses no longer runs one of your extensions.
 - You can pick a file to upload in a tab you lent to Claude, where the file picker never opened.
+- After you hand a page back, its row shows Claude at work only once Claude acts on it.
 
 ## 2026-12-15
 

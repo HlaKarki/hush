@@ -128,7 +128,8 @@ test("a click in the page takes the task over, the agent is refused until Hand b
   await Bun.sleep(twoIntervals);
   expect(task(await hush.state()).pages[0].title).toBe("Form");
 
-  await handBack();
+  // Hush refused both calls above and the one before Hand back, so none of them is work and the row doesn't spin.
+  expect((await handBack()).sidebar.claude.rows).toMatchObject([{ task: "peek", working: false, spins: false }]);
   // The page goes back into the task's own window, where the agent's next read keeps it drawing.
   await hush.waitFor("the page back in its window", s => task(s).pages.every((p: any) => p.host === "task"));
   const after = await mcp.tool("execute", { task: "peek", code: "return 7" });

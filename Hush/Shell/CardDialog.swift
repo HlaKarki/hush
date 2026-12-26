@@ -36,7 +36,10 @@ final class CardDialog: NSObject, PageDialogPresenter, NSTextFieldDelegate {
 
     func dismissDialog(from page: HushPage) { drop(page) }
 
-    func withdraw(from page: HushPage) { drop(page) }
+    func withdraw(from page: HushPage) {
+        if let showing, showing.page === page, showing.dialog.kind == .prompt { page.promptDraft = showing.fields.first?.stringValue }
+        drop(page)
+    }
 
     // Puts the keyboard back in the dialog, and says whether one shows.
     @discardableResult
@@ -77,7 +80,7 @@ final class CardDialog: NSObject, PageDialogPresenter, NSTextFieldDelegate {
         case .beforeUnload: [leave, "Stay"]
         case .signIn: ["Sign In", "Cancel"]
         }
-        let fields = Self.fields(for: dialog)
+        let fields = Self.fields(for: dialog, draft: page.promptDraft)
         for field in fields { field.delegate = self }
         showing = Showing(dialog: dialog, page: page, fields: fields, reply: reply)
         view.show(title: dialog.kind == .beforeUnload ? "Leave this page?" : dialog.title,
@@ -127,10 +130,10 @@ final class CardDialog: NSObject, PageDialogPresenter, NSTextFieldDelegate {
         return true
     }
 
-    private static func fields(for dialog: PageDialog) -> [NSTextField] {
+    private static func fields(for dialog: PageDialog, draft: String?) -> [NSTextField] {
         switch dialog.kind {
         case .prompt:
-            return [LineField(string: dialog.defaultText ?? "")]
+            return [LineField(string: draft ?? dialog.defaultText ?? "")]
         case .signIn:
             let user = LineField(string: "")
             user.placeholderString = "Username"

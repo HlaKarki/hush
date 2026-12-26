@@ -89,6 +89,14 @@ test("prompt() starts with the page's default text and returns what was typed", 
   await hush.capture("prompt-sheet");
   await hush.key("a", "cmd");
   await hush.type("sam");
+  // What was typed waits with the tab, as the page's question does.
+  const tab = (await hush.state()).tabs.general.active;
+  await hush.newTab(fixtures.url("/hello"));
+  await hush.waitFor("another tab with no sheet", s => s.page?.title === "Hello" && s.sheet === null);
+  await hush.key("tab", "ctrl");
+  await hush.flags();
+  const back = await hush.waitFor("the prompt back with its tab", s => s.tabs.general.active === tab && s.sheet?.kind === "prompt");
+  expect(back.sheet.text).toBe("sam");
   await hush.key("return");
   await settlesOn("prompt sam");
 });

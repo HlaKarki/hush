@@ -84,6 +84,8 @@ final class HushPage: NSObject {
     }
     private var presented: (dialog: PageDialog, reply: (PageDialogAnswer) -> Void)?
     var openDialog: DialogTicket?
+    // Kept off the dialog itself, so an agent never reads what the user typed.
+    var promptDraft: String?
     var signIns: [SignIn] = []
     private var openSignIn: SignIn?
     struct SignIn {
@@ -895,6 +897,7 @@ final class HushPage: NSObject {
             runAfterDialog()
         }
         presented = (dialog, reply)
+        promptDraft = nil
         dialogs.present(dialog, from: self, reply: reply)
     }
 

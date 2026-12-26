@@ -19,6 +19,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 ### Fixed
 
 - Claude typing in its page no longer moves your keyboard there, so what you type in the Ask panel beside it stays in the panel.
+- What you type into a page's prompt box stays there when you leave the tab and come back.
 - Claude no longer loses its place in a field when you click away from the page or its page comes into view.
 - Claude no longer gives up on a task when its Space takes more than 15 seconds to open on a busy Mac.
 - Claude can empty a field and select all of it with ⌘A. Both failed on every page.

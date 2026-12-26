@@ -18,7 +18,7 @@ import { center, row } from "../lib/sidebar";
 // tab, its answer showing as claude writes it, with the panel following the end only while the user reads there.
 // A chat acts in the tab it was asked from: a glow and a pill show from its first act, the user's click on the outlined control
 // is the OK, and any other click or key of theirs waits for the pill's Take over. The chat's next step then waits for Hand back,
-// and the pill's Stop stops the chat. A fake claude stands in.
+// and the pill's Stop stops the chat. The pill keeps off the outlined control. A fake claude stands in.
 const fixtures = serveFixtures();
 const fake = join(repo, "verify/.build/fake-claude");
 mkdirSync(join(repo, "verify/.build"), { recursive: true });
@@ -1257,6 +1257,171 @@ test("a chat acts in the tab the user asked from behind a glow and a pill, the u
   await closePanel();
 });
 
+// Claude runs the code in the shown tab and stays at work there, so a test can try what the user's own hands still do around it.
+async function driven(code: string) {
+  await hush.key("e", "cmd");
+  await hush.waitFor("the empty panel", s => s.answerCard.open && s.answerCard.inField);
+  await hush.type(`drive run ${code}`);
+  await hush.key("return");
+  const s = await hush.waitFor("Claude at work in the tab", s => s.drives.length === 1 && s.lends[0]?.drive === "driving");
+  return s.runs.at(-1).name as string;
+}
+
+async function stopped(chat: string) {
+  await hush.click(...center((await hush.state()).drives[0].stop.frame));
+  await hush.waitFor("the chat stopped", s => run(s, chat)?.state === "stopped" && s.lends.length === 0 && s.drives.length === 0);
+  await remove(chat);
+  await closePanel();
+}
+
+const letter = async () => (await hush.call("debug.eval", { js: "return document.querySelector('textarea').value" }) as any).value as string;
+const lettered = async (what: string, test: (text: string) => boolean) => {
+  const end = performance.now() + 5000;
+  while (!test(await letter())) {
+    if (performance.now() > end) throw new Error(`the letter never read ${what}, it reads ${JSON.stringify(await letter())}`);
+    await Bun.sleep(50);
+  }
+};
+
+test("undo and redo from a field outside the page never reach the page, whether Claude or the user typed there", async () => {
+  await hush.newTab(fixtures.url("/compose"));
+  await hush.waitFor("the letter", s => s.page?.title === "Compose" && !s.page.loading);
+  const chat = await driven(`await page.locator("textarea").click(); await page.keyboard.type("Dear")`);
+  await lettered("Dear", text => text === "Dear");
+  const outside = async (text: string) => {
+    for (const shift of [[], ["shift"]] as "shift"[][]) {
+      await hush.key("z", "cmd", ...shift);
+      await Bun.sleep(300);
+      expect(await letter()).toBe(text);
+    }
+  };
+  await hush.waitFor("the keyboard in the chat's answer", s => s.responder.class === "AnswerText");
+  await outside("Dear");
+  await hush.key("l", "cmd");
+  await hush.waitFor("the address field", s => s.responder.inAddress);
+  await outside("Dear");
+  // In the page itself they work as ever once the user has it.
+  await hush.key("l", "cmd", "shift");
+  await hush.waitFor("the tab taken over", s => s.lends[0]?.drive === "taken" && s.responder.inPage);
+  await hush.type("!");
+  await lettered("the user's own key", text => text === "Dear!");
+  await hush.key("z", "cmd");
+  await lettered("an undo", text => text !== "Dear!");
+  await hush.key("z", "cmd", "shift");
+  await lettered("a redo", text => text === "Dear!");
+  await hush.key("l", "cmd");
+  await hush.waitFor("the address field again", s => s.responder.inAddress);
+  await outside("Dear!");
+  await stopped(chat);
+  await hush.key("w", "cmd");
+});
+
+test("a page that prints by itself leaves the address the user is typing", async () => {
+  await hush.newTab(fixtures.url("/compose"));
+  await hush.waitFor("the letter", s => s.page?.title === "Compose" && !s.page.loading);
+  const chat = await driven("return 1");
+  await hush.key("l", "cmd");
+  await hush.waitFor("the address field", s => s.responder.inAddress);
+  await hush.type("half");
+  await hush.call("debug.eval", { js: "setTimeout(() => print(), 50); return 1" });
+  let s = await hush.waitFor("the page's own print", s => s.webDialog.shown?.preview?.pages > 0);
+  expect([s.address, s.responder.inAddress]).toEqual(["half", true]);
+  await hush.click(...center(s.webDialog.shown.preview.buttons.find((b: any) => b.title === "Cancel").frame));
+  s = await hush.waitFor("the page's print gone", s => s.webDialog.shown === null);
+  expect([s.address, s.responder.inAddress]).toEqual(["half", true]);
+  await stopped(chat);
+  await hush.key("w", "cmd");
+});
+
+test("the end of the user's own print hands a page Claude drives no keys", async () => {
+  await hush.newTab(fixtures.url("/compose"));
+  await hush.waitFor("the letter", s => s.page?.title === "Compose" && !s.page.loading);
+  const chat = await driven(`await page.locator("textarea").fill("Dear")`);
+  await lettered("Dear", text => text === "Dear");
+  await hush.key("p", "cmd");
+  await hush.waitFor("the user's print", s => s.webDialog.shown?.preview?.pages > 0 && s.responder.inDialog);
+  await hush.key("escape");
+  await hush.waitFor("the user's print gone", s => s.webDialog.shown === null);
+  await hush.type("x");
+  await Bun.sleep(300);
+  expect(await letter()).toBe("Dear");
+  expect((await hush.state()).lends[0].drive).toBe("driving");
+  await stopped(chat);
+  await hush.key("w", "cmd");
+});
+
+test("Escape leaves full screen in a tab a chat drives", async () => {
+  await hush.newTab(fixtures.url("/fullscreen"));
+  await hush.waitFor("the full screen page", s => s.page?.url === fixtures.url("/fullscreen") && !s.page.loading);
+  const chat = await driven(`await page.getByRole("button").click()`);
+  await hush.waitFor("the page full screen", s => s.fullScreen.tab !== null);
+  await hush.key("escape");
+  const s = await hush.waitFor("full screen over", s => s.fullScreen.tab === null);
+  expect(s.lends[0].drive).toBe("driving");
+  await stopped(chat);
+  await hush.key("w", "cmd");
+});
+
+test("Back to Pinned URL on a tab a chat drives shows the tab with the hint and loads nothing", async () => {
+  await hush.newTab(fixtures.url("/second"));
+  let s = await hush.waitFor("Second", s => s.page?.title === "Second" && !s.page.loading);
+  const tab = s.tabs.general.active;
+  await hush.menu(...center(row(s, tab).frame), "Pin Tab");
+  await hush.waitFor("the pinned tab", s => s.tabs.general.pinned.some((t: any) => t.id === tab));
+  await hush.open(fixtures.url("/compose"));
+  await hush.waitFor("the pinned tab away", s => s.page?.title === "Compose" && !s.page.loading && (row(s, tab) as any).home !== null);
+  const chat = await driven("return 1");
+  await hush.menu(...center(row(await hush.state(), tab).frame), "Back to Pinned URL");
+  s = await hush.waitFor("the hint", s => s.drives[0]?.hint === true);
+  expect([s.page.title, s.page.loading, s.lends[0].drive]).toEqual(["Compose", false, "driving"]);
+  await hush.newTab(fixtures.url("/hello"));
+  s = await hush.waitFor("another tab", s => s.page?.title === "Hello" && !s.page.loading && s.drives.length === 0);
+  const other = s.tabs.general.active;
+  await hush.click(...center((row(s, tab) as any).home));
+  s = await hush.waitFor("the driven tab with the hint", s => s.tabs.general.active === tab && s.drives[0]?.hint === true);
+  expect([s.page.title, s.page.loading, s.lends[0].drive]).toEqual(["Compose", false, "driving"]);
+  await stopped(chat);
+  await hush.menu(...center(row(await hush.state(), other).frame), "Close Tab");
+  await hush.waitFor("the other tab closed", s => !s.tabs.general.open.some((t: any) => t.id === other));
+  await hush.menu(...center(row(await hush.state(), tab).frame), "Unpin Tab");
+  await hush.waitFor("the tab open again", s => s.tabs.general.open.some((t: any) => t.id === tab));
+  await hush.key("w", "cmd");
+});
+
+test("a page that hangs while a chat drives it takes the user's click on Reload", async () => {
+  await hush.newTab(fixtures.url("/hang"));
+  await hush.waitFor("the hanging page", s => s.page?.title === "Hang" && !s.page.loading);
+  const chat = await driven(`await page.locator("#box").click(); await page.keyboard.press("h")`);
+  let s = await hush.waitFor("the prompt", s => s.hung !== null, 25000);
+  await hush.click(...center(s.hung.reload));
+  s = await hush.waitFor("the page reloaded", s => s.hung === null && s.page?.title === "Hang" && !s.page.loading);
+  expect(s.lends[0].drive).toBe("driving");
+  await stopped(chat);
+  await hush.key("w", "cmd");
+});
+
+test("the pill moves to the page's top while an OK waits on a control it would cover, and Reject says what Claude asked", async () => {
+  await hush.newTab(fixtures.url("/compose"));
+  await hush.waitFor("the letter", s => s.page?.title === "Compose" && !s.page.loading);
+  await hush.key("e", "cmd");
+  await hush.waitFor("the empty panel", s => s.answerCard.open && s.answerCard.inField);
+  await hush.type("drive shadow");
+  await hush.key("return");
+  let s = await hush.waitFor("Claude asking the user's OK", s => s.lends[0]?.drive === "asking" && s.drives[0]?.button.title === "Reject");
+  const chat = s.runs.at(-1).name;
+  const page = s.drives[0].frame;
+  await hush.capture("ask-pill-top");
+  // A narrow pane shows only the button, so its tooltip has the ask's words.
+  expect(s.tips).toContainEqual(["Reject", "Claude wants your OK: Send it\nClick the outlined control in the page to do it."]);
+  expect(s.drives[0].pill.y).toBe(page.y + 16);
+  // Send reaches down to where the pill sits otherwise.
+  await hush.click(page.x + page.w / 2, page.y + page.h * 0.94);
+  s = await hush.waitFor("the user's OK sent it", s => s.page?.title.startsWith("Sent") && s.lends[0]?.drive === "driving");
+  expect(s.drives[0].pill.y + s.drives[0].pill.h).toBe(page.y + page.h - 16);
+  await stopped(chat);
+  await hush.key("w", "cmd");
+});
+
 // A click never leaves its document, so an OK on a control in a frame from another site arms in that frame of the user's tab.
 for (const [where, path, shot] of [
   ["a frame from another site", "/checkout?pay.test", "ask-driving-frame-ok"],
@@ -1278,6 +1443,8 @@ for (const [where, path, shot] of [
   expect(existsSync(join(dir, "approve.json"))).toBe(false);
   await hush.capture(shot);
   const page = s.drives[0].frame;
+  // The frame reaches down to where the pill sits, so the pill waits at the top.
+  expect(s.drives[0].pill.y).toBe(page.y + 16);
   await hush.click(page.x + page.w / 2, page.y + page.h * 0.75);
   await hush.waitFor("the user's OK paid", s => s.page?.title === "Paid, Checkout, script clicked, outline at -5px" && existsSync(join(dir, "approve.json")));
   expect(JSON.parse(readFileSync(join(dir, "approve.json"), "utf8"))).toStartWith("approved");

@@ -17,8 +17,8 @@ final class AgentRig: NSObject {
     // A lent tab's script, which goes into a document only when a call first needs it.
     fileprivate var lentScript: String?
     fileprivate var policy: WKPreferences.InactiveSchedulingPolicy?
-    // The one armed stage, with the frame whose document holds the outlined control.
-    fileprivate var stage: (mark: String, frame: WKFrameInfo?)?
+    // The one armed stage, with the frame whose document holds the outlined control and the control's box in the page's CSS pixels.
+    fileprivate var stage: (mark: String, frame: WKFrameInfo?, box: NSRect?)?
     // The page asks for its menu after the agent's right button goes down, so an ask before that press's mouse up is handled is the agent's.
     fileprivate var menuOwed = false
     // The user's own right click in a peeked task page opens its menu as in any tab, so an ask from that view within 1 s of the press is the user's.
@@ -212,6 +212,13 @@ extension HushPage: AgentDriven {
     var agentID: String { "webkit-\(sessionID)" }
 
     var agentStaged: Bool { agentRig?.stage != nil }
+
+    // In the host view's points, so the shell can keep its own chrome off the control.
+    var agentStagedBox: NSRect? {
+        guard let web, let box = agentRig?.stage?.box else { return nil }
+        let top = NSRect(x: box.minX * zoom, y: box.minY * zoom, width: box.width * zoom, height: box.height * zoom)
+        return web.convert(web.isFlipped ? top : NSRect(x: top.minX, y: web.bounds.height - top.maxY, width: top.width, height: top.height), to: hostView)
+    }
 
     func agentUnstage() { Task { await unstage() } }
 
@@ -799,7 +806,7 @@ extension HushPage: AgentDriven {
         if left(args) { return ["armed": false, "lost": true] }
         let frame = try frame(args)
         // A frame that goes in the arm's own turn posts its loss before the arm answers, so the stage is held from the start to hear it.
-        rig.stage = (mark, frame)
+        rig.stage = (mark, frame, box(args))
         let value: Any?
         do { value = try await call(Self.armBody, ["mark": mark, "hold": hold], frame: frame, world: world, timeout: 3) } catch {
             let held = rig.stage?.mark == mark
@@ -816,6 +823,13 @@ extension HushPage: AgentDriven {
             return ["armed": false]
         }
         return ["armed": true]
+    }
+
+    // An agent older than this Hush sends no box.
+    private func box(_ args: [String: JSON]) -> NSRect? {
+        guard let box = args["box"], let x = box["x"]?.number, let y = box["y"]?.number,
+              let width = box["width"]?.number, let height = box["height"]?.number else { return nil }
+        return NSRect(x: x, y: y, width: width, height: height)
     }
 
     // A main frame commit clears the frame names, so a name the page no longer holds is a frame that went with its document.

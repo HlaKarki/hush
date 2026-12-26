@@ -627,7 +627,9 @@ export class WebKitSession implements Wire {
     if (!(await this.shows(entry, locator, marked.frame))) {
       throw (await went()) || await unmarked(`sits in a part of its frame that ${entry.id} doesn't show, so the user can't click it`);
     }
-    const { armed, lost } = await entry.page.call("stage", { mark, frame: marked.frame ?? undefined })
+    // Hush keeps the pill it lays over a lent tab off this box.
+    const box = await locator.boundingBox().catch(() => null);
+    const { armed, lost } = await entry.page.call("stage", { mark, frame: marked.frame ?? undefined, box: box ?? undefined })
       .catch(error => { if (closedPage(error)) return { armed: false, lost: true }; throw error; });
     if (lost) throw new ToolError("approval_lost", stageLost, await this.proof(), await this.drain());
     if (!armed) {

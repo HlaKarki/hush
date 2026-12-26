@@ -88,8 +88,8 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
         claudeView.pin(to: card)
         // The cover follows the page's frame by hand, since in a split it sits over one pane only.
         card.addSubview(cover.slot)
-        card.addSubview(hangPrompt.slot)
         card.addSubview(linkStatus)
+        card.addSubview(hangPrompt.slot)
         // Zap, Capture and the Boost drawer sit over the page and under the print preview, and follow the page's frame by
         // hand like the cover.
         card.addSubview(pick.slot)
@@ -308,6 +308,7 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
                 view.removeFromSuperview()
             }
         }
+        var fresh: [DriveOverlay] = []
         for drive in next {
             let known = drives[drive.lend]?.view
             let view = known ?? DriveOverlay()
@@ -319,18 +320,20 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
             }
             view.isHidden = showsClaudePage
             if known == nil {
-                card.addSubview(view, positioned: .below, relativeTo: pick.slot)
+                // The shield takes every click under it, so the prompt over a page that hangs stays above it.
+                card.addSubview(view, positioned: .below, relativeTo: hangPrompt.slot)
                 drives[drive.lend] = ShownDrive(page: drive.page, view: view)
+                fresh.append(view)
             }
             // A click that let the user's keys in lasts as long as the look, so a refresh with the same one leaves the cover alone.
             if view.look != drive.look {
                 view.show(drive.look)
                 cover(drive.page, in: view, drive.look.cover)
             }
-            guard known == nil else { continue }
-            placeDrives()
-            if animated { Motion.enter(view, name: "drive", scale: 0.95, duration: 0.18, grow: view.pill) }
         }
+        placeDrives()
+        guard animated else { return }
+        for view in fresh { Motion.enter(view, name: "drive", scale: 0.95, duration: 0.18, grow: view.pill) }
     }
 
     private func cover(_ page: HushPage?, in view: DriveOverlay, _ next: ClaudeCover) {
@@ -351,6 +354,7 @@ final class PageStage: NSObject, PageWebDialogPresenter, NSSplitViewDelegate {
             let host = page.hostView
             shown.view.frame = host.superview.map { $0.convert(host.frame, to: card) } ?? card.bounds
             shown.view.shield.frame = host.convert(page.shownFrame, to: shown.view)
+            shown.view.asked = shown.view.pill.asks ? page.agentStagedBox.map { host.convert($0, to: shown.view) } : nil
             shown.view.layoutSubtreeIfNeeded()
         }
     }

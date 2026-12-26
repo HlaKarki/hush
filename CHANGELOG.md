@@ -38,6 +38,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - On a page Claude filled in, ⌘Z takes back one of Claude's edits at a time once you have the page.
 - ⌘Z in the address field or the Ask panel no longer undoes what you typed in the page.
 - A page that opens its print sheet by itself no longer takes the keyboard from the address field while you type there.
+- When a chat wants your OK in one of your tabs, its pill moves out of the way of the button it asks you to press.
 
 ## 2026-12-15
 

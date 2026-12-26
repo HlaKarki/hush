@@ -11,6 +11,7 @@
 // the test reads each state: it adds milk, asks the user's OK on Send, then tries one more act and answers with what Hush
 // said. drive stay adds milk and waits for Stop. drive twice asks the user's OK, writes the answer to reject.json, asks again
 // after a go file and waits for Stop. drive late lets the OK's wait run out and asks again after a go file. drive frame asks the user's OK on the Pay button inside the page's frame and answers once the user clicks it.
+// drive run <code> runs the code on whatever page the tab shows and waits for Stop.
 // read reads each tab the user added to the chat, by the lends the prompt lists, one per go file, writes what it read to
 // read.json, then tries to act in the first and answers after one more go file.
 // With --include-partial-messages, the text streams first, and say holds at each ⏸ (U+23F8) until the test writes a go
@@ -183,6 +184,10 @@ async function drive(how?: string) {
   // A refusal is what the test reads here, so an error comes back as text.
   const call: Call = async (name, input) => (await use(name, input)).result.content[0].text;
   const page = await call("snapshot", { task: lend, full: true });
+  if (how === "run") {
+    await call("execute", { task: lend, doing: "Working on the page", code: words.slice(1).join(" ") });
+    return void setInterval(() => {}, 1 << 30);
+  }
   if (how === "shadow") {
     await call("execute", { task: lend, code: "return await page.title()" });
     void call("approve", { task: lend, summary: "Send it", ref: refOf(page, 'button "Send"'), wait_s: 60 });

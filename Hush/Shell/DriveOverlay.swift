@@ -27,6 +27,8 @@ final class DriveOverlay: NSView {
     let shield = ClaudeShield(frame: .zero)
     private(set) var glowDraws = 0
     var look: Look? { pill.look }
+    // The control an ask waits on, in this view's own points.
+    var asked: NSRect? { didSet { if asked != oldValue { needsLayout = true } } }
 
     init() {
         super.init(frame: .zero)
@@ -56,8 +58,11 @@ final class DriveOverlay: NSView {
     override func layout() {
         super.layout()
         let width = pill.width(in: bounds.width - Self.inset * 2)
-        pill.frame = NSRect(x: ((bounds.width - width) / 2).rounded(), y: isFlipped ? bounds.height - Self.inset - DrivePill.height : Self.inset,
-                            width: width, height: DrivePill.height)
+        let low = NSRect(x: ((bounds.width - width) / 2).rounded(), y: Self.inset, width: width, height: DrivePill.height)
+        let high = low.offsetBy(dx: 0, dy: bounds.height - Self.inset * 2 - DrivePill.height)
+        // The user says yes by clicking the control itself, so the pill moves up when it would cover it.
+        let covers = asked.map { $0.intersects(low) && !$0.intersects(high) } ?? false
+        pill.frame = covers ? high : low
     }
 
     var edge: NSColor { ClaudeMark.clay }
@@ -203,10 +208,10 @@ final class DrivePill: NSView {
         title.stringValue = words.title
         title.toolTip = words.title
         detail.stringValue = words.detail
-        if button.title != words.button {
-            button.title = words.button
-            button.toolTip = asks ? nil : MenuCommands.tip(words.button, #selector(AppController.toggleLend(_:)))
-        }
+        if button.title != words.button { button.title = words.button }
+        // A narrow pane leaves the pill nothing but its button, so that button's tooltip carries the ask.
+        let tip = asks ? "Claude wants your OK: \(words.title)\n\(words.detail)" : MenuCommands.tip(words.button, #selector(AppController.toggleLend(_:)))
+        if button.toolTip != tip { button.toolTip = tip }
         let role: DialogPanel.Role = look == .working && !hinted ? .plain : .primary
         if button.role != role { button.role = role }
         button.solid = look == .yours(waiting: true) ? .systemOrange : nil
@@ -236,7 +241,7 @@ final class DrivePill: NSView {
         return (max(Self.fit(title).width, Self.fit(detail).width), button.intrinsicContentSize.width)
     }
 
-    private var asks: Bool { if case .asking = look { true } else { false } }
+    var asks: Bool { if case .asking = look { true } else { false } }
     private var stopRoom: CGFloat { stop.isHidden ? 0 : stop.intrinsicContentSize.width + 4 }
 
     // In a narrow pane Stop gives way first, since the chat's panel has one too, then the words are cut and at last leave.

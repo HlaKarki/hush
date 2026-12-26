@@ -514,6 +514,11 @@ extension BrowserWindow {
     }
 
     func goHome(_ id: String) {
+        // The hint sits on the page, so the tab shows first.
+        if let lend = agents.lends.lend(forTab: id), lend.drive == .driving {
+            if !shownPanes.contains(where: { $0 === lend.page }) { pick(id) }
+            return driveHint(lend.name, "back to its pinned URL")
+        }
         withOwner(of: id) { [weak self] owner in
             guard let self else { return }
             // goHome reloads the page in place only for its Space's shown tab, so a guest's page loads its home here.

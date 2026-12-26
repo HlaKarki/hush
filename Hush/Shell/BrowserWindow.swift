@@ -587,7 +587,11 @@ final class BrowserWindow: NSObject, SidebarSource {
                 self?.leavePanel()
                 return true
             }
-            return flags.isEmpty && popups?.escape() == true
+            if flags.isEmpty, popups?.escape() == true { return true }
+            // WebKit leaves full screen on an Escape the page gets, and the shield keeps every key from it.
+            guard flags.isEmpty, self?.shieldFocused == true, self?.fullScreen?.active == true else { return false }
+            self?.fullScreen?.end()
+            return true
         }
     }
 

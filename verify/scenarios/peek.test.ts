@@ -51,6 +51,7 @@ async function handBack() {
   await panel().click(...center(task(s).card.bar.buttonFrame));
   await hush.waitFor("the task running", s => task(s)?.state === "running");
   const bar = task(await hush.state()).card.bar;
+  expect(bar.said).toBe("Claude has this page.");
   await hush.click(...center(bar.backFrame));
   return hush.waitFor("the task running and back in its tab", s => !task(s)?.shownInCard);
 }
@@ -98,16 +99,24 @@ test("a started task is listed, a click shows its page without focus, and a show
 
   await Bun.sleep(twoIntervals);
   expect(task(await hush.state())).toMatchObject({ shownInCard: true, state: "running", card: { bar: { title: "Claude's page" } } });
-  // Only Claude's line gives way to the address, so the plain title stays whole in the narrowest window with the panel open.
+  expect(await fits("Claude's page")).toMatchObject({ title: "Claude's page" });
+  expect(logged().map(e => e.event)).not.toContain("suspended");
+});
+
+// The strip's title gets shorter and never cut, so who has the page stays readable beside the buttons in the narrowest window with the panel open.
+async function fits(what: string) {
   const wide = (await hush.state()).window.frame;
   await hush.call("debug.windowSize", { width: 640, height: wide.h });
   // The panel holds the window wider than 640, so the window stops at its own least width.
-  const narrow = await hush.waitFor("the narrowest window", s => s.window.frame.w < wide.w);
-  expect(task(narrow).card.bar).toMatchObject({ title: "Claude's page", titleCut: false });
+  const narrow = await hush.waitFor("the narrowest window", s => s.window.frame.w < wide.w && !s.toast.shown);
+  await hush.capture(`peek-narrow-${what.replaceAll(" ", "-")}`);
+  const bar = task(narrow).card.bar;
+  const { x, w } = bar.titleFrame;
+  expect({ what, cut: bar.titleCut, over: x + w > Math.min(bar.buttonFrame.x, bar.pickerFrame?.x ?? Infinity) }).toEqual({ what, cut: false, over: false });
   await hush.call("debug.windowSize", { width: wide.w, height: wide.h });
   await hush.waitFor("the window back", s => s.window.frame.w === wide.w);
-  expect(logged().map(e => e.event)).not.toContain("suspended");
-});
+  return bar;
+}
 
 // The page keeps every event a hand can send it, so a test sees what reached it.
 const listen = `await page.evaluate(() => {
@@ -141,7 +150,8 @@ test("while Claude has the page, the user's click, key, paste, undo, reload, Bac
     const told = await hush.waitFor(`the hint after the ${what}`, s => task(s)?.card?.bar.hint === what);
     // The page hears no pointer either, so nothing in it lights up under the user's mouse as if it would answer.
     expect(task(told)).toMatchObject({ state: "running", card: { pointer: false,
-      bar: { title: "Claude has this page", address: "Take over to click or type", button: "Take over", lit: true } } });
+      bar: { title: "Claude has this page", address: "Take over to click or type", button: "Take over", lit: true,
+        said: "Claude has this page. Take over to click or type." } } });
   }
   await hush.capture("peek-hint");
   expect(await read("heard.join() + location.pathname")).toBe("value: /form");
@@ -170,6 +180,7 @@ test("Take over gives the user the page, the agent is refused until Hand back, a
   const s = await hush.state();
   const spot = center(task(s).card.frame);
   expect(s.tips).toContainEqual(["Take over", "Take over ⇧⌘L"]);
+  expect(s.tips).toContainEqual(["Back to your tab", "Back to your tab ⌘W"]);
   await hush.click(...center(task(s).card.bar.buttonFrame));
   const paused = await hush.waitFor("the page the user's", s => task(s)?.state === "paused");
   // The card is in the main window, so no panel or window can take the keyboard from the user.
@@ -179,6 +190,7 @@ test("Take over gives the user the page, the agent is refused until Hand back, a
   expect(paused.tips).toContainEqual(["Hand back", "Hand back ⇧⌘L"]);
   expect(paused.app.active).toBe(false);
   expect(paused.responder.inPage).toBe(true);
+  expect(task(paused).card.bar.said).toBe("You have this page.");
   await hush.capture("peek-yours");
   await hush.click(...spot);
   await hush.key("a");
@@ -251,6 +263,14 @@ test("a task with two pages gets a page picker in the strip, and picking a page 
   await panel().menu(...center(task(shown).card.bar.pickerFrame), "Form");
   const picked = await hush.waitFor("the first page in the card", s => task(s).pages[0].shown && task(s).pages[0].visibility === "visible");
   expect(task(picked)).toMatchObject({ state: "running", card: { bar: { pickerTitle: "Page 1 of 2" } } });
+  // The keyboard was on the page that left, so it goes to the one that came.
+  await hush.click(...center(task(picked).card.frame));
+  await hush.waitFor("the keyboard over the page", s => s.responder.class === "ClaudeShield");
+  await panel().menu(...center(task(picked).card.bar.pickerFrame), "Second");
+  expect((await hush.waitFor("the second page in the card", s => task(s).pages[1].shown)).responder.class).toBe("ClaudeShield");
+  expect(await fits("two pages")).toMatchObject({ title: "Claude's" });
+  await panel().menu(...center(task(picked).card.bar.pickerFrame), "Form");
+  await hush.waitFor("the first page again", s => task(s).pages[0].shown);
   // Going back to the tab lets go of the task too, so this call keeps it awake for the next test.
   await mcp.tool("execute", { task: "peek", code: "return 1" });
   await panel().key("w", "cmd");
@@ -500,7 +520,7 @@ test("task_end leaves a page the user looks at open as Done: they can use it, no
   expect(before.update.busy).toContain("an agent task is open");
   expect((await mcp.tool("task_end", { task: "looked" })).text).toBe("ended looked");
   const s = await hush.waitFor("the page Done", s => named(s, "looked")?.state === "done");
-  expect(named(s, "looked")).toMatchObject({ shownInCard: true, card: { pointer: true, bar: { title: "Claude is done", button: "Close", lit: true, needsYou: false, backFrame: null } } });
+  expect(named(s, "looked")).toMatchObject({ shownInCard: true, card: { pointer: true, bar: { title: "Claude is done", said: "Claude is done.", button: "Close", lit: true, needsYou: false, backFrame: null } } });
   expect(strip(s, "looked").address).toEndWith("/form");
   expect(rowOf(s, "looked")).toMatchObject({ title: "looked", mark: "Done", label: "looked, done", working: false, shown: true });
   expect(s.tips).toContainEqual(["Close", "Close ⌘W"]);

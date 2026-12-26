@@ -109,6 +109,7 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
 
     func show(_ next: Info) {
         let changed = next != info
+        let was = info
         info = next
         // A chat in the panel shows its own Needs you card, so the strip keeps to the page and the way back.
         let ask = next.message != nil
@@ -121,6 +122,7 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
             pause.title = press
             pause.toolTip = MenuCommands.tip(press, next.ended ? #selector(AppController.closeActiveTab(_:)) : #selector(AppController.toggleLend(_:)))
         }
+        if back.toolTip == nil { back.toolTip = MenuCommands.tip("Back to your tab", #selector(AppController.closeActiveTab(_:))) }
         pause.solid = next.waiting ? .systemOrange : nil
         pause.isHidden = next.pause == nil || ask
         back.isHidden = next.ended
@@ -139,17 +141,53 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         done.isHidden = !(ask && handoff)
         cancel.isHidden = !(ask && handoff)
         reject.isHidden = !(ask && next.kind == .approval)
-        if changed { needsLayout = true }
+        if changed {
+            needsLayout = true
+            tell(from: was)
+        }
         needsDisplay = true
+    }
+
+    // Only the strip's words show who has the page, so VoiceOver speaks them when that changes.
+    private func tell(from was: Info) {
+        if info.ended {
+            if !was.ended { say("Claude is done.") }
+        } else if info.held {
+            if !was.held { say("You have this page.") }
+        } else if was.held, info.kind == nil {
+            say("\(Self.hintTitle).")
+        }
     }
 
     private var doing: String? { hinted == nil && !info.held ? info.doing : nil }
 
+    // A strip with no room for the sentence says it with the word the task's row uses.
+    private var words: (full: String, shorter: [String]) {
+        if hinted != nil { return (Self.hintTitle, ["Take over to click", "Claude's"]) }
+        if info.ended { return ("Claude is done", ["Done"]) }
+        if info.held { return ("You have this page", ["Yours"]) }
+        return doing.map { ($0, []) } ?? ("Claude's page", ["Claude's"])
+    }
+
+    private static let ruler = NSTextField(labelWithString: "")
+    private static func width(_ text: String) -> CGFloat {
+        ruler.font = titleFont
+        ruler.stringValue = text
+        return ceil(ruler.cell?.cellSize.width ?? 0)
+    }
+
+    private var titleFree = CGFloat.infinity
+    private func nameTitle() {
+        let (full, shorter) = words
+        let text = shorter.isEmpty || Self.width(full) <= titleFree ? full : shorter.first { Self.width($0) <= titleFree } ?? shorter.last ?? full
+        if title.stringValue != text { title.stringValue = text }
+        title.toolTip = shorter.isEmpty || text != full ? full : nil
+    }
+
     // The hint takes the title's and the address's own places and lights the button in its place, so nothing in the strip moves.
     private func paint() {
         let hints = hinted != nil
-        title.stringValue = hints ? Self.hintTitle : info.ended ? "Claude is done" : info.held ? "You have this page" : doing ?? "Claude's page"
-        title.toolTip = doing
+        nameTitle()
         address.stringValue = hints ? Self.hintLine : info.address
         address.toolTip = hints || info.address.isEmpty ? nil : info.address
         let role: DialogPanel.Role = hints || info.held || info.ended ? .primary : .plain
@@ -168,11 +206,17 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         guard first else { return new }
         paint()
         needsLayout = true
-        if let window {
-            NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
-                .announcement: "\(Self.hintTitle). \(Self.hintLine).", .priority: NSAccessibilityPriorityLevel.high.rawValue])
-        }
+        say("\(Self.hintTitle). \(Self.hintLine).")
         return new
+    }
+
+    // The last thing VoiceOver was given to speak.
+    private(set) var said: String?
+    private func say(_ words: String) {
+        said = words
+        guard let window else { return }
+        NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+            .announcement: words, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
     func endHint() {
@@ -188,7 +232,8 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
         picker.isHidden = titles.count < 2
         let menu = picker.items
         menu.removeAllItems()
-        picker.title = shown.map { "Page \($0 + 1) of \(titles.count)" } ?? "\(titles.count) Pages"
+        pages = (shown, titles.count)
+        nameButtons()
         for (index, title) in titles.enumerated() {
             let item = NSMenuItem(title: title, action: #selector(picked(_:)), keyEquivalent: "")
             item.target = self
@@ -201,6 +246,20 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) { onPickerOpen?() }
 
+    // The strip gets this narrow in a small window with the chat open. The width alone picks the short words, so a change of
+    // who has the page never moves a button.
+    private static let roomy: CGFloat = 520
+    private var pages: (shown: Int?, count: Int) = (nil, 0)
+    private func nameButtons() {
+        let short = bounds.width < Self.roomy
+        let way = short ? "Back" : "Back to your tab"
+        if back.title != way { back.title = way }
+        let long = pages.shown.map { "Page \($0 + 1) of \(pages.count)" } ?? "\(pages.count) Pages"
+        let place = short ? pages.shown.map { "\($0 + 1)/\(pages.count)" } ?? "\(pages.count)" : long
+        if picker.title != place { picker.title = place }
+        picker.toolTip = short ? long : nil
+    }
+
     // A window's own background isn't part of its content view, and AppKit can hand over a dirty rect as big as the window.
     override func draw(_ dirtyRect: NSRect) {
         (NSColor.windowBackgroundColor.blended(withFraction: 0.06, of: .labelColor) ?? .windowBackgroundColor).setFill()
@@ -211,6 +270,7 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
 
     override func layout() {
         super.layout()
+        nameButtons()
         dot.frame = NSRect(x: 16, y: (Self.baseHeight - 8) / 2, width: 8, height: 8)
         let backSize = back.intrinsicContentSize
         back.frame = NSRect(x: bounds.width - 12 - backSize.width, y: (Self.baseHeight - backSize.height) / 2,
@@ -227,15 +287,20 @@ final class ClaudePageBar: NSView, NSMenuDelegate {
             right = picker.frame.minX - 8
         }
         let titleHeight = title.intrinsicContentSize.height
-        let titleWidth = ceil(title.cell?.cellSize.width ?? title.intrinsicContentSize.width)
         let titleX = dot.frame.maxX + 8
-        // Claude's line can run long, so it takes at most half the room and the address keeps the rest.
-        let titleRoom = doing == nil ? titleWidth : min(titleWidth, max(0, (right - titleX) / 2))
+        let free = max(0, right - titleX)
+        titleFree = free
+        nameTitle()
+        let titleWidth = ceil(title.cell?.cellSize.width ?? title.intrinsicContentSize.width)
+        // Claude's line can run long, so it takes at most half the room and the address keeps the rest, unless half is too little for either.
+        let titleRoom = min(titleWidth, doing == nil || free < 180 ? free : free / 2)
         title.frame = NSRect(x: titleX, y: (Self.baseHeight - titleHeight) / 2, width: titleRoom, height: titleHeight)
         let addressHeight = address.intrinsicContentSize.height
         // The cell draws its text 2 pt in, so the address ends 2 pt before the button to keep its text at the edge.
         address.frame = NSRect(x: title.frame.maxX + 10, y: (Self.baseHeight - addressHeight) / 2,
                                width: max(0, right - 2 - title.frame.maxX - 10), height: addressHeight)
+        // A letter or two of an address says nothing.
+        address.isHidden = address.frame.width < 60
         line.frame = NSRect(x: 0, y: height - 2, width: bounds.width, height: 2)
         line.layer?.backgroundColor = NSColor.systemOrange.cgColor
         guard askShown else { return }

@@ -268,8 +268,8 @@ extension AppController {
                     let bar = stage.claudeBar
                     return [ "frame": shellFrame(stage.claudeView.pageArea),
                              "pointer": JSON(stage.claudePage?.hearsPointer ?? false),
-                             "bar": ["title": JSON(bar.title.stringValue), "titleCut": JSON(bar.titleCut), "address": JSON(bar.address.stringValue),
-                                     "hint": JSON(bar.hinted), "lit": JSON(bar.pause.role == .primary),
+                             "bar": ["title": JSON(bar.title.stringValue), "titleCut": JSON(bar.titleCut), "titleFrame": shellFrame(bar.title),
+                                     "address": JSON(bar.address.stringValue), "said": JSON(bar.said), "hint": JSON(bar.hinted), "lit": JSON(bar.pause.role == .primary),
                                      "frame": shellFrame(bar),
                                      "needsYou": JSON(bar.info.needsYou),
                                      "button": bar.pause.isHidden ? .null : JSON(bar.pause.title),

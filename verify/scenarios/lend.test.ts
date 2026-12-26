@@ -290,6 +290,33 @@ test("Claude's shortcuts stay in the page: Cmd+A selects there, copy and undo sa
     said: "value: ran | new | ran | Meta+c did nothing | Meta+z did nothing | ran | [] | ran | aaczzy", popup: null, clipboard: "the user's" });
 });
 
+test("an upload button on the lent tab opens the open panel for the user's own click, and nothing for Claude's click or key", async () => {
+  const opens = (s: any) => s.savePanels.filter((p: any) => p.kind === "open").length;
+  const start = opens(await hush.state());
+  const file = join(hush.dir, "mine.txt");
+  writeFileSync(file, "mine\n");
+  await mcp.tool("execute", { task: "lent-1", code: `await page.evaluate(() => {
+      const i = document.createElement("input"); i.type = "file"; i.addEventListener("change", () => { document.title = "picked " + i.files[0].name; });
+      const b = document.createElement("button"); b.id = "upload"; b.textContent = "upload"; b.style.cssText = "position:fixed;left:0;top:0;width:100%;height:50%";
+      b.onclick = () => i.click(); document.body.append(b); })` });
+  const { x, y, w, h } = (await hush.state()).sidebar.card;
+  try {
+    // The user's own click is still fresh at each of Claude's, so it must not count as the press behind them.
+    for (const [index, act] of ["page.click('#upload')", "page.focus('#upload').then(() => page.keyboard.press('Enter'))"].entries()) {
+      await hush.click(x + w / 2, y + h * 0.75);
+      await hush.waitFor("the user's click", s => lendTab(s).title === `clicks:${index + 2}`);
+      expect((await mcp.tool("execute", { task: "lent-1", code: `await ${act}; await page.waitForTimeout(300)` })).isError).toBe(false);
+      expect(opens(await hush.state())).toBe(start);
+    }
+    await hush.call("debug.openPanel", { paths: [file] });
+    await hush.click(x + w / 2, y + h / 4);
+    await hush.waitFor("the user's file in the page", s => lendTab(s).title === "picked mine.txt");
+    expect(opens(await hush.state())).toBe(start + 1);
+  } finally {
+    await mcp.tool("execute", { task: "lent-1", code: `await page.evaluate(() => { document.querySelector("#upload").remove(); clicks = 1; document.title = "clicks:1"; })` });
+  }
+});
+
 // Chromium asks for a page's menu only once the page has handled the press, so a page slow over its mousedown asks late.
 test("Claude's right click on a lent page that takes 3.2 s over its mousedown still opens no page menu", async () => {
   const unarmed = "Nothing by this name";

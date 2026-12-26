@@ -87,7 +87,7 @@ final class PageWebView: WKWebView, HoldsOffFocus {
     override func keyDown(with event: NSEvent) {
         handed = event
         // Chromium gives a page no activation for Escape, so it opens nothing either.
-        if event.keyCode != 53 { tookInput() }
+        if event.keyCode != 53 { tookInput(byAgent: HushPage.sentByAgent(event)) }
         super.keyDown(with: event)
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -160,26 +160,26 @@ final class PageWebView: WKWebView, HoldsOffFocus {
 
     override func rightMouseDown(with event: NSEvent) {
         if !agentPresses { onOwnMenuPress?() }
-        tookInput()
+        tookInput(byAgent: agentPresses)
         super.rightMouseDown(with: event)
     }
 
     override func mouseDown(with event: NSEvent) {
         if !agentPresses, event.modifierFlags.contains(.control) { onOwnMenuPress?() }
-        tookInput()
+        tookInput(byAgent: agentPresses)
         super.mouseDown(with: event)
     }
 
     override func otherMouseDown(with event: NSEvent) {
-        tookInput()
+        tookInput(byAgent: agentPresses)
         super.otherMouseDown(with: event)
     }
 
     // WebKit's gesture ends 1 s into a timer where Chromium's activation lasts 5 s, so the view keeps when the user last pressed or typed in it.
+    // What a page asks for after Claude's press or key is Claude's doing, so that press or key clears the user's.
     private(set) var inputAt: TimeInterval?
-    private func tookInput() {
-        guard !agentPresses, agentCalls == 0 else { return }
-        inputAt = ProcessInfo.processInfo.systemUptime
+    private func tookInput(byAgent: Bool) {
+        inputAt = byAgent ? nil : ProcessInfo.processInfo.systemUptime
     }
 
     // A window.open takes the activation it used, as in Chromium, so a second one needs another press or key.

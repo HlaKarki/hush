@@ -338,7 +338,7 @@ extension HushPage: AgentDriven {
     // A new lend that came during the sweep put its own script in, so the sweep stops short of it.
     private func sweep() async {
         guard agentRig == nil, !closing else { return }
-        for frame in await allFrames() {
+        for frame in await allFrames(upTo: .max) {
             guard agentRig == nil, let web else { return }
             _ = try? await call("globalThis.hushUnstage?.(); return true", [:], frame: frame, world: AgentMessages.stageWorld, timeout: 3)
             web.runQuietly(Self.stageSweep, in: frame, in: .defaultClient)
@@ -353,7 +353,7 @@ extension HushPage: AgentDriven {
         if let frame = agentRig?.stage?.frame { web.runQuietly(Self.stageSweep, in: frame, in: .defaultClient) }
     }
 
-    // A control can sit in an open shadow root, which a selector on the document never reaches, so every stage find walks into each one.
+    // A control or a frame can sit in an open shadow root, which a selector on the document never reaches, so this walks into each one.
     private static let marks = """
         const marks = (root, selector) => [...root.querySelectorAll(selector),
           ...[...root.querySelectorAll("*")].flatMap(el => el.shadowRoot ? marks(el.shadowRoot, selector) : [])];
@@ -619,13 +619,13 @@ extension HushPage: AgentDriven {
         return answers
     }
 
-    // Every frame, the main one first, so the password masking sees fields inside iframes too.
-    private func allFrames() async -> [WKFrameInfo?] {
+    // Every frame, the main one first, so the password masking sees fields inside iframes too. It reads them at each step, so it stops at 40.
+    private func allFrames(upTo most: Int = 40) async -> [WKFrameInfo?] {
         guard #available(macOS 27.0, *) else { return [nil] }
         var found: [WKFrameInfo?] = [nil]
         var next = 0
-        let body = "return [...document.querySelectorAll('iframe, frame')].map(f => f.contentWindow && window.webkit.createJSHandle(f.contentWindow)).filter(Boolean)"
-        while next < found.count, found.count < 40 {
+        let body = Self.marks + "\nreturn marks(document, 'iframe, frame, object').map(f => f.contentWindow && window.webkit.createJSHandle(f.contentWindow)).filter(Boolean)"
+        while next < found.count, found.count < most {
             let parent = found[next]
             next += 1
             guard let value = try? await call(body, [:], frame: parent, world: AgentMessages.hushWorld, timeout: 3) else { continue }

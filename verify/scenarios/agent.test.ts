@@ -454,7 +454,7 @@ test("a site another Space owns gets a note at task_start and an event when a pa
 
 test("a saved password fills a sign-in for the agent, and no result shows a password, saved or typed", async () => {
   const pass = "s4-pass-Zq81";
-  const typed = ["typed-secret-42", "framed-secret-77"];
+  const typed = ["typed-secret-42", "framed-secret-77", "shaded-secret-93"];
   expect((await mcp.tool("task_start", { name: "keys", space: "general", allow: ["127.0.0.1", "localhost"] })).isError).toBe(false);
   const results: string[] = [];
   const run = async (tool: string, args: object) => {
@@ -471,6 +471,11 @@ test("a saved password fills a sign-in for the agent, and no result shows a pass
     const field = page.frameLocator("iframe").locator("#p"); await field.fill("${typed[1]}"); return await field.inputValue()` });
   expect(framed.text).toStartWith("value: (hidden password)\n");
   expect(framed.text).toMatch(/textbox "Password" (\[active\] )?\[ref=f\d+e\d+\]: \(hidden password\)/);
+  const shaded = await run("execute", { task: "keys", code: `await page.goto(${JSON.stringify(fixtures.url("/hello"))});
+    await page.evaluate(src => new Promise(done => { const host = document.createElement("div"), f = document.createElement("iframe"); f.src = src; f.onload = () => done();
+      document.body.append(host); host.attachShadow({ mode: "open" }).append(f); }), ${JSON.stringify(away("/password"))});
+    const field = page.frameLocator("iframe").locator("#p"); await field.fill("${typed[2]}"); return await field.inputValue()` });
+  expect(shaded.text).toStartWith("value: (hidden password)\n");
 
   for (const secret of [pass, ...typed]) expect(results.filter(text => text.includes(secret))).toEqual([]);
   expect(readFileSync(join(hush.dir, "tasks/keys/log.jsonl"), "utf8")).not.toContain(pass);

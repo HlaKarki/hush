@@ -512,6 +512,12 @@ test("Claude's load to another site from a lent page that asks before it leaves 
 });
 
 test("Stop Lending gives the tab back with nothing of hush-agent left in it, and cuts every agent session on it", async () => {
+  // A selector on the document never finds a frame in a shadow root, though Claude can read and press in one.
+  const deep = fixtures.url("/second");
+  expect((await mcp.tool("execute", { task: "lent-1", code: `await page.evaluate(src => new Promise(done => {
+      const host = document.createElement("div"), f = document.createElement("iframe"); f.src = src; f.onload = () => done();
+      document.body.append(host); host.attachShadow({ mode: "open" }).append(f); }), ${JSON.stringify(deep)});
+    return await page.frameLocator("iframe").locator("body").count()` })).text).toStartWith("value: 1\n");
   // WebKit stops drawing the user's pages in a covered window, and a lent tab keeps drawing under Claude until the user takes it back.
   await cover(hush, true);
   const held = await drawn(hush, { tab: lendTab(await hush.state()).id });
@@ -530,6 +536,7 @@ test("Stop Lending gives the tab back with nothing of hush-agent left in it, and
   }
   expect(given).toMatchObject({ rig: false, navigation: false, network: false, occlusion: true, userScripts: before.userScripts, policy: before.policy,
     stage: { unstage: "undefined", approved: "undefined" }, page: { hooked: "undefined", console: "undefined", marked: 0 } });
+  expect(given.frames.map((f: any) => f.url)).toContain(deep);
   for (const frame of given.frames) {
     expect(frame).toMatchObject({ hush: "undefined", input: "undefined", listen: "undefined", off: "undefined", handler: "undefined", approved: "undefined",
       nativeListen: true, nativeObserver: true });

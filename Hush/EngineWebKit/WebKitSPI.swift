@@ -107,6 +107,7 @@ enum WebKitSPI {
     static let backgroundWebView = SPI("_backgroundWebView", on: WKWebExtensionContext.self, loses: "a worker's state can't be read")
 
     // WebKit's navigation action says whether a click or a script made it.
+    static let isRedirect = SPI("_isRedirect", on: WKNavigationAction.self, loses: "a task page's download goes to whoever has the page when the server answers")
     static let userInitiated = SPI("_isUserInitiated", on: WKNavigationAction.self, loses: "a blocked pop-up shows no prompt")
     static let blockedLoad = SPI("blockedLoad", on: NSClassFromString("_WKContentRuleListAction"), loses: "a load an extension's rules blocked isn't told to its face")
     static let absoluteLinkURL = SPI("absoluteLinkURL", on: NSClassFromString("_WKHitTestResult"), loses: "the status bubble never shows a link's address")

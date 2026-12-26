@@ -1109,6 +1109,21 @@ test("an upload, a download and a link on a page the user has work as in their o
   expect(opens(await hush.state())).toBe(opened);
   expect(readFileSync(theirs, "utf8")).toBe("mine\n");
 
+  // A file belongs to whoever started its load, though the server answers after the page changed hands.
+  const late = (name: string) => `location.href = '/late-redirect?to=/files/${name}'`;
+  const landed = (path: string) => hush.waitFor(`the file at ${path}`, () => existsSync(path));
+  expect((await halves("mine", late("theirs.txt"), "")).isError).toBe(false);
+  await take("mine");
+  await tap("mine", "top");
+  await press("mine");
+  await landed(join(hush.dir, "Downloads", "theirs.txt"));
+  await run("mine", mark);
+  await run("mine", `await page.evaluate(() => ${late("claudes.txt")})`);
+  await take("mine");
+  await landed(join(hush.dir, "tasks", "mine", "downloads", "claudes.txt"));
+  await press("mine");
+  await run("mine", mark);
+
   expect((await run("mine", `await page.goto(${JSON.stringify(fixtures.url("/oidc"))})`)).isError).toBe(false);
   const blocked = refusals("mine");
   await take("mine");

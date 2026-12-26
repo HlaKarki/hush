@@ -432,6 +432,8 @@ export function serveFixtures() {
       }
       if (url.pathname === "/stalls" || url.pathname === "/stalls.png") return new Promise<Response>(() => {});
       if (url.pathname === "/redirect") return Response.redirect(url.searchParams.get("to") ?? "/hello", 302);
+      // The redirect waits, so a test can move the page to other hands between a click and its answer.
+      if (url.pathname === "/late-redirect") return Bun.sleep(3000).then(() => Response.redirect(url.searchParams.get("to") ?? "/hello", 302));
       // The two addresses come as base64 JSON, so neither shows in the page's own address when a test searches history.
       if (url.pathname === "/links") {
         const [top, bottom] = (JSON.parse(Buffer.from(url.searchParams.get("to") ?? "", "base64url").toString() || "[]") as string[])

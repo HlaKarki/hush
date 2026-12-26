@@ -18,11 +18,11 @@ extension HushProfile {
         // Where WebKit writes the user's file until it ends, in a folder of its own under the partials.
         var staged: URL?
 
-        init(id: String, item: WKDownload, page: HushPage) {
+        init(id: String, item: WKDownload, page: HushPage, mainFrame: Bool) {
             self.id = id
             self.item = item
             self.page = page
-            folder = page.savesForUser?() == true ? nil : page.downloadsFolder
+            folder = page.savedForUserAtStart[mainFrame] ?? (page.savesForUser?() == true) ? nil : page.downloadsFolder
         }
 
         var url: String { item.originalRequest?.url?.absoluteString ?? "" }
@@ -31,9 +31,9 @@ extension HushProfile {
 
     private func entry(_ item: WKDownload) -> Download? { downloads.values.first { $0.item === item } }
 
-    func track(_ item: WKDownload, from page: HushPage) {
+    func track(_ item: WKDownload, from page: HushPage, mainFrame: Bool) {
         downloadCount += 1
-        let entry = Download(id: "wk-\(downloadCount)", item: item, page: page)
+        let entry = Download(id: "wk-\(downloadCount)", item: item, page: page, mainFrame: mainFrame)
         downloads[entry.id] = entry
         item.delegate = self
         // WebKit moves the progress off the main queue and for every chunk, so a report waits for the main queue and runs at most every 0.1 s.

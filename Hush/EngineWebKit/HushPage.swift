@@ -132,6 +132,8 @@ final class HushPage: NSObject {
     var refuse: ((PageRefusal) -> Void)? { isUsers ? nil : onRefused }
     var downloadsFolder: URL?
     var savesForUser: (() -> Bool)?
+    // What savesForUser said as the last load started, keyed by main frame, so a frame's load can't answer for the page's.
+    var savedForUserAtStart: [Bool: Bool] = [:]
     var onDownload: ((PageDownload) -> Void)?
     var onNavigation: ((_ phase: String, _ error: Error?) -> Void)?
     var agentRig: AgentRig?

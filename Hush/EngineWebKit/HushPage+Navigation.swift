@@ -16,6 +16,8 @@ extension HushPage: WKNavigationDelegate {
             return decisionHandler(.cancel)
         }
         let main = action.targetFrame?.isMainFrame ?? true
+        // WebKit asks again for each redirect, and those belong to whoever started the load.
+        if WebKitSPI.isRedirect.bool(action) == false { savedForUserAtStart[main] = savesForUser?() == true }
         if let target = action.request.url, target.scheme == PageSource.scheme {
             // A site could send a tab to any page's source, fetched with the user's cookies, so only Hush's own load, a reload or history shows one.
             let ours = target == sourceLoad || action.navigationType == .reload || action.navigationType == .backForward
@@ -241,13 +243,13 @@ extension HushPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        profile.track(download, from: self)
+        profile.track(download, from: self, mainFrame: navigationResponse.isForMainFrame)
         closeIfOnlyDownload(webView)
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         commitSettled()
-        profile.track(download, from: self)
+        profile.track(download, from: self, mainFrame: navigationAction.targetFrame?.isMainFrame ?? true)
         closeIfOnlyDownload(webView)
     }
 

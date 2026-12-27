@@ -208,7 +208,8 @@ const loose: Definition[] = [
   },
   {
     name: "execute",
-    description: "Run an async JavaScript function body with Playwright against a task's pages. In scope: page (the " +
+    description: "Run an async JavaScript function body with Playwright against a task's pages. Put steps that " +
+      "don't need you to read the page between them in one call. In scope: page (the " +
       "current Page), context, pages() (each page's id and URL), use(id) (make a page current and return it), snapshot() " +
       "(the current page's full AI snapshot with refs), ref(id) (a Locator for a ref like e12), screenshot({ fullPage, " +
       "ref }) (saves a PNG and returns its path). Return a value to see it. Every result shows the current page's URL, title " +

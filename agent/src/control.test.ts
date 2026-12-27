@@ -131,6 +131,13 @@ const unreadable = {
   "an id that is text": (id: number) => `{"id":"${id}","ok":true,"result":1}`,
   "no answer beside the id": (id: number) => `{"id":${id}}`,
   "a failure with no code": (id: number) => `{"id":${id},"ok":false,"error":null}`,
+  "an empty object": () => "{}",
+  "an answer with no id": () => `{"ok":true,"result":1}`,
+  "a failure with no id": () => `{"ok":false,"error":{"code":"bad_request","message":"expected"}}`,
+  "an answer whose id is null": () => `{"id":null,"ok":true,"result":1}`,
+  "a null id and no answer": () => `{"id":null}`,
+  "an event that is a number": () => `{"event":5}`,
+  "an event that is a list": () => `{"event":[]}`,
 };
 
 test.each(Object.entries(unreadable))("a reply the client can't read (%s) fails its call at once, and the next call gets its answer", async (name, line) => {
@@ -168,7 +175,45 @@ test("an unreadable reply fails every call still waiting, after the answers that
   }
 });
 
-test("a line with an id fails only the call it names when the rest of it can't be read, and a line with no id fails none", async () => {
+test("a failure that names no call fails every call sent before it with Hush's own code and words", async () => {
+  const path = fakeHush("nameless");
+  fakes.get(path)!.say = ({ verb }) => {
+    if (verb === "waiting") return "";
+    return verb === "lost" ? `{"id":null,"ok":false,"error":{"code":"too_large","message":"a request line passed 1 MB"}}\n` : undefined;
+  };
+  const control = await ControlClient.connect(path);
+  try {
+    const calls = await Promise.allSettled(["waiting", "lost"].map(verb => control.call(verb, {}, patience)));
+    for (const call of calls) expect(call).toMatchObject({ status: "rejected", reason: { code: "too_large", reason: "a request line passed 1 MB" } });
+    expect(await control.call("next", {}, patience)).toEqual({});
+  } finally {
+    control.close();
+  }
+});
+
+test("an event listener that throws is reported, and the lines after its event are still read", async () => {
+  const path = fakeHush("thrower");
+  fakes.get(path)!.say = ({ id, verb }) => {
+    if (verb === "waiting") return "";
+    return verb === "asked" ? `\n{"event":{"type":"nav"}}\n${good(id, "here")}` : undefined;
+  };
+  // Bun fails a test on any uncaught error, so the client runs in a process of its own.
+  const client = join(dir, "thrower.ts");
+  await Bun.write(client, `
+    import { ControlClient } from ${JSON.stringify(join(import.meta.dir, "control.ts"))};
+    process.on("uncaughtException", error => console.log("uncaught " + error.message));
+    const control = await ControlClient.connect(${JSON.stringify(path)});
+    control.onEvent(() => { throw new Error("the listener broke"); });
+    control.onEvent(event => console.log("heard " + event.type));
+    const said = ["waiting", "asked"].map(verb => control.call(verb, {}, ${patience}).then(value => value, error => error.code));
+    console.log((await Promise.all(said)).join(" "));
+    control.close();
+  `);
+  const ran = Bun.spawn([process.execPath, client], { stdout: "pipe" });
+  expect((await new Response(ran.stdout).text()).trim().split("\n")).toEqual(["heard nav", "uncaught the listener broke", "unreadable_reply here"]);
+});
+
+test("a line with an id fails only the call it names when the rest of it can't be read", async () => {
   const path = fakeHush("named");
   let waiting = 0;
   fakes.get(path)!.say = ({ id, verb }) => {
@@ -176,7 +221,7 @@ test("a line with an id fails only the call it names when the rest of it can't b
       waiting = id;
       return "";
     }
-    if (verb === "lost") return `{}\n{"event":5}\n{"id":${id},"ok":"yes"}\n`;
+    if (verb === "lost") return `{"id":${id},"ok":"yes"}\n`;
     return good(waiting, "here") + good(id, "done");
   };
   const control = await ControlClient.connect(path);

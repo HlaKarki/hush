@@ -39,7 +39,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - A Web Store extension's background script could lose its connection to a desktop app when Hush freed memory, with no word to the script. Hush freeing memory no longer closes the connection while the script still listens on it, except in some scripts, such as those built as modules.
 - A bad request from another program, or a page's bad answer to a step of Claude's, can no longer end Hush. The program or Claude gets an error, and Hush carries on. The same goes for a bad extension file, which Hush refuses to add, and for a bad message from a desktop app's helper that an extension starts, which closes that helper's connection. Hush also refuses a very large answer from a page now, and tells Claude to ask for less or to take it in parts.
 - When Claude reads NaN or Infinity from a page, it gets null. That step and every step after it used to get no answer.
-- One answer from Hush that Claude's side can't read no longer hangs the steps after it. Claude hears about it at once and carries on.
+- One answer from Hush that Claude's side can't read no longer hangs the steps after it. Every step waiting at that moment fails at once, and later steps work. If one of them was waiting for you to sign in or approve something, Hush keeps asking and Claude still gets your answer.
 - Claude's step fails at once when waiting can't help, for example when it reads too much of a page at a time or the page is gone. It used to try again for 10 seconds first.
 
 ## 2026-12-26

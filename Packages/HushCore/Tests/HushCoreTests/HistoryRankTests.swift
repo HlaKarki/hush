@@ -106,6 +106,24 @@ import HushCore
         #expect(urls("menu", [page(second, "\u{6771}\u{4EAC} \u{2013} Menu")]) == [second])
         #expect(urls("menu", [page(second, "\u{6771}menu")]) == [])
         #expect(urls("kelvin", [page(second, "\u{212A}elvin")]) == [second])
+        #expect(urls(";b", [page(second, "a\u{37E}b")]) == [second])
+        #expect(urls("`b", [page(second, "a\u{1FEF}b")]) == [second])
+        #expect(urls("\u{37E}b", [page(second, "a;b")]) == [second])
+        #expect(urls("menu", [page(second, "\u{D4E}-menu")]) == [])
+        #expect(urls("menu", [page(second, "\u{111C2}-menu")]) == [])
+        #expect(urls("-menu", [page(second, "\u{2013} x-menu")]) == [second])
+    }
+
+    @Test func aMatchCountsMostAtTheHostStartThenInTheHostThenInTheTitleThenInThePath() {
+        func score(_ text: String, _ url: String, _ title: String = "") -> Int? {
+            HistoryRank.matches(text, in: [page(url, title)], now: now).first?.relevance
+        }
+        let path = "https://example.com/notes"
+        let scores = [score("notes", "https://WWW.notes.example/"), score("notes", "https://my.notes.example/"), score("notes", path, "Notes"), score("notes", path)]
+            .compactMap { $0 }
+        #expect(scores.count == 4 && zip(scores, scores.dropFirst()).allSatisfy { $0 > $1 })
+        #expect(score("/notes", path) == score("notes", path))
+        #expect(score("notes", "https://WWW.notes.example/") == score("notes", "https://notes.example/"))
     }
 
     @Test func aWordStartsAfterPunctuationAndNeverInsideLettersOrDigits() {

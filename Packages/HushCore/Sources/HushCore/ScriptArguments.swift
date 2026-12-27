@@ -32,19 +32,22 @@ public struct ScriptHost: Equatable, Sendable {
     public let inlineFlags: Set<String>
     // Letters that take the rest of their own argument as a value, like perl's -MData::Dumper.
     public let attachedLetters: Set<Character>
+    // Letters that take only the digits after them, like perl's -0777, so the letters that follow are flags again.
+    public let numberLetters: Set<Character>
     // Words that come before the script, and words that run something other than a script file.
     let commands: Set<String>
     let inlineWords: Set<String>
     let moduleFlag: String?
     let signers: [Signer]
 
-    init(_ name: String, _ signers: [Signer], values: Set<String> = [], inline: Set<String> = [], attached: String = "",
+    init(_ name: String, _ signers: [Signer], values: Set<String> = [], inline: Set<String> = [], attached: String = "", numbers: String = "",
          commands: Set<String> = [], inlineWords: Set<String> = [], module: String? = nil) {
         self.name = name
         self.signers = signers
         valueFlags = values
         inlineFlags = inline
         attachedLetters = Set(attached)
+        numberLetters = Set(numbers)
         self.commands = commands
         self.inlineWords = inlineWords
         moduleFlag = module
@@ -67,9 +70,9 @@ public struct ScriptHost: Equatable, Sendable {
         ScriptHost("python", [.team(identifier: "python3", team: "BMM5U3QVKW"), .team(identifier: "org.python.python", team: "BMM5U3QVKW"),
                               .apple(identifier: "com.apple.python3")],
                    values: ["-W", "-X"], inline: ["-c"], module: "-m"),
-        ScriptHost("ruby", [.apple(identifier: "com.apple.ruby")], values: ["-C", "-E", "-I", "-r"], inline: ["-e"], attached: "0FKTWix"),
+        ScriptHost("ruby", [.apple(identifier: "com.apple.ruby")], values: ["-C", "-E", "-I", "-r"], inline: ["-e", "-K"], attached: "Fix", numbers: "0TW"),
         ScriptHost("perl", [.apple(identifier: "com.apple.perl"), .apple(identifier: "com.apple.perl5")],
-                   values: ["-I"], inline: ["-e", "-E"], attached: "0CDFMVdilmx"),
+                   values: ["-I"], inline: ["-e", "-E", "-d"], attached: "CDFMVimx", numbers: "0l"),
         ScriptHost("uv", [.team(identifier: "sh.astral.uv", team: "2DC432GLL2"), .team(identifier: "sh.astral.uvx", team: "2DC432GLL2")],
                    commands: ["run"], inlineWords: ["tool", "sync", "pip", "add", "remove", "build", "init"]),
         ScriptHost("shell", ["sh", "bash", "zsh", "dash", "ksh", "csh"].map { .apple(identifier: "com.apple.\($0)") },
@@ -129,6 +132,11 @@ public struct ScriptHost: Equatable, Sendable {
             if inlineFlags.contains(flag) { return .inline }
             if flag == moduleFlag { return .module(attached: letters.isEmpty ? nil : String(letters)) }
             if attachedLetters.contains(letter) { return .plain }
+            if numberLetters.contains(letter) {
+                let hex = letter == "0" && letters.first == "x"
+                letters = letters.dropFirst(hex ? 1 : 0).drop { hex ? $0.isHexDigit : $0.isNumber }
+                continue
+            }
             if valueFlags.contains(flag) { return letters.isEmpty ? .value : .plain }
         }
         return .plain

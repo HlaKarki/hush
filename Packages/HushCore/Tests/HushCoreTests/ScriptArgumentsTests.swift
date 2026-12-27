@@ -28,8 +28,14 @@ import HushCore
             #expect(try read(host.name, [flag, "sync.js"]) == .inline, "\(host.name) \(flag)")
         }
         for letter in host.attachedLetters {
-            // Every letter of the rest belongs to the value, so an e or a c in it starts no inline code.
             #expect(try read(host.name, ["-\(letter)ec", "sync.js"]) == .file("/work/sync.js"), "\(host.name) -\(letter)")
+        }
+        for letter in host.numberLetters {
+            #expect(try read(host.name, ["-\(letter)", "sync.js"]) == .file("/work/sync.js"), "\(host.name) -\(letter)")
+            #expect(try read(host.name, ["-\(letter)7", "sync.js"]) == .file("/work/sync.js"), "\(host.name) -\(letter)")
+            // The value ends at the last digit, so an e after it starts inline code.
+            #expect(try read(host.name, ["-\(letter)e", "sync.js"]) == .inline, "\(host.name) -\(letter)")
+            #expect(try read(host.name, ["-\(letter)7e", "sync.js"]) == .inline, "\(host.name) -\(letter)")
         }
         #expect(try read(host.name, ["--no-such-flag", "sync.js", "data.json"]) == .file("/work/sync.js"))
         #expect(try read(host.name, ["--", "-odd.js"]) == .file("/work/-odd.js"))
@@ -75,7 +81,16 @@ import HushCore
         ("shell", ["sync.sh", "-c"], .file("/work/sync.sh")),
         ("perl", ["-MData::Dumper", "-w", "sync.pl"], .file("/work/sync.pl")),
         ("perl", ["-ne", "print", "sync.pl"], .inline),
+        ("perl", ["-lne", "sync.js", "sync.pl"], .inline),
+        ("perl", ["-0777ne", "sync.js", "sync.pl"], .inline),
+        ("perl", ["-0x41pe", "sync.js", "sync.pl"], .inline),
+        ("perl", ["-l", "-0777", "-n", "sync.pl"], .file("/work/sync.pl")),
+        ("perl", ["-de", "sync.js", "sync.pl"], .inline),
         ("ruby", ["-I", "lib", "-rjson", "sync.rb"], .file("/work/sync.rb")),
+        ("ruby", ["-0777ne", "sync.js", "sync.rb"], .inline),
+        ("ruby", ["-W0e", "sync.js", "sync.rb"], .inline),
+        ("ruby", ["-Kue", "sync.js", "sync.rb"], .inline),
+        ("ruby", ["-W0", "sync.rb"], .file("/work/sync.rb")),
     ])
     func aCommandLineNamesItsScript(_ host: String, _ arguments: [String], _ want: Script) throws {
         #expect(try read(host, arguments) == want)

@@ -41,15 +41,18 @@ public enum HistoryRank {
 
     // Relevance runs from 600 to 1399, under a fill's 1500, so a strong page tops the search suggestions and a weak one sits under them.
     public static func matches(_ text: String, in pages: [VisitedPage], now: Date, limit: Int = limit) -> [Match] {
-        let words = text.lowercased().split(whereSeparator: \.isWhitespace).map { bare(String($0)) }.filter { !$0.isEmpty }
+        let words = text.lowercased().split(whereSeparator: \.isWhitespace).map { bare(String($0)) }.filter { !$0.isEmpty }.map(Word.init)
         guard !words.isEmpty else { return [] }
-        let found = pages.compactMap { page -> (match: Match, last: Date)? in
-            guard let topic = topicality(words, page) else { return nil }
-            let score = relevance(topic * frequency(page, now: now))
-            return (Match(url: page.url, title: page.title, relevance: score), page.last)
+        // Sorting a Date calls into Foundation for each compare and copy, so the sort holds its seconds.
+        let found = pages.indices.compactMap { at -> (relevance: Int, last: Double, at: Int)? in
+            guard let topic = topicality(words, pages[at]) else { return nil }
+            return (relevance(topic * frequency(pages[at], now: now)), pages[at].last.timeIntervalSinceReferenceDate, at)
         }
-        return found.sorted { ($0.match.relevance, $0.last, $1.match.url) > ($1.match.relevance, $1.last, $0.match.url) }
-            .prefix(limit).map(\.match)
+        let first = found.sorted {
+            if $0.relevance != $1.relevance { return $0.relevance > $1.relevance }
+            return $0.last != $1.last ? $0.last > $1.last : pages[$0.at].url < pages[$1.at].url
+        }
+        return first.prefix(limit).map { Match(url: pages[$0.at].url, title: pages[$0.at].title, relevance: $0.relevance) }
     }
 
     // Chromium's history provider sums its last 10 visits, a typed one worth 1.5, each weighed by its age, and multiplies by the
@@ -85,19 +88,39 @@ public enum HistoryRank {
     public static func fill(_ text: String, in pages: [VisitedPage]) -> Fill? {
         let typed = text.lowercased()
         guard !typed.isEmpty, !typed.contains(where: \.isWhitespace) else { return nil }
-        let found = pages.compactMap { page -> (page: VisitedPage, rest: String)? in
-            guard page.typed > 0 else { return nil }
-            var shown = String(shownAddress(page.url))
+        let prefix = Word(typed)
+        var best: (page: VisitedPage, rest: String)?
+        for page in pages where page.typed > 0 {
+            if let best, (page.typed, page.visits) <= (best.page.typed, best.page.visits) { continue }
             // Parsing every typed page's URL cost more than the rest of the fill, so the cheap prefix check goes first.
-            guard shown.lowercased().hasPrefix(typed), let url = URL(string: page.url), url.host() != nil else { return nil }
-            let bare = (url.path().isEmpty || url.path() == "/") && url.query == nil
-            guard page.typed >= (bare ? 1 : 2) else { return nil }
-            if bare, shown.hasSuffix("/") { shown.removeLast() }
-            guard shown.count > typed.count, shown.lowercased().hasPrefix(typed) else { return nil }
-            return (page, String(shown.dropFirst(typed.count)))
+            guard canFill(prefix, page.url), let rest = rest(of: page, after: typed) else { continue }
+            best = (page, rest)
         }
-        guard let best = found.max(by: { ($0.page.typed, $0.page.visits) < ($1.page.typed, $1.page.visits) }) else { return nil }
-        return Fill(url: best.page.url, title: best.page.title, rest: best.rest)
+        return best.map { Fill(url: $0.page.url, title: $0.page.title, rest: $0.rest) }
+    }
+
+    private static func rest(of page: VisitedPage, after typed: String) -> String? {
+        var shown = String(shownAddress(page.url))
+        guard shown.lowercased().hasPrefix(typed), let url = URL(string: page.url), url.host() != nil else { return nil }
+        let bare = (url.path().isEmpty || url.path() == "/") && url.query == nil
+        guard page.typed >= (bare ? 1 : 2) else { return nil }
+        if bare, shown.hasSuffix("/") { shown.removeLast() }
+        guard shown.count > typed.count, shown.lowercased().hasPrefix(typed) else { return nil }
+        return String(shown.dropFirst(typed.count))
+    }
+
+    private static func canFill(_ typed: Word, _ url: String) -> Bool {
+        guard typed.isPlain else { return true }
+        return withBytes(url) { url in
+            guard isPlain(url) else { return true }
+            var start = 0
+            for scheme in ["https://", "http://"] where url.starts(with: scheme.utf8) {
+                start = scheme.utf8.count
+                if url[start...].starts(with: "www.".utf8) { start += 4 }
+                break
+            }
+            return url[start...].starts(with: typed.bytes) { lower($0) == $1 }
+        }
     }
 
     // Two regexes a page made each key in the command bar cost about 150 ms over 20,000 pages, so the scheme and www. come off by hand.
@@ -122,19 +145,87 @@ public enum HistoryRank {
     }
 
     // A word at the host's start counts most, then one at a later host label, one in the title and one in the path.
-    private static func topicality(_ words: [String], _ page: VisitedPage) -> Double? {
-        let address = bare(page.url.lowercased())
-        let hostEnd = address.firstIndex { "/?#".contains($0) }.map { address.distance(from: address.startIndex, to: $0) } ?? address.count
-        let title = page.title.lowercased()
-        var sum = 0.0
-        for word in words {
-            let inAddress = starts(of: word, in: address).map { $0 == 0 ? 10.0 : $0 < hostEnd ? 7 : 4 }.max() ?? 0
-            let inTitle = starts(of: word, in: title).isEmpty ? 0.0 : 6
-            let best = max(inAddress, inTitle)
-            if best == 0 { return nil }
-            sum += best
+    private static func topicality(_ words: [Word], _ page: VisitedPage) -> Double? {
+        withBytes(page.url) { url in
+            withBytes(page.title) { titleBytes in
+                let plainURL = isPlain(url), plainTitle = isPlain(titleBytes)
+                let (start, end) = plainURL ? host(url) : (0, 0)
+                lazy var address = bare(page.url.lowercased())
+                lazy var hostEnd = address.firstIndex { "/?#".contains($0) }.map { address.distance(from: address.startIndex, to: $0) } ?? address.count
+                lazy var title = page.title.lowercased()
+                var sum = 0.0
+                for word in words {
+                    var best = 0.0
+                    if word.isPlain, plainURL {
+                        if let at = firstStart(of: word, in: url, from: start) { best = at == start ? 10 : at < end ? 7 : 4 }
+                    } else {
+                        best = starts(of: word.text, in: address).map { $0 == 0 ? 10.0 : $0 < hostEnd ? 7 : 4 }.max() ?? 0
+                    }
+                    if best < 6 {
+                        let inTitle = word.isPlain && plainTitle ? firstStart(of: word, in: titleBytes, from: 0) != nil : !starts(of: word.text, in: title).isEmpty
+                        if inTitle { best = 6 }
+                    }
+                    if best == 0 { return nil }
+                    sum += best
+                }
+                return sum / Double(words.count) / 10
+            }
         }
-        return sum / Double(words.count) / 10
+    }
+
+    // Lowercased text to look for. Plain text is printable ASCII, where a byte is a character, so it can be matched byte by byte.
+    private struct Word {
+        let text: String
+        let bytes: [UInt8]
+        let isPlain: Bool
+        let anywhere: Bool
+
+        init(_ text: String) {
+            self.text = text
+            bytes = Array(text.utf8)
+            isPlain = bytes.withUnsafeBufferPointer(HistoryRank.isPlain)
+            anywhere = !isWordByte(bytes[0])
+        }
+    }
+
+    private static func withBytes<T>(_ text: String, _ body: (UnsafeBufferPointer<UInt8>) -> T) -> T {
+        if let found = text.utf8.withContiguousStorageIfAvailable(body) { return found }
+        var copy = text
+        return copy.withUTF8(body)
+    }
+
+    // No early exit, so the compiler checks many bytes at a time.
+    private static func isPlain(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        var highest: UInt8 = 0
+        for byte in bytes { highest = max(highest, byte &- 0x20) }
+        return highest <= 0x5E
+    }
+
+    private static func lower(_ byte: UInt8) -> UInt8 { byte &- 0x41 < 26 ? byte | 0x20 : byte }
+
+    private static func isWordByte(_ byte: UInt8) -> Bool { lower(byte) &- 0x61 < 26 || byte &- 0x30 < 10 }
+
+    // Where the address starts once bare() would have cut it, and where its host ends.
+    private static func host(_ url: UnsafeBufferPointer<UInt8>) -> (start: Int, end: Int) {
+        var start = 0
+        if let first = url.first, lower(first) &- 0x61 < 26, let colon = url.firstIndex(where: { !isWordByte($0) && !"+.-".utf8.contains($0) }),
+           url[colon...].starts(with: "://".utf8) { start = colon + 3 }
+        if url[start...].starts(with: "www.".utf8, by: { lower($0) == $1 }) { start += 4 }
+        return (start, url[start...].firstIndex { "/?#".utf8.contains($0) } ?? url.count)
+    }
+
+    // Later starts never score higher in an address, so the first one is enough.
+    private static func firstStart(of word: Word, in field: UnsafeBufferPointer<UInt8>, from start: Int) -> Int? {
+        word.bytes.withUnsafeBufferPointer { bytes in
+            guard field.count - start >= bytes.count else { return nil }
+            let first = bytes[0], fold: UInt8 = first &- 0x61 < 26 ? 0x20 : 0
+            search: for at in start...(field.count - bytes.count) where field[at] | fold == first {
+                guard word.anywhere || at == start || !isWordByte(field[at - 1]) else { continue }
+                for i in 1..<bytes.count where lower(field[at + i]) != bytes[i] { continue search }
+                return at
+            }
+            return nil
+        }
     }
 
     // A word that opens with punctuation, like "/sec", matches anywhere, since it carries its own boundary.

@@ -25,6 +25,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 
 ### Fixed
 
+- Pages from your history come up in the command bar as fast as you type, even with a large history. With 67,000 pages each key took 0.4 to 0.9 seconds, and now it takes about 20 ms.
 - Claude typing in its page no longer moves your keyboard there, so what you type in the Ask panel beside it stays in the panel.
 - What you type into a page's prompt box stays there when you leave the tab and come back.
 - Claude no longer loses its place in a field when you click away from the page or its page comes into view.

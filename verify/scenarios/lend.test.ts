@@ -314,6 +314,13 @@ test("Claude's shortcuts stay in the page: Cmd+A selects there, a copy or undo t
     popup: null, clipboard: "the user's" });
 });
 
+test("a lent tab Claude can act in opens no file for an agent", async () => {
+  await hush.call("wk.prepare", pageScripts());
+  const [page] = (await hush.call("task.pages", { name: "lent-1" })).targetIDs;
+  await expect(hush.call("wk.load", { name: "lent-1", page, url: "file:///etc/hosts" })).rejects.toMatchObject({ code: "bad_url" });
+  expect(lendTab(await hush.state()).title).toStartWith("clicks:");
+});
+
 test("an upload button on the lent tab opens the open panel for the user's own click or shortcut, and nothing for Claude's click or key", async () => {
   const opens = (s: any) => s.savePanels.filter((p: any) => p.kind === "open").length;
   const start = opens(await hush.state());

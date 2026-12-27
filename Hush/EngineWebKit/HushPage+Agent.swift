@@ -452,6 +452,7 @@ extension HushPage: AgentDriven {
             return ["url": JSON(url?.absoluteString), "title": JSON(title), "loading": JSON(isLoading), "failed": network.report()]
         case "load":
             guard let target = args["url"]?.string.flatMap(URL.init(string:)) else { throw ControlFailure("bad_args", "args.url must be a URL") }
+            try AllowList.refuseFile(target)
             load(target)
             return [:]
         case "go":

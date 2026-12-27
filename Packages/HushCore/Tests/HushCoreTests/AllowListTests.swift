@@ -33,13 +33,18 @@ import HushCore
 
     @Test func aStarAllowsEverythingAndAboutPagesAreAlwaysAllowed() {
         #expect(allows(["*"], "https://anything.example/"))
-        #expect(allows(["*"], "file:///tmp/x.html"))
         #expect(allows([], "about:blank"))
         #expect(allows(["example.edu"], "about:srcdoc"))
         #expect(!allows([], "https://example.edu/"))
     }
 
-    @Test(arguments: ["", "https://example.edu/path", "example.edu/path", "a.*.com", "https://", "*example.edu", "campus edu"])
+    @Test(arguments: ["file:///etc/hosts", "file://localhost/etc/hosts", "FILE:///etc/hosts", "file:/etc/hosts"])
+    func noEntryAllowsAFile(url: String) {
+        #expect(!allows(["*"], url))
+        #expect(!allows(["*", "localhost", "file://localhost"], url))
+    }
+
+    @Test(arguments: ["", "https://example.edu/path", "example.edu/path", "a.*.com", "https://", "*example.edu", "campus edu", "file://localhost", "FILE://localhost"])
     func entriesThatArentHostsOrOriginsAreRejected(entry: String) {
         #expect(AllowList.problem(with: entry) != nil)
     }

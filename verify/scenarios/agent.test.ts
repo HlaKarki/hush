@@ -788,7 +788,7 @@ test("a click on a disabled control says the page didn't report it, and a click 
     ["a frame's border", frame(`srcdoc="x"`), `f.style.border = "80px solid"`],
     ["a frame's button", inFrame("")],
     ["a frame its button removes", inFrame(`onmousedown="frameElement.remove()"`)],
-    ["a frame its button navigates", inFrame(`onmousedown="location.href = &quot;/hello&quot;"`)],
+    ["a frame its button navigates", inFrame('onmousedown="location.href = `/hello`"')],
     ["another site's frame", frame(`src="${fixtures.url("/pad").replace("127.0.0.1", "wrap.test")}"`)],
     ["a frame that runs no scripts", inFrame("").replace("<iframe", "<iframe sandbox")],
     ["a frame in a closed shadow root", `<div id="d" style="width:300px;height:200px"></div>`, `d.attachShadow({ mode: "closed" }).innerHTML = ${JSON.stringify(inFrame(""))}`],
@@ -1396,12 +1396,17 @@ test("a script stopped by its timeout or by a cancel never acts on the page agai
     await agent.tool("execute", { task: "stopped", code: `await page.evaluate(() => fetch("/hello").then(r => r.text()))` });
     await Bun.sleep(1000);
     seen["timeout, a listener"] = await clicks();
+    // Bun runs these callbacks outside the script's async context.
+    await timeOut(`const late = AbortSignal.timeout(1500), { port1, port2 } = new MessageChannel();
+      late.addEventListener("abort", () => page.locator("button").click());
+      AbortSignal.timeout(1500).onabort = () => context.pages()[0].mouse.click(9, 9);
+      port1.onmessage = () => { port1.close(); ref("e1").page().click("button"); };
+      setTimeout(() => port2.postMessage(1), 1500);` + sleep(1500));
+    await Bun.sleep(2000);
+    seen["timeout, callbacks outside the script"] = await clicks();
     // A loop that catches everything would hold up every task's calls if a stopped script's steps failed at once.
-    await timeOut(`for (;;) try { await page.locator("nav").click({ timeout: 100 }) } catch {}`);
-    seen["timeout, a loop that catches"] = await clicks();
-    const dragging = await timeOut("await page.mouse.move(5, 5); await page.mouse.down();" + sleep(1500));
-    expect(dragging).toContain("p1 still has the left mouse button down, so let go with page.mouse.up()");
-    expect((await agent.tool("execute", { task: "stopped", code: "await page.mouse.up()" })).isError).toBe(false);
+    await within(timeOut("for (;;) try { await page.evaluate(() => 1) } catch {}"), "the loop that catches");
+    seen["timeout, a loop that catches"] = await within(clicks(), "a call beside a stopped loop");
 
     const asleep = await cancel(sleep(1500) + press1);
     await Bun.sleep(2000);
@@ -1415,6 +1420,58 @@ test("a script stopped by its timeout or by a cancel never acts on the page agai
 
     expect((await agent.tool("execute", { task: "stopped", code: countClicks + press1 + "return await page.evaluate(() => clicks)" })).text).toStartWith("value: 1\n");
     expect((await agent.tool("task_end", { task: "stopped" })).isError).toBe(false);
+    expect(await agent.close()).toBe(0);
+    expect(agent.stderr).toBe("");
+  } finally {
+    agent.kill();
+  }
+});
+
+test("a stopped script leaves the pointer, the held button and the current page as they were, and every result names a button still down", async () => {
+  const agent = await Mcp.start(join(hush.dir, "control.sock"));
+  try {
+    await startOn(agent, "holding", "/compose");
+    const execute = (code: string, more: object = {}) => agent.tool("execute", { task: "holding", code, ...more });
+    const cancel = async (code: string) => {
+      const run = agent.begin("execute", { task: "holding", code });
+      run.reply.catch(() => {});
+      await Bun.sleep(700);
+      agent.notify("notifications/cancelled", { requestId: run.id });
+    };
+    const down = (button = "left") => `\n  p1 still has the ${button} mouse button down, so let go with page.mouse.up()`;
+    const trail = `await page.evaluate(() => { window.trail = []; for (const type of ["mousedown", "mouseup"]) addEventListener(type, e => trail.push([type, e.button, e.clientX, e.clientY].join(" ")), true) });`;
+    const letGo = "await page.mouse.up(); return await page.evaluate(() => trail.splice(0).join())";
+
+    expect((await execute(`${trail} await page.mouse.move(40, 40); await page.mouse.down()`)).text).toContain(down());
+    const late = await execute(sleep(700) + "await page.mouse.click(300, 300)", { timeout_ms: 300 });
+    expect(late.text).toStartWith("timeout: ");
+    expect(late.text).toContain(down());
+    await Bun.sleep(1000);
+    const up = await execute(letGo);
+    expect(up.text).toStartWith("value: mousedown 0 40 40,mouseup 0 40 40\n");
+    expect(up.text).not.toContain("still has the");
+
+    await cancel("await page.mouse.move(50, 50); await page.mouse.down();" + sleep(1500));
+    expect((await execute("return 1")).text).toContain(down());
+    expect((await execute(letGo)).text).toStartWith("value: mousedown 0 50 50,mouseup 0 50 50\n");
+    await cancel(`await page.locator("button").dragTo(page.locator("nav"))`);
+    expect((await execute("return 1")).text).toContain(down());
+    expect((await execute(letGo)).text).toMatch(/^value: mousedown 0 (\S+ \S+),mouseup 0 \1\n/);
+
+    // The page takes 2 s over the press, so the right button is still down when the time runs out.
+    const pressed = await execute(`await page.evaluate(() => addEventListener("mousedown", () => { const end = Date.now() + 2000; while (Date.now() < end); }, { once: true }));
+      await page.mouse.click(60, 60, { button: "right" })`, { timeout_ms: 700 });
+    expect(pressed.text).toStartWith("timeout: ");
+    expect(pressed.text).toContain(down("right"));
+    const right = await execute(letGo);
+    expect(right.text).toStartWith("value: mousedown 2 60 60,mouseup 2 60 60\n");
+    expect(right.text).not.toContain("still has the");
+
+    expect((await execute("await context.newPage()", { timeout_ms: 1 })).text).toStartWith("timeout: ");
+    await hush.waitFor("the page the stopped script opened", s => onTask(s, "holding").pages.length === 2);
+    const pages = await execute("return pages().map(page => page.id + ' ' + page.current).join()");
+    expect(pages.text).toStartWith("value: p1 true,p2 false\npage p1: ");
+    expect((await agent.tool("task_end", { task: "holding" })).isError).toBe(false);
     expect(await agent.close()).toBe(0);
     expect(agent.stderr).toBe("");
   } finally {

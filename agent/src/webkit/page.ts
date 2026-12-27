@@ -138,9 +138,10 @@ export function never(): Promise<never> {
 }
 
 // Names the method code asked for that WebKit has no way to serve, rather than letting it read as undefined.
-export function strict<T extends object>(target: T, what: string): T {
+export function strict<T extends object>(target: T, what: string, own: Partial<T> = {}): T {
   return new Proxy(target, {
     get(object, key, receiver) {
+      if (Object.hasOwn(own, key)) return own[key as keyof T];
       if (typeof key === "symbol" || key in object || ["then", "toJSON", "constructor", "inspect", "asymmetricMatch", "$$typeof"].includes(key)) {
         return Reflect.get(object, key, receiver);
       }
@@ -188,6 +189,7 @@ export class WkDialog {
   private answer?: "accepted" | "dismissed";
   constructor(readonly host: Page, private readonly kind: string, private readonly text: string,
               private readonly fill: string, private readonly onAnswer: (how: "accepted" | "dismissed") => void) {}
+  as(wire: Wire): WkDialog { return strict<WkDialog>(this, "dialog", { host: this.host.as(wire) }); }
   type() { return this.kind; }
   message() { return this.text; }
   defaultValue() { return this.fill; }
@@ -227,6 +229,17 @@ export class Page {
     this.address = url;
     this.proxy = strict(this, "page");
     this.network = new Network(this.proxy);
+  }
+
+  // The page as one script holds it: every call through it goes out on that script's wire, even from a callback Bun runs outside the script.
+  as(wire: Wire): Page {
+    let view = this.views.get(wire);
+    if (!view) {
+      const own: { wire: Wire; proxy?: Page } = { wire };
+      view = own.proxy = strict<Page>(this, "page", own);
+      this.views.set(wire, view);
+    }
+    return view;
   }
 
   // The session hands each pushed line for this page here first.
@@ -376,8 +389,8 @@ export class Page {
   isClosed(): boolean { return this.closed; }
   context() { return this.wire.context(); }
   async bringToFront() {}
-  setDefaultTimeout(ms: number) { this.defaultTimeout = ms; }
-  setDefaultNavigationTimeout(ms: number) { this.navigationTimeout = ms; }
+  setDefaultTimeout(ms: number) { if (!this.wire.stopped) this.defaultTimeout = ms; }
+  setDefaultNavigationTimeout(ms: number) { if (!this.wire.stopped) this.navigationTimeout = ms; }
 
   // WKWebView.title can still hold the old title at didFinish, so the title comes from the document as Playwright's does.
   async title(): Promise<string> { return this.hush(null, "return document.title"); }
@@ -497,8 +510,9 @@ export class Page {
   async $eval(selector: string, fn: (el: Element, arg: any) => unknown, arg?: unknown) { return this.locator(selector).first().evaluate(fn, arg); }
   async $$eval(selector: string, fn: (els: Element[], arg: any) => unknown, arg?: unknown) { return this.locator(selector).evaluateAll(fn, arg); }
 
-  readonly keyboard = {
-    press: async (combo: string) => {
+  // A getter, as mouse is, so the calls inside go through the view of the page that code asked.
+  get keyboard() { return {
+    press: async (combo: string): Promise<void> => {
       const parts = combo.split("+");
       const key = parts.length > 1 && parts.at(-1) === "" ? "+" : parts.pop()!;
       const mods = [...new Set(parts.filter(Boolean).map(part => modNames[part] ?? part.toLowerCase()))];
@@ -521,13 +535,13 @@ export class Page {
       throw new MissingError(`The page didn't claim ${combo}, and Hush runs no copy, cut, paste or undo for an agent. Read the page before you press it again, ` +
         "read text with innerText() or inputValue(), and write it with insertText() or fill()");
     },
-    type: async (text: string) => { for (const char of text) await this.keyboard.press(char === "\n" ? "Enter" : char); },
+    type: async (text: string): Promise<void> => { for (const char of text) await this.keyboard.press(char === "\n" ? "Enter" : char); },
     insertText: async (text: string) => {
       await this.inputSettled(await this.inputTarget("input", null), () => this.call("input", { kind: "insert", text }));
     },
-  };
+  }; }
 
-  readonly mouse = {
+  get mouse() { return {
     click: async (x: number, y: number, options: { clickCount?: number; button?: string } = {}) => this.clickAt({ x, y }, options.clickCount ?? 1, [], options.button),
     dblclick: async (x: number, y: number) => this.clickAt({ x, y }, 2),
     move: async (x: number, y: number, options: { steps?: number } = {}) => this.moveTo({ x, y }, options.steps),
@@ -552,7 +566,7 @@ export class Page {
     },
     // The web view takes no synthetic wheel, so the page scrolls itself.
     wheel: async (dx: number, dy: number) => { await this.hush(null, "window.scrollBy(dx, dy); return true", { dx, dy }); },
-  };
+  }; }
 
   // A full page prints as one PDF page, since a shot of the view leaves everything past the viewport white.
   async screenshot(options: { path?: string; fullPage?: boolean; clip?: { x: number; y: number; width: number; height: number } } = {}): Promise<Buffer> {
@@ -579,7 +593,10 @@ export class Page {
     }, 5000, "page.setViewportSize");
   }
 
-  async waitForTimeout(ms: number) { await Bun.sleep(ms); }
+  async waitForTimeout(ms: number) {
+    if (!this.wire.stopped) await Bun.sleep(ms);
+    if (this.wire.stopped) await never();
+  }
 
   async waitForURL(match: string | RegExp | ((url: URL) => boolean), options: { timeout?: number } = {}) {
     const test = (url: string) => urlMatches(match, url);

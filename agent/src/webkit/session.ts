@@ -18,12 +18,12 @@ import { failedLoads, type FailedLoad } from "../loads";
 import { shownURL } from "../urls";
 import { pageScripts } from "./injected";
 import { noRouting, watchInstead } from "./network";
-import { Feed, MissingError, Page, strict, WkDialog, type Locator, type Wire, type WkEvent } from "./page";
+import { Feed, MissingError, never, Page, strict, WkDialog, type Locator, type Wire, type WkEvent } from "./page";
 
 type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; snapshot?: string; snapshotURL?: string; dialog?: Held; filledURL?: string };
 type Held = { dialog: WkDialog; kind: string; message: string };
 type Outcome = { value?: unknown; failure?: unknown };
-type Script = { from: number; refused?: ControlError; stopped?: true };
+type Script = { from: number; refused?: ControlError; stopped?: true; wire: WebKitSession; context: Context };
 type HandBack = { page?: string; did?: string };
 // Hush says what the user did with an ask. An older one says nothing.
 const hadIt = (back: HandBack | undefined) => back?.did ?? "the user had this page and handed it back";
@@ -70,7 +70,6 @@ export class WebKitSession implements Wire {
   private timedOut: string[] = [];
   private shots: number;
   private readonly shotsDir: string;
-  private readonly ctx: Context;
   private stop: () => void = () => {};
   defaultTimeout = 10_000;
   navigationTimeout = 25_000;
@@ -84,7 +83,6 @@ export class WebKitSession implements Wire {
     this.allow = allow;
     this.shotsDir = join(link.tasksRoot, started.task, "shots");
     this.shots = lastShot(this.shotsDir);
-    this.ctx = new Context(this);
     // A hush-agent runs many tasks on one connection, so an ended task takes its listener off it.
     this.unclose = control.onClose(() => { this.gone = true; });
   }
@@ -186,10 +184,33 @@ export class WebKitSession implements Wire {
     return this.owners.getStore()?.stopped === true;
   }
 
+  // Bun runs some callbacks, like an AbortSignal's or a MessagePort's, outside the script's async context, so what a script holds puts it back.
+  private script(): Script {
+    const script = { from: this.handBacks } as Script;
+    const as = <T>(work: () => T): T => this.owners.getStore() ? work() : this.owners.run(script, () => this.scripts.run(script, work));
+    script.wire = new Proxy<WebKitSession>(this, {
+      get: (session, key) => {
+        const value = as(() => Reflect.get(session, key));
+        return typeof value === "function" ? (...given: unknown[]) => as(() => value.apply(session, given)) : value;
+      },
+    });
+    script.context = new Context(script.wire).proxy;
+    return script;
+  }
+
+  private view(entry: Entry): Page {
+    const script = this.owners.getStore();
+    return script ? entry.page.as(script.wire) : entry.page.proxy;
+  }
+
   bind<T>(listener: (value: T) => void): (value: T) => void {
     const script = this.owners.getStore();
     if (!script) return listener;
-    return value => { if (!script.stopped) this.owners.run(script, () => listener(value)); };
+    return value => {
+      if (script.stopped) return;
+      const own = value instanceof Page || value instanceof WkDialog ? value.as(script.wire) as T : value;
+      this.owners.run(script, () => listener(own));
+    };
   }
 
   async call(page: string, verb: string, args: Record<string, unknown> = {}, ms?: number): Promise<any> {
@@ -213,7 +234,7 @@ export class WebKitSession implements Wire {
   }
 
   context() {
-    return this.ctx.proxy;
+    return this.owners.getStore()?.context;
   }
 
   async newPage(): Promise<Page> {
@@ -231,14 +252,14 @@ export class WebKitSession implements Wire {
     const entry = this.track(targetID, true, !this.current || !this.stopped);
     // The blank page's own load would end a goto that starts before it finishes, so the page is handed over loaded.
     await this.feed.wait(e => e.page === targetID && e.type === "nav" && e.phase === "finish", 2000, seq).catch(() => {});
-    return entry.page.proxy;
+    return this.view(entry);
   }
 
   async nextPage(after: number, ms: number): Promise<Page> {
     const event = await this.feed.wait(e => e.type === "page" && this.byAgent.has(e.page!), ms, after).catch(() => {
       throw new Error(`waitForEvent: Timeout ${ms}ms exceeded while waiting for event "popup"`);
     });
-    return this.byAgent.get(event.page!)!.page.proxy;
+    return this.view(this.byAgent.get(event.page!)!);
   }
 
   dialogFor(page: Page): Promise<WkDialog> {
@@ -253,7 +274,7 @@ export class WebKitSession implements Wire {
       throw new ToolError("dialog_open", `${open.id} has a ${open.dialog!.kind} open, so answer it with the dialog tool first`,
         await this.proof(), await this.drain());
     }
-    const script: Script = { from: this.handBacks };
+    const script = this.script();
     if (call?.cancelled) throw new Cancelled();
     const run = this.owners.run(script, () => this.scripts.run(script, () => this.run(code, timeoutMs, script)));
     const paused: Paused = { run, script, code, from: this.current?.page.url() ?? null, started: performance.now(), claimed: true };
@@ -345,15 +366,16 @@ export class WebKitSession implements Wire {
     this.pace();
     try {
       const run = new AsyncFunction(...helperNames, code);
+      const { wire, context } = script;
       return { value: await Promise.race([ranOut, run(
-        this.current?.page.proxy,
-        this.ctx.proxy,
-        () => this.pages(),
-        (id: string) => this.use(id),
-        async () => (await this.snapshot({ full: true })).text,
-        (id: string) => this.ref(id),
-        (options?: ShotOptions) => this.screenshot(options ?? {}),
-        (method: string, params?: object) => this.cdp(method, params),
+        this.current && this.view(this.current),
+        context,
+        () => wire.pages(),
+        (id: string) => wire.use(id),
+        async () => (await wire.snapshot({ full: true })).text,
+        (id: string) => wire.ref(id),
+        (options?: ShotOptions) => wire.screenshot(options ?? {}),
+        (method: string, params?: object) => wire.cdp(method, params),
       )]) };
     } catch (failure) {
       return { failure };
@@ -892,6 +914,7 @@ export class WebKitSession implements Wire {
   }
 
   setTimeouts(timeout?: number, navigation?: number) {
+    if (this.stopped) return;
     if (timeout !== undefined) this.defaultTimeout = timeout;
     if (navigation !== undefined) this.navigationTimeout = navigation;
     for (const entry of this.byId.values()) {
@@ -901,28 +924,28 @@ export class WebKitSession implements Wire {
   }
 
   allPages(): Page[] {
-    return [...this.byId.values()].map(entry => entry.page.proxy);
+    return [...this.byId.values()].map(entry => this.view(entry));
   }
 
   private use(id: string): Page {
     const entry = this.pick(id);
     if (!this.stopped) this.current = entry;
-    return entry.page.proxy;
+    return this.view(entry);
   }
 
   private ref(id: string, entry = this.pick()): Locator {
     const want = this.replayRefs?.[id];
     if (!want) {
       this.note(id, entry);
-      return entry.page.locator(`aria-ref=${id}`);
+      return this.view(entry).locator(`aria-ref=${id}`);
     }
     const found = entry.snapshot ? findRef(entry.snapshot, want) : null;
     if (!found) throw new ToolError("ref_gone", `the ${want.role}${want.name ? ` "${want.name}"` : ""} is gone`);
-    return entry.page.locator(`aria-ref=${found}`);
+    return this.view(entry).locator(`aria-ref=${found}`);
   }
 
   private note(id: string, entry: Entry) {
-    if (this.notes && !this.notes.has(id)) this.notes.set(id, entry.snapshot ? describeRef(entry.snapshot, id) : null);
+    if (this.notes && !this.stopped && !this.notes.has(id)) this.notes.set(id, entry.snapshot ? describeRef(entry.snapshot, id) : null);
   }
 
   private pick(id?: string): Entry {
@@ -960,11 +983,6 @@ export class WebKitSession implements Wire {
     const entry = this.byAgent.get(page);
     if (entry) this.push({ type: "missed", page: entry.id, x: Math.round(at.x), y: Math.round(at.y) });
   }
-}
-
-// A stopped script waits here for good. A refusal would let a loop that catches it spin without a pause, which holds up every task's calls.
-function never(): Promise<never> {
-  return new Promise(() => {});
 }
 
 // The parts of Playwright's BrowserContext that execute code reaches for.

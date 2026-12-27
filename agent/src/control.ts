@@ -16,26 +16,26 @@ export class ControlError extends Error {
 type Hello = { protocol: number; version: string; cdp: null; pid: number };
 
 type Failure = { code: string; message: string };
-type Reply = { id: number | null; ok: true; result: any } | { id: number | null; ok: false; error: Failure };
+type Reply = { id: number; ok: true; result: any } | { id: number | null; ok: false; error: Failure };
 
 const unreadable: Failure = {
   code: "unreadable_reply",
   message: "Hush sent a reply the agent could not read, so what was asked may have run. Check before you do it again",
 };
 
-// Null for a line that names no call and isn't an event either. A reply that names its call but holds no answer reads as that call's failure.
-function parse(line: string): Reply | { event?: unknown } | null {
+// Some call still waits for the answer in a line nobody can read, so that line reads as a failure, with a null id when it names no call.
+function parse(line: string): Reply | { event: Record<string, any> } {
   let value: any;
   try {
     value = JSON.parse(line);
-  } catch {
-    return null;
+  } catch {}
+  const id: number | null = Number.isInteger(value?.id) ? value.id : null;
+  if (id !== null && value.ok === true) return { id, ok: true, result: value.result };
+  if (value?.id === id && value.ok === false && typeof value.error?.code === "string" && typeof value.error.message === "string") {
+    return { id, ok: false, error: value.error };
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  if (!("id" in value)) return value;
-  if (value.id !== null && !Number.isInteger(value.id)) return null;
-  if (value.ok === true || (value.ok === false && typeof value.error?.code === "string" && typeof value.error.message === "string")) return value;
-  return { id: value.id, ok: false, error: unreadable };
+  if (id === null && typeof value?.event === "object" && value.event !== null && !Array.isArray(value.event)) return { event: value.event };
+  return { id, ok: false, error: unreadable };
 }
 
 export class ControlClient {
@@ -49,30 +49,35 @@ export class ControlClient {
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => {
       this.buffer += chunk;
-      let newline: number, lostBefore = 0;
+      const nameless: { error: Failure; before: number }[] = [];
+      let newline: number;
       while ((newline = this.buffer.indexOf("\n")) >= 0) {
         const line = this.buffer.slice(0, newline);
         this.buffer = this.buffer.slice(newline + 1);
-        const reply = parse(line);
-        if (!reply) {
-          lostBefore = this.nextId;
-          continue;
-        }
-        // A page with no CDP reports its changes as lines with no id, which answer no call.
-        if (!("id" in reply)) {
-          if (reply.event && typeof reply.event === "object") for (const listener of this.eventListeners) listener(reply.event);
-          continue;
-        }
-        if (reply.id === null) continue;
-        this.waiting.get(reply.id)?.(reply);
-        this.waiting.delete(reply.id);
+        const said = parse(line);
+        if ("event" in said) this.tell(said.event);
+        else if (said.id !== null) {
+          this.waiting.get(said.id)?.(said);
+          this.waiting.delete(said.id);
+        } else if (!said.ok) nameless.push({ error: said.error, before: this.nextId });
       }
-      // Hush answers in any order, so an unreadable line can belong to any call sent before it and all of those fail.
-      if (lostBefore) this.fail(unreadable, lostBefore);
+      // Hush answers in any order, so a failure that names no call can belong to any call sent before it and all of those fail.
+      for (const { error, before } of nameless) this.fail(error, before);
     });
     socket.on("error", () => {});
     // Hush closes the socket while quitting, so calls still waiting would otherwise hang until their timeout.
     socket.on("close", () => this.fail({ code: "closed", message: "control socket closed" }));
+  }
+
+  private tell(event: Record<string, any>) {
+    for (const listener of this.eventListeners) {
+      try {
+        listener(event);
+      } catch (error) {
+        // Thrown from here it would leave the lines after this event unread, so it goes out once they are read.
+        queueMicrotask(() => { throw error; });
+      }
+    }
   }
 
   private fail(error: Failure, before = Infinity) {

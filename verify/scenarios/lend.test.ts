@@ -149,7 +149,7 @@ test("Claude reads the user's tabs and history with no lend, and each read lands
 });
 
 test("Claude reads a lent tab by name, and every act, task_start, handoff and approve refuses", async () => {
-  const snap = await mcp.tool("snapshot", { task: "lent-1", full: true });
+  const snap = await mcp.tool("snapshot", { task: "lent-1" });
   expect(snap.isError).toBe(false);
   expect(snap.text).toContain('button "count"');
   // A read lend runs the agent's script in Hush's world only, so it adds no user script and no page world hook.

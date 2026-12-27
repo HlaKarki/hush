@@ -22,7 +22,7 @@ const right: Record<string, Record<string, unknown>> = {
   dialog: { task: "form", accept: false, text: "Sam", page: "p2" },
   handoff: { task: "form", message: "Sign in", wait_s: 1.5 },
   approve: { task: "form", summary: "Send it", ref: "e12", wait_s: 60 },
-  snapshot: { task: "form", page: "p1", full: true },
+  snapshot: { task: "form", page: "p1" },
   screenshot: { task: "form", page: "p1", full_page: true, ref: "e3" },
   events: { task: "form" },
 };
@@ -30,6 +30,7 @@ const right: Record<string, Record<string, unknown>> = {
 test("the table covers every tool and every argument it declares", () => {
   expect(Object.fromEntries(definitions.map(({ name, inputSchema }) => [name, Object.keys(inputSchema.properties ?? {})])))
     .toEqual(Object.fromEntries(Object.entries(right).map(([name, args]) => [name, Object.keys(args)])));
+  expect(definitions.filter(({ inputSchema }) => inputSchema.additionalProperties !== false)).toEqual([]);
 });
 
 describe.each(Object.keys(right))("%s", tool => {
@@ -65,7 +66,12 @@ test("the line says what to send instead", () => {
   expect(wrong("execute", { task: "form", script: "return 1" })).toBe("execute has no argument script, it takes task, code, doing, timeout_ms\n" +
     "execute needs code, a string: An async function body, like: await ref('e4').fill('hi'); return page.url()");
   expect(wrong("sidebar_add", { space: "general", where: "top" })).toBe(`sidebar_add's where must be one of favorites, pinned, open, and it got "top"`);
-  expect(wrong("task_start", { name: "form", space: "general", allow: "example.edu" })).toBe(`task_start's allow must be a list, and it got "example.edu"`);
+  const start = { name: "form", space: "general" };
+  expect(wrong("task_start", { ...start, allow: "example.edu" })).toBe(`task_start's allow must be a list like ["example.edu"], and it got "example.edu"`);
+  expect(wrong("task_start", { ...start, allow: `["example.edu"]` })).toBe(`task_start's allow must be a list like ["example.edu"], and it got "[\\"example.edu\\"]", so send a list without quotes`);
+  expect(wrong("task_start", start)).toStartWith(`task_start needs allow, a list like ["example.edu"]: Where the task's pages may go.`);
+  expect(wrong("space_update", { space: "general", sites: "example.edu" })).toBe(`space_update's sites must be a list like ["example.edu"], and it got "example.edu"`);
+  expect(wrong("execute", { ...run, constructor: 1 })).toBe("execute has no argument constructor, it takes task, code, doing, timeout_ms");
   expect(wrong("task_start", { name: "form", space: "general", allow: ["example.edu", 5] })).toBe("task_start's allow must be a list where every entry is a string, and entry 1 is 5");
   expect(wrong("execute", ["form"])).toBe(`execute takes its arguments as an object, and it got ["form"]`);
 });
@@ -86,6 +92,12 @@ test("a number outside the range its schema states is named with the range", () 
   expect(wrong("handoff", { ...ask, wait_s: 0 })).toBe("handoff's wait_s must be 1 to 600, and it got 0");
   expect(wrong("handoff", { ...ask, wait_s: 601 })).toBe("handoff's wait_s must be 1 to 600, and it got 601");
   expect(wrong("history_search", { space: "general", limit: 101 })).toBe("history_search's limit must be 1 to 100, and it got 101");
+  for (const [tool, args] of [["sidebar_add", { space: "general" }], ["sidebar_update", { space: "general", item: "3fa2c1" }]] as const) {
+    expect(wrong(tool, { ...args, index: -1 })).toBe(`${tool}'s index must be 0 to 10000, and it got -1`);
+  }
+  const bound = (limits: object) => wrongArguments("dig", { type: "object", properties: { depth: { type: "number", ...limits } } }, { depth: 5 });
+  expect(bound({ minimum: 6 })).toBe("dig's depth must be 6 or more, and it got 5");
+  expect(bound({ maximum: 4 })).toBe("dig's depth must be 4 or less, and it got 5");
   // A timer set past 2^31 ms fires at once, so a limit that long would stop the code as it starts.
   expect(wrong("execute", { task: "form", code: "", timeout_ms: 2 ** 31 })).toBe("execute's timeout_ms must be 1 to 2147483647, and it got 2147483648");
 });

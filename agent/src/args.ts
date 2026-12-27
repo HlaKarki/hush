@@ -1,4 +1,3 @@
-// The parts of JSON Schema the tools' inputSchemas use.
 export type Schema = {
   type: string;
   description?: string;
@@ -6,22 +5,22 @@ export type Schema = {
   minimum?: number;
   maximum?: number;
   items?: Schema;
+  examples?: unknown[];
   properties?: Record<string, Schema>;
   required?: string[];
+  additionalProperties?: false;
 };
 
-// Every argument of a tool call that its schema refuses, one line each, or null when the call is good.
 export function wrongArguments(tool: string, schema: Schema, args: unknown): string | null {
   if (kindOf(args) !== "object") return `${tool} takes its arguments as an object, and it got ${shown(args)}`;
   const given = args as Record<string, unknown>;
-  const known = schema.properties ?? {};
   const lines: string[] = [];
   for (const [name, value] of Object.entries(given)) {
     // A client that fills in every argument sends null for one it leaves out.
     if (value === undefined || value === null) continue;
-    const want = known[name];
+    const want = argument(schema, name);
     if (!want) {
-      const names = Object.keys(known);
+      const names = Object.keys(schema.properties ?? {});
       lines.push(`${tool} has no argument ${name}, ${names.length ? `it takes ${names.join(", ")}` : "it takes none"}`);
       continue;
     }
@@ -30,35 +29,39 @@ export function wrongArguments(tool: string, schema: Schema, args: unknown): str
   }
   for (const name of schema.required ?? []) {
     if (given[name] !== undefined && given[name] !== null) continue;
-    const { description } = known[name]!;
-    lines.push(`${tool} needs ${name}, ${kinds[known[name]!.type]}${description ? `: ${description}` : ""}`);
+    const want = argument(schema, name)!;
+    lines.push(`${tool} needs ${name}, ${kind(want)}${want.description ? `: ${want.description}` : ""}`);
   }
   return lines.length ? lines.join("\n") : null;
 }
 
 export function fitted(schema: Schema, args: Record<string, unknown>): Record<string, unknown> {
-  const known = schema.properties ?? {};
   return Object.fromEntries(Object.entries(args).flatMap(([name, value]) => {
-    const want = Object.hasOwn(known, name) ? known[name]! : undefined;
+    const want = argument(schema, name);
     if (kindOf(value) !== want?.type) return [];
     return [[name, want.type === "number" ? Math.min(want.maximum ?? Infinity, Math.max(want.minimum ?? -Infinity, value as number)) : value]];
   }));
 }
 
+function argument({ properties = {} }: Schema, name: string): Schema | undefined {
+  return Object.hasOwn(properties, name) ? properties[name] : undefined;
+}
+
 const kinds: Record<string, string> = { string: "a string", number: "a number", boolean: "true or false", array: "a list", object: "an object" };
+const kind = ({ type, examples }: Schema) => kinds[type] + (examples ? ` like ${JSON.stringify(examples[0])}` : "");
 
 function mismatch(want: Schema, value: unknown): string | null {
   const got = kindOf(value);
   if (got !== want.type) {
-    // Models often quote a number or a boolean, and the fix is only to drop the quotes.
-    const quoted = got === "string" && (want.type === "number" || want.type === "boolean");
-    return `${kinds[want.type]}, and it got ${shown(value)}${quoted ? `, so send ${kinds[want.type]} without quotes` : ""}`;
+    // Models often quote a number, a boolean or a list, and the fix is only to drop the quotes.
+    const quoted = got === "string" && (want.type === "number" || want.type === "boolean" || (want.type === "array" && (value as string).trim().startsWith("[")));
+    return `${kind(want)}, and it got ${shown(value)}${quoted ? `, so send ${kinds[want.type]} without quotes` : ""}`;
   }
   if (want.enum && !want.enum.includes(value as string)) return `one of ${want.enum.join(", ")}, and it got ${shown(value)}`;
-  if (want.minimum !== undefined && (value as number) < want.minimum || want.maximum !== undefined && (value as number) > want.maximum) {
-    return `${want.minimum} to ${want.maximum}, and it got ${shown(value)}`;
+  const { minimum, maximum, items } = want;
+  if ((minimum !== undefined && (value as number) < minimum) || (maximum !== undefined && (value as number) > maximum)) {
+    return `${minimum === undefined ? `${maximum} or less` : maximum === undefined ? `${minimum} or more` : `${minimum} to ${maximum}`}, and it got ${shown(value)}`;
   }
-  const { items } = want;
   if (!items) return null;
   const at = (value as unknown[]).findIndex(item => mismatch(items, item) !== null);
   return at < 0 ? null : `a list where every entry is ${kinds[items.type]}, and entry ${at} is ${shown((value as unknown[])[at])}`;

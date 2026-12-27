@@ -705,7 +705,7 @@ test("the strip speaks an ask that comes to the shown page, then who has the pag
   await started("spoken");
   await ran("spoken", `await page.goto(${JSON.stringify(fixtures.url("/compose"))})`);
   await shown("spoken");
-  const outlined = async () => (await mcp.tool("snapshot", { task: "spoken", full: true })).text.match(/button "Send" \[ref=(e\d+)\]/)![1]!;
+  const outlined = async () => (await mcp.tool("snapshot", { task: "spoken" })).text.match(/button "Send" \[ref=(e\d+)\]/)![1]!;
   const ask = mcp.tool("approve", { task: "spoken", summary: "Send the note.", ref: await outlined() });
   const s = await hush.waitFor("the ask in the strip", s => named(s, "spoken")?.approval === "Send the note." && strip(s, "spoken")?.needsYou);
   expect(strip(s, "spoken").said).toBe("Claude needs you. Send the note. Click the outlined control on Claude's page to do it.");

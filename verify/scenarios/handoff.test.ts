@@ -45,7 +45,7 @@ const send = "Send the message to the team.";
 
 const compose = (text: string) =>
   `await page.goto(${JSON.stringify(fixtures.url("/compose"))}); await page.locator('textarea').fill(${JSON.stringify(text)})`;
-const sendRef = async () => (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Send" \[ref=(e\d+)\]/)![1]!;
+const sendRef = async () => (await mcp.tool("snapshot", { task: "mail" })).text.match(/button "Send" \[ref=(e\d+)\]/)![1]!;
 const outline = "return await page.evaluate(() => { const b = document.querySelector('button'); return b.style.outline + '|' + b.style.outlineOffset })";
 
 test("a handoff waits with a notification and no window, the user's click on it peeks, and Done answers the call", async () => {
@@ -262,7 +262,7 @@ for (const [where, url, depth, line, offset, spot] of [
     expect(opened.isError).toBe(false);
     const before = (await mcp.tool("execute", { task: "mail", code: read })).text.split("\n")[0];
     expect(before).toEndWith(",null]");
-    const ref = (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+    const ref = (await mcp.tool("snapshot", { task: "mail" })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
     expect(ref).toBeDefined();
 
     const call = mcp.tool("approve", { task: "mail", summary: pay, ref: ref! });
@@ -335,7 +335,7 @@ test("an approval on a page the task doesn't show names a frame from another sit
     await ${button(1)}.waitFor();
     const other = await context.newPage(); await other.goto(${JSON.stringify(fixtures.url("/hello").replace("127.0.0.1", "pay.test"))}); use("p1")` });
   expect(opened.isError).toBe(false);
-  const ref = (await mcp.tool("snapshot", { task: "mail", page: "p1", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+  const ref = (await mcp.tool("snapshot", { task: "mail", page: "p1" })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
   expect(ref).toBeDefined();
   const pay = "Pay the fee on the first page.";
   const call = mcp.tool("approve", { task: "mail", summary: pay, ref: ref! });
@@ -355,7 +355,7 @@ test("an approval on a page the task doesn't show names a frame from another sit
 test("an approval whose frame leaves its page once outlined comes back lost at once, and the bar drops the ask", async () => {
   const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/checkout?pay.test,flee"))}); await ${button(2)}.waitFor()` });
   expect(opened.isError).toBe(false);
-  const ref = (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+  const ref = (await mcp.tool("snapshot", { task: "mail" })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
   expect(ref).toBeDefined();
   const call = mcp.tool("approve", { task: "mail", summary: "Pay the fee in a frame that leaves.", ref: ref!, wait_s: 30 });
   await hush.waitFor("the approval", s => task(s, "mail")?.reason === "approval");
@@ -376,7 +376,7 @@ test("an approval whose frame leaves its page once outlined comes back lost at o
 test("an approval whose frame goes the moment it is outlined comes back lost at once, and nothing waits on the user", async () => {
   const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/checkout?vanish"))}); await ${button(1)}.waitFor()` });
   expect(opened.isError).toBe(false);
-  const ref = (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+  const ref = (await mcp.tool("snapshot", { task: "mail" })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
   expect(ref).toBeDefined();
   const asked = Date.now();
   const call = mcp.tool("approve", { task: "mail", summary: "Pay the fee in a frame that goes.", ref: ref!, wait_s: 30 });
@@ -392,7 +392,7 @@ test("an approval whose frame goes the moment it is outlined comes back lost at 
 test("an approval whose frame goes the moment its control is marked comes back lost at once", async () => {
   const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/checkout?drop"))}); await ${button(1)}.waitFor()` });
   expect(opened.isError).toBe(false);
-  const ref = (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+  const ref = (await mcp.tool("snapshot", { task: "mail" })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
   expect(ref).toBeDefined();
   const asked = Date.now();
   const call = mcp.tool("approve", { task: "mail", summary: "Pay the fee in a frame that goes.", ref: ref!, wait_s: 30 });
@@ -408,7 +408,7 @@ test("an approval whose frame goes the moment its control is marked comes back l
 test("an approval whose page loads a new document the moment its control is marked comes back lost at once", async () => {
   const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/checkout?top"))}); await ${button(1)}.waitFor()` });
   expect(opened.isError).toBe(false);
-  const ref = (await mcp.tool("snapshot", { task: "mail", full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+  const ref = (await mcp.tool("snapshot", { task: "mail" })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
   expect(ref).toBeDefined();
   await hush.call("debug.holdArm", { ms: 600 });
   try {
@@ -432,7 +432,7 @@ test("an approval whose page loads a new document the moment its control is mark
   expect(Date.now() - began).toBeLessThan(2_000);
 });
 
-const topRef = async (name: string) => (await mcp.tool("snapshot", { task: name, full: true })).text.match(/button "Pay" \[ref=(e\d+)\]/)?.[1];
+const topRef = async (name: string) => (await mcp.tool("snapshot", { task: name })).text.match(/button "Pay" \[ref=(e\d+)\]/)?.[1];
 // Each of these tasks stages Pay on a page of its own, and the page leaves 0.6 s after its outline shows, which came before the ask.
 const stagedThenLost = async (name: string, open: string, leave?: () => Promise<unknown>) => {
   expect((await mcp.tool("task_start", { name, space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
@@ -571,7 +571,7 @@ test("an approval whose page closes between the mark and the arm comes back lost
   await closedAtLookup("shut2", goto("/pay"), () => topRef("shut2"));
 });
 
-const framedRef = async (name: string) => (await mcp.tool("snapshot", { task: name, full: true })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
+const framedRef = async (name: string) => (await mcp.tool("snapshot", { task: name })).text.match(/button "Pay" \[ref=(f\d+e\d+)\]/)?.[1];
 // The button sits left of its frame's view, so the stage asks Hush whether the frame still exists, and the page is gone by then.
 test("an approval whose framed control can't show and whose page closes before the frame check comes back lost at once", async () => {
   await closedAtLookup("shut3", `${goto("/checkout?away")}; await ${button(1)}.waitFor()`, () => framedRef("shut3"));
@@ -671,7 +671,7 @@ test("a file the user saves in a handoff lands in the user's Downloads and the a
 test("an approved click that loads a new page answers with that page, not the one the click left", async () => {
   expect((await mcp.tool("task_start", { name: "file", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
   expect((await mcp.tool("execute", { task: "file", code: `await page.goto(${JSON.stringify(fixtures.url("/file-form"))})` })).isError).toBe(false);
-  const ref = (await mcp.tool("snapshot", { task: "file", full: true })).text.match(/button "File" \[ref=(e\d+)\]/)![1]!;
+  const ref = (await mcp.tool("snapshot", { task: "file" })).text.match(/button "File" \[ref=(e\d+)\]/)![1]!;
   const call = mcp.tool("approve", { task: "file", summary: send, ref });
   await hush.waitFor("the approval", s => task(s, "file")?.reason === "approval");
   await hush.call("debug.notification", { task: "file" });
@@ -687,7 +687,7 @@ test("an approved click that loads a new page answers with that page, not the on
 test("a click the user approves in the card stays on the allow list", async () => {
   expect((await mcp.tool("task_start", { name: "kept", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
   expect((await mcp.tool("execute", { task: "kept", code: `await page.goto(${JSON.stringify(fixtures.url("/oidc"))})` })).isError).toBe(false);
-  const ref = (await mcp.tool("snapshot", { task: "kept", full: true })).text.match(/button "same tab" \[ref=(e\d+)\]/)![1]!;
+  const ref = (await mcp.tool("snapshot", { task: "kept" })).text.match(/button "same tab" \[ref=(e\d+)\]/)![1]!;
   const call = mcp.tool("approve", { task: "kept", summary: send, ref });
   await hush.waitFor("the approval", s => task(s, "kept")?.reason === "approval");
   await hush.call("debug.notification", { task: "kept" });
@@ -871,7 +871,7 @@ test("a script that ran past its timeout runs nothing more once the user has fin
   await afterHandoff.done;
   expect((await run("late", title)).text).toStartWith("value: Compose");
 
-  const ref = (await mcp.tool("snapshot", { task: "late", full: true })).text.match(/button "Send".*?\[ref=(e\d+)\]/)![1]!;
+  const ref = (await mcp.tool("snapshot", { task: "late" })).text.match(/button "Send".*?\[ref=(e\d+)\]/)![1]!;
   const afterApproval = await outlive();
   const approval = mcp.tool("approve", { task: "late", summary: send, ref });
   await hush.waitFor("the approval", s => task(s, "late").reason === "approval");
@@ -1262,7 +1262,7 @@ test("a handoff asks again until the user answers, and an answer that lands betw
     expect((await settled(call, "the handoff")).text).toStartWith(`done: the user finished: ${duo}`);
 
     expect((await patient.tool("execute", { task: "patient", code: `await page.goto(${JSON.stringify(fixtures.url("/file-form"))})` })).isError).toBe(false);
-    const ref = (await patient.tool("snapshot", { task: "patient", full: true })).text.match(/button "File" \[ref=(e\d+)\]/)![1]!;
+    const ref = (await patient.tool("snapshot", { task: "patient" })).text.match(/button "File" \[ref=(e\d+)\]/)![1]!;
     const approval = patient.tool("approve", { task: "patient", summary: send, ref });
     await hush.waitFor("the approval", s => task(s, "patient").reason === "approval");
     await Bun.sleep(2500);
@@ -1303,7 +1303,7 @@ test("a handoff asks again until the user answers, and an answer that lands betw
 
 test("an approve repeated after its wait ran out reads the click the user already made", async () => {
   expect((await start("twice", "/file-form")).isError).toBe(false);
-  const ref = (await mcp.tool("snapshot", { task: "twice", full: true })).text.match(/button "File" \[ref=(e\d+)\]/)![1]!;
+  const ref = (await mcp.tool("snapshot", { task: "twice" })).text.match(/button "File" \[ref=(e\d+)\]/)![1]!;
   const ask = { task: "twice", summary: send, ref, wait_s: 1 };
   expect((await mcp.tool("approve", ask)).text).toStartWith("approval_pending: ");
   // A stale ref leaves the outline and the ask as they were, so the user's click still counts.
@@ -1343,7 +1343,7 @@ test("an approval leaves the keyboard outside the page until the user clicks in 
   expect((await start("typed", "/compose")).isError).toBe(false);
   expect((await run("typed", `await page.locator("textarea").fill("hello"); await page.evaluate(() => document.querySelector("button").focus())`)).isError).toBe(false);
   await panel("typed").open();
-  const ref = (await mcp.tool("snapshot", { task: "typed", full: true })).text.match(/button "Send".*?\[ref=(e\d+)\]/)![1]!;
+  const ref = (await mcp.tool("snapshot", { task: "typed" })).text.match(/button "Send".*?\[ref=(e\d+)\]/)![1]!;
   const call = mcp.tool("approve", { task: "typed", summary: send, ref });
   const asked = await hush.waitFor("the approval", s => task(s, "typed").reason === "approval");
   expect(asked.responder).toMatchObject({ class: "ClaudeShield", inPage: false });

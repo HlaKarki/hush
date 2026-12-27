@@ -9,12 +9,14 @@ export const watchInstead = "watch loads with page.on(\"request\"), page.on(\"re
 export const noRouting = (what: string) =>
   new MissingError(`${what}() isn't available in Hush's WebKit engine, which can't stop, change or answer a request, so ${watchInstead}`);
 
-// Playwright keeps its URL matcher internal, so a Playwright update that moves it fails network.test.ts.
-const playwright = require("playwright-core/lib/coreBundle") as { iso: { urlMatches(base: string | undefined, url: string, match: UrlMatch): boolean } };
+type Playwright = { iso: { urlMatches(base: string | undefined, url: string, match: UrlMatch): boolean } };
 
+// Playwright keeps its URL matcher internal, so a Playwright update that moves it fails network.test.ts.
+// The bundle takes over 100 ms to load, so it waits for the first match that needs it.
 export function urlMatches(match: UrlMatch | undefined, url: string): boolean {
   if (match === undefined) return true;
-  return playwright.iso.urlMatches(undefined, url, match);
+  const { iso } = require("playwright-core/lib/coreBundle") as Playwright;
+  return iso.urlMatches(undefined, url, match);
 }
 
 type Headers = Record<string, string>;

@@ -314,7 +314,7 @@ const loose: Definition[] = [
     name: "events",
     description: "Events since the last result for this task: new and closed pages, navigations of pages that aren't " +
       "current, navigations Hush blocked, pages on a site another Space owns, sign-ins a saved password filled, console " +
-      "errors, uncaught page errors, " +
+      "errors, uncaught page errors, clicks on a disabled control, mouse buttons still down, " +
       "dialogs, prompts Hush refused " +
       "(permissions, sign-in, other apps, file choosers), downloads, and the result of paused code that finished later.",
     inputSchema: { type: "object", properties: { task }, required: ["task"] },

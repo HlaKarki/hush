@@ -141,7 +141,7 @@ final class ClaudeRuns {
         // A test instance names its claude, so it never finds the user's. Any other launch looks each time, since the user may install later.
         var pinnedClaude: URL?
         var home: URL
-        // Outside a test instance this home can come from a planted CFFIXED_USER_HOME, so a child gets the account's.
+        // A planted CFFIXED_USER_HOME can set this home, so a child gets it only when the launch named its claude.
         var testHome: String? { pinnedClaude == nil ? nil : home.path }
         var claude: URL {
             pinnedClaude ?? ClaudeLaunch.locate(home: home) { FileManager.default.isExecutableFile(atPath: $0) }

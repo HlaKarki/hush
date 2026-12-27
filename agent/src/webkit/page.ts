@@ -132,6 +132,9 @@ const disabledUnder = `const kinds = "button, input, select, textarea", hit = sp
 // last is when the frame heard its latest input of this type, or -1 when it can't tell.
 type InputTarget = { type: string; spot: Point | null; frame: string | null; last: number; disabled?: { through: boolean; click: number; left: number; born: number } };
 
+// The frame a button went down in, and the feed's place just before.
+type Press = { frame: string | null; seq: number };
+
 // A stopped script waits here for good. A refusal would let a loop that catches it spin without a pause, which holds up every task's calls.
 export function never(): Promise<never> {
   return new Promise(() => {});
@@ -213,8 +216,8 @@ export class WkDialog {
 export class Page {
   defaultTimeout = 10_000;
   navigationTimeout = 25_000;
-  // WebKit takes a drag only as moves that carry the button, so the page keeps where the pointer is and what it holds.
-  private pointer: { x: number; y: number; frame: string | null; held: string | null; seq: number } = { x: 0, y: 0, frame: null, held: null, seq: 0 };
+  // WebKit takes a drag only as moves that carry the button, so the page keeps where the pointer is and the buttons it holds, the last pressed at the end.
+  private pointer: Press & { x: number; y: number; held: (Press & { button: string })[] } = { x: 0, y: 0, frame: null, seq: 0, held: [] };
   closed = false;
   address: string;
   private readonly listeners = new Map<string, Map<(value: any) => void, (value: any) => void>>();
@@ -275,9 +278,9 @@ export class Page {
   private async send(verb: string, args: Record<string, any>, ms?: number): Promise<any> {
     // Without its own await this frame drops out of an error's stack, and the error loses the line of code it names.
     if (verb !== "input" || args.x === undefined || this.wire.stopped) return await this.wire.call(this.id, verb, args, ms);
-    const was = this.pointer;
-    const lets = (args.kind === "up" || args.kind === "click") && args.button === was.held;
-    const now = this.pointer = { ...was, x: args.x, y: args.y, held: args.kind === "down" ? args.button : lets ? null : was.held };
+    const was = this.pointer, { frame, seq } = was;
+    const held = args.button && args.kind !== "drag" ? was.held.filter(press => press.button !== args.button) : was.held;
+    const now = this.pointer = { x: args.x, y: args.y, frame, seq, held: args.kind === "down" ? [...held, { button: args.button, frame, seq }] : held };
     try {
       return await this.wire.call(this.id, verb, args, ms);
     } catch (error) {
@@ -383,7 +386,7 @@ export class Page {
   routeWebSocket(): never { throw noRouting("page.routeWebSocket"); }
   setExtraHTTPHeaders(): never { throw noRouting("page.setExtraHTTPHeaders"); }
 
-  get holding(): string | null { return this.pointer.held; }
+  get holding(): string[] { return this.pointer.held.map(press => press.button); }
 
   url(): string { return this.address; }
   isClosed(): boolean { return this.closed; }
@@ -553,8 +556,9 @@ export class Page {
       await this.seen();
     },
     up: async (options: { button?: string; clickCount?: number } = {}) => {
-      const button = mouseButton(options.button ?? this.pointer.held ?? undefined, "page.mouse.up");
-      const { x, y, frame, seq } = this.pointer;
+      const { x, y, held } = this.pointer;
+      const button = mouseButton(options.button ?? held.at(-1)?.button, "page.mouse.up");
+      const { frame, seq } = held.find(press => press.button === button) ?? this.pointer;
       const refused = () => this.wire.feed.since(seq, this.id).some(event => event.type === "drag_refused");
       const before = await this.inputTargetIn(frame, "mouseup", { x, y });
       await this.inputSettled(before, () => this.call("input", { kind: "up", x, y, button, clicks: options.clickCount ?? 1 }), refused);
@@ -732,7 +736,7 @@ export class Page {
 
   // A held button turns each move into a drag, and the steps give a page that tracks the pointer more than one move to read.
   async moveTo(point: Point, steps = 1) {
-    const { x, y, held } = this.pointer;
+    const { x, y } = this.pointer, held = this.holding.at(-1);
     const count = Math.max(1, Math.floor(steps));
     for (let step = 1; step <= count; step++) {
       const at = step === count ? point : { x: x + (point.x - x) * step / count, y: y + (point.y - y) * step / count };

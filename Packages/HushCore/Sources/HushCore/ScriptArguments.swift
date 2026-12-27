@@ -40,43 +40,82 @@ public struct ScriptHost: Equatable, Sendable {
     let moduleFlag: String?
     let signers: [Signer]
 
-    init(_ name: String, _ signers: [Signer], values: Set<String> = [], inline: Set<String> = [], attached: String = "", numbers: String = "",
-         commands: Set<String> = [], inlineWords: Set<String> = [], module: String? = nil) {
+    init(_ name: String, _ signers: [Signer], values: String = "", inline: String = "", attached: String = "", numbers: String = "",
+         commands: String = "", inlineWords: String = "", module: String? = nil) {
+        func words(_ list: String) -> Set<String> { Set(list.split(whereSeparator: \.isWhitespace).map(String.init)) }
         self.name = name
         self.signers = signers
-        valueFlags = values
-        inlineFlags = inline
+        valueFlags = words(values)
+        inlineFlags = words(inline)
         attachedLetters = Set(attached)
         numberLetters = Set(numbers)
-        self.commands = commands
-        self.inlineWords = inlineWords
+        self.commands = words(commands)
+        self.inlineWords = words(inlineWords)
         moduleFlag = module
     }
 
     // Anyone can sign ad hoc, so an interpreter built that way, like Homebrew's node, is a program of its own.
     public static let all: [ScriptHost] = [
         ScriptHost("bun", [.team(identifier: "bun", team: "7FRXF46ZSN")],
-                   values: ["-r", "--preload", "--require", "--import", "--cwd", "--env-file", "--port", "--tsconfig-override", "--timeout"],
-                   inline: ["-e", "--eval", "-p", "--print"], commands: ["run", "test"],
-                   inlineWords: ["x", "exec", "repl", "create", "c", "init", "install", "i", "ci", "add", "a", "update", "remove", "rm", "link", "publish",
-                                 "patch", "pm", "build"]),
+                   values: """
+                   -r --preload --require --import --cwd --env-file --port --tsconfig-override -F --filter --elide-lines --shell --watch-kill-signal
+                   --cpu-prof-name --cpu-prof-dir --cpu-prof-interval --heap-prof-name --heap-prof-dir --heap-prof-interval --install --conditions
+                   --fetch-preconnect --max-http-header-size --dns-result-order --redirect-warnings --disable-warning --title --unhandled-rejections
+                   --console-depth --user-agent --cron-title --cron-period --main-fields --extension-order -d --define --drop --feature -l --loader
+                   --jsx-factory --jsx-fragment --jsx-import-source --jsx-runtime --timeout --rerun-each --retry --seed --coverage-reporter
+                   --coverage-dir -t --test-name-pattern --reporter --reporter-outfile --max-concurrency --path-ignore-patterns --parallel-delay --shard
+                   """,
+                   inline: "-e --eval -p --print --timings", commands: "run test",
+                   inlineWords: "x exec repl create c init install i ci add a update remove rm link publish patch pm build"),
         ScriptHost("node", [.team(identifier: "node", team: "HX7739G8FX")],
-                   values: ["-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists", "-C", "--conditions"],
-                   inline: ["-e", "--eval", "-p", "--print"], inlineWords: ["inspect"]),
-        ScriptHost("deno", [.team(identifier: "deno", team: "2H4KBF436B")], values: ["-c", "--config", "--import-map"],
-                   commands: ["run", "watch", "serve", "test", "bench"],
-                   inlineWords: ["eval", "repl", "task", "x", "create", "init", "jupyter", "install", "i", "ci", "add", "remove", "update", "lint",
-                                 "bundle", "compile", "desktop", "publish", "deploy", "sandbox"]),
+                   values: """
+                   -r --require --import --loader --experimental-loader --env-file --env-file-if-exists -C --conditions --title --input-type
+                   --disable-proto --disable-warning --dns-result-order --unhandled-rejections --redirect-warnings --diagnostic-dir --icu-data-dir
+                   --openssl-config --tls-cipher-list --tls-keylog --localstorage-file --snapshot-blob --build-snapshot-config
+                   --experimental-config-file --experimental-package-map --experimental-sea-config --trace-event-categories
+                   --trace-event-file-pattern --trace-require-module --cpu-prof-dir --cpu-prof-name --cpu-prof-interval --heap-prof-dir
+                   --heap-prof-name --heap-prof-interval --heapsnapshot-signal --heapsnapshot-near-heap-limit --report-dir --report-directory
+                   --report-filename --report-signal --inspect-port --debug-port --inspect-publish-uid --watch-path --watch-kill-signal
+                   --allow-fs-read --allow-fs-write --max-http-header-size --network-family-autoselection-attempt-timeout --secure-heap
+                   --secure-heap-min --stack-trace-limit --max-old-space-size-percentage --v8-pool-size --use-largepages --security-revert
+                   --security-reverts --test-concurrency --test-coverage-branches --test-coverage-exclude --test-coverage-functions
+                   --test-coverage-include --test-coverage-lines --test-global-setup --test-isolation --experimental-test-isolation
+                   --experimental-test-tag-filter --test-name-pattern --test-random-seed --test-reporter --test-reporter-destination
+                   --test-rerun-failures --test-shard --test-skip-pattern --test-timeout
+                   """,
+                   inline: "-e --eval -p --print --run --entry-url", inlineWords: "inspect"),
+        ScriptHost("deno", [.team(identifier: "deno", team: "2H4KBF436B")],
+                   values: """
+                   -c --config --import-map -L --log-level --ext --node-modules-linker --lock --cert --min-dep-age --minimum-dependency-age
+                   --inspect-publish-uid --location --seed --preload --require --conditions --cpu-prof-dir --cpu-prof-name --cpu-prof-interval --port
+                   --host --filter --coverage-threshold --reporter --junit-path --retry --repeats --shard --related
+                   """,
+                   commands: "run watch serve test bench",
+                   inlineWords: """
+                   eval repl task x create init jupyter install i ci add remove update lint bundle compile desktop publish deploy sandbox
+                   """),
         ScriptHost("python", [.team(identifier: "python3", team: "BMM5U3QVKW"), .team(identifier: "org.python.python", team: "BMM5U3QVKW"),
                               .apple(identifier: "com.apple.python3")],
-                   values: ["-W", "-X"], inline: ["-c"], module: "-m"),
-        ScriptHost("ruby", [.apple(identifier: "com.apple.ruby")], values: ["-C", "-E", "-I", "-r"], inline: ["-e", "-K"], attached: "Fix", numbers: "0TW"),
+                   values: "-W -X --check-hash-based-pycs", inline: "-c -i", module: "-m"),
+        ScriptHost("ruby", [.apple(identifier: "com.apple.ruby")],
+                   values: "-C -E -I -r --encoding --external-encoding --internal-encoding --enable --disable --dump", inline: "-e -K -S",
+                   attached: "Fix", numbers: "0TW"),
         ScriptHost("perl", [.apple(identifier: "com.apple.perl"), .apple(identifier: "com.apple.perl5")],
-                   values: ["-I"], inline: ["-e", "-E", "-d"], attached: "CDFMVimx", numbers: "0l"),
+                   values: "-I", inline: "-e -E -d -S", attached: "CDFMVimx", numbers: "0l"),
         ScriptHost("uv", [.team(identifier: "sh.astral.uv", team: "2DC432GLL2"), .team(identifier: "sh.astral.uvx", team: "2DC432GLL2")],
-                   commands: ["run"], inlineWords: ["tool", "sync", "pip", "add", "remove", "build", "init"]),
-        ScriptHost("shell", ["sh", "bash", "zsh", "dash", "ksh", "csh"].map { .apple(identifier: "com.apple.\($0)") },
-                   values: ["-o", "+o", "--rcfile", "--init-file"], inline: ["-c", "-s"]),
+                   values: """
+                   --extra --no-extra --group --no-group --only-group --no-editable-package --env-file -w --with --with-editable --with-requirements
+                   --package --python-platform --index --default-index -i --index-url --extra-index-url -f --find-links --index-strategy
+                   --keyring-provider -P --upgrade-package --upgrade-group --resolution --prerelease --prerelease-package --fork-strategy
+                   --exclude-newer --exclude-newer-package --no-sources-package --reinstall-package --link-mode -C --config-setting
+                   --config-settings-package --no-build-isolation-package --no-build-package --no-binary-package --cache-dir --refresh-package -p
+                   --python --color --allow-insecure-host --directory --project --config-file
+                   """,
+                   inline: "--module", commands: "run", inlineWords: "tool sync pip add remove build init", module: "-m"),
+        // The shells disagree on whether -O, -R and -T take a value, so each reads as inline.
+        ScriptHost("shell", ["sh", "bash", "zsh", "dash", "ksh"].map { .apple(identifier: "com.apple.\($0)") },
+                   values: "-o +o --rcfile --init-file --emulate", inline: "-c -s +c +s -O +O -R +R -T +T"),
+        ScriptHost("csh", [.apple(identifier: "com.apple.csh")], inline: "-c -s"),
     ]
 
     public static let signers = all.flatMap(\.signers)
@@ -97,7 +136,7 @@ public struct ScriptHost: Equatable, Sendable {
         while let argument = rest.popFirst() {
             if flags, argument == "--" { flags = false; continue }
             if flags, argument == "-" { return .inline }
-            if flags, argument.count > 1, argument.hasPrefix("-") || (argument.hasPrefix("+") && valueFlags.contains("+o")) {
+            if flags, argument.count > 1, argument.hasPrefix("-") || (takesPlus && argument.hasPrefix("+")) {
                 switch kind(of: argument) {
                 case .plain: break
                 case .value: rest = rest.dropFirst()
@@ -113,11 +152,15 @@ public struct ScriptHost: Equatable, Sendable {
                 command = true
                 continue
             }
+            // deno and uv run an address like npm:cowsay or https://x.dev/a.py, so a file of that name is not what runs.
+            if argument.prefix(while: { $0 != "/" }).contains(":") { return .inline }
             guard let file = resolve(argument.hasPrefix("/") ? argument : folder + "/" + argument) else { return .inline }
             return file == agent ? .agent : .file(file)
         }
         return .inline
     }
+
+    private var takesPlus: Bool { valueFlags.contains("+o") }
 
     private enum Kind { case plain, value, inline, module(attached: String?) }
 
@@ -137,7 +180,8 @@ public struct ScriptHost: Equatable, Sendable {
                 letters = letters.dropFirst(hex ? 1 : 0).drop { hex ? $0.isHexDigit : $0.isNumber }
                 continue
             }
-            if valueFlags.contains(flag) { return letters.isEmpty ? .value : .plain }
+            // bash reads -oc as -o and -c, and zsh reads it as an option named c, so letters after a shell's o are inline.
+            if valueFlags.contains(flag) { return letters.isEmpty ? .value : takesPlus ? .inline : .plain }
         }
         return .plain
     }

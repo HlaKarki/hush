@@ -17,8 +17,9 @@ final class ControlServer: @unchecked Sendable {
     private var connections: [Int32: Connection] = [:]
     private var unknown = 0
     private let reader: CallerReader
-    // Reading a program's signature opens its file, so one slow disk never holds the other connections.
-    private let reading = DispatchQueue(label: "dev.hla.hush.callers", qos: .userInitiated, attributes: .concurrent)
+    // Reading a program's signature opens its file, which can hang on a lost disk. The slowest of 400 reads at once took 0.4 s,
+    // and hush-agent gives up on its first reply at 15 s, so the limit sits between.
+    private static let readLimit: TimeInterval = 5
     private let beforeReply: () -> Void
     private let napAfter: TimeInterval
     private var activity: (any NSObjectProtocol)?
@@ -93,7 +94,7 @@ final class ControlServer: @unchecked Sendable {
 
     private func noteUnknown(_ client: Int) {
         unknown += 1
-        Log.line("control client \(client) ended or changed before Hush could read which program it is")
+        Log.line("control client \(client) ended, changed or took too long before Hush could read which program it is")
     }
 
     private func acceptOne() {
@@ -110,13 +111,11 @@ final class ControlServer: @unchecked Sendable {
         }
         connections[fd] = connection
         // Its first request waits in the socket until Hush knows who sent it.
-        reading.async { [weak self, reader, queue] in
-            let caller = peer.flatMap { reader.read($0) }
-            let ms = Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000
-            queue.async {
-                if caller == nil { self?.noteUnknown(client) }
-                connection.start(caller: caller, readMs: ms)
-            }
+        TimeLimit.run(within: Self.readLimit, on: queue) { [reader] in
+            peer.flatMap { reader.read($0) }
+        } done: { [weak self] caller in
+            if caller == nil { self?.noteUnknown(client) }
+            connection.start(caller: caller, readMs: Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000)
         }
     }
 }

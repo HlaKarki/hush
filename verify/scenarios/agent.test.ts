@@ -1655,7 +1655,7 @@ describe("who connects", () => {
         process.kill(hush.pid, "SIGCONT");
       }
       await hush.waitFor("the program that ended counted", s => s.unknownCallers === 1);
-      expect(hush.log()).toContain("control client 4 ended or changed before Hush could read which program it is");
+      expect(hush.log()).toContain("control client 4 ended, changed or took too long before Hush could read which program it is");
       expectQuit(await hush.quit());
     } finally {
       if (hush.alive()) await hush.quit();

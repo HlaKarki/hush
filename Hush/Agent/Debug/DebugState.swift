@@ -308,12 +308,32 @@ extension AppController {
             "littleLinks": JSON(littleLinks),
             "counts": ["pages": JSON(engine.pages.count), "browsers": JSON(engine.browsers.count)],
             "nap": control.map { ["held": JSON($0.nap.held), "holds": JSON($0.nap.holds)] } ?? .null,
+            "callers": .array((control?.callers ?? []).map(callerState)),
             "trace": Tracer.state(),
             "thumbnailAsks": JSON(engine.pages.filter(\.thumbnailAsked).count),
             "engine": ["version": JSON(engine.version)],
             "profile": ["dir": JSON(profile.dir.path), "guarded": JSON(profile.guarded), "moved": JSON(profile.moved),
                         "entitled": JSON(ProfileBox.ownEntitled)],
         ]
+    }
+
+    // A caller that ended while Hush read it has no name.
+    private func callerState(_ entry: (client: Int, caller: Caller?, readMs: Double)) -> JSON {
+        let driver: String? = switch entry.caller?.driver {
+        case .program: "program"
+        case .script: "script"
+        case nil: nil
+        }
+        var kind: String?, path: String?
+        switch entry.caller?.script {
+        case .agent: kind = "agent"
+        case .file(let file): (kind, path) = ("file", file)
+        case .module(let name, _): (kind, path) = ("module", name)
+        case .inline: kind = "inline"
+        case nil: break
+        }
+        return ["client": JSON(entry.client), "name": JSON(entry.caller?.title), "driver": JSON(driver), "script": JSON(kind), "path": JSON(path),
+                "storable": JSON(entry.caller?.storable ?? false), "processes": JSON(entry.caller?.processes.count ?? 0), "readMs": JSON(entry.readMs)]
     }
 
     func askState() -> JSON {

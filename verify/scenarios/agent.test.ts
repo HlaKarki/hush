@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { Hush, expectQuit, macprobe } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { cover, drawn, occlusionArgs, settled } from "../lib/frames";
@@ -1600,4 +1600,34 @@ test("the user's alert stayed up through all of it, and Hush quits clean", async
   const quit = await hush.quit();
   expectQuit(quit);
   hush.dropProfile();
+});
+
+describe("who connects", () => {
+  test("Hush names each connection by the program and script behind it before its first reply", async () => {
+    const hush = await Hush.launch("callers", { cdp: false });
+    try {
+      const [harness] = (await hush.call("debug.state")).callers;
+      expect(harness).toMatchObject({ client: 1, script: "file", storable: true });
+      expect(harness.driver).toBeOneOf(["program", "script"]);
+      // bun test runs many files as one process, so the first on its command line names it.
+      expect(harness.path).toMatch(/\/verify\/scenarios\/[^/]+\.test\.ts$/);
+      expect(harness.name).toStartWith(basename(harness.path));
+
+      const agent = await Mcp.start(join(hush.dir, "control.sock"));
+      try {
+        await agent.tool("spaces_list", {});
+        const { callers } = await hush.call("debug.state");
+        expect(callers).toHaveLength(2);
+        expect(callers[1]).toMatchObject({ client: 2, script: "agent", path: null, driver: harness.driver, storable: true });
+        expect(await agent.close()).toBe(0);
+      } finally {
+        agent.kill();
+      }
+      await hush.waitFor("the closed connection gone", s => s.callers.length === 1);
+      expectQuit(await hush.quit());
+    } finally {
+      if (hush.alive()) await hush.quit();
+    }
+    hush.dropProfile();
+  });
 });

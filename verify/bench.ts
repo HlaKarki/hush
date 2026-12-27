@@ -8,6 +8,7 @@ import { footprint, mb, pressure, processes } from "./lib/footprint";
 import { Hush, buildCommit, repo, runDir } from "./lib/hush";
 import { Mcp } from "./lib/mcp";
 import { bigSpace, shapedProfile, shapedSpaces, shownSpace } from "./lib/shaped";
+import { historyFile, longQueries, madeUpHistory, shortKeys, visitedProfile } from "./lib/visited";
 
 type Metrics = {
   b1IdleMB: number; b2TenTabsMB: number; b3SwitchP50Ms: number; b3SwitchP95Ms: number; b4ColdStartMs: number;
@@ -18,14 +19,17 @@ type Metrics = {
   b2BrowserMB: number; b2GpuMB: number; b2RendererMB: number; b2OtherMB: number;
   b8BrowserMB: number; b8GpuMB: number; b8RendererMB: number; b8OtherMB: number;
   b9StripGpuMB: number; b9CaptureGpuMB: number;
+  b10ClickMs: number; b10LinkMs: number; b10FillMs: number; b10GotoMs: number; b10GotoDomMs: number; b10ShotMs: number;
+  b11StartMs: number; b11ResidentMB: number;
+  b12StartMs: number; b12BlankMs: number; b12ShortKeyMs: number; b12LongKeyMs: number;
 };
-type Part = "b1" | "b2" | "b3" | "b4" | "b5" | "b7" | "b8" | "b9";
+type Part = "b1" | "b2" | "b3" | "b4" | "b5" | "b7" | "b8" | "b9" | "b10" | "b11" | "b12";
 
 const benchDir = join(repo, "bench");
 // BENCH_RESULTS sends a run's record anywhere else.
 const resultsFile = process.env.BENCH_RESULTS ? resolve(process.env.BENCH_RESULTS) : join(benchDir, "results-webkit.jsonl");
 const budgetsFile = join(benchDir, "budgets-webkit.json");
-const parts: Part[] = ["b1", "b2", "b3", "b4", "b5", "b7", "b8", "b9"];
+const parts: Part[] = ["b1", "b2", "b3", "b4", "b5", "b7", "b8", "b9", "b10", "b11", "b12"];
 // BENCH_ONLY=b4,b9 runs only those parts, for work on the bench itself.
 const only = process.env.BENCH_ONLY ? process.env.BENCH_ONLY.split(",").map(part => part.trim()).filter(Boolean) : null;
 if (only && !process.env.BENCH_RESULTS) throw new Error("BENCH_ONLY makes a partial record, so it needs BENCH_RESULTS to keep it out of the bench's own file");
@@ -87,6 +91,16 @@ const server = Bun.serve({
     }
     if (path === "/start") return html(startPage);
     if (path === "/space") return html(spacePage);
+    if (path === "/act") return html(actPage);
+    const link = path.match(/^\/link\/(\d+)$/);
+    if (link) return html(`<title>Link ${link[1]}</title><h1>Link ${link[1]}</h1><a id="next" href="/link/${Number(link[1]) + 1}">Next</a>`);
+    const slow = path.match(/^\/slow\/(\w+)$/);
+    if (slow) return html(`<title>Slow ${slow[1]}</title><h1>Slow ${slow[1]}</h1><img src="/late/${slow[1]}">`);
+    if (path.startsWith("/late/")) {
+      lateAsked++;
+      await Bun.sleep(lateMs);
+      return new Response(arcIcon, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
+    }
     if (path === "/form") return html(`<label>Email <input id="email"></label>${tabPage(1)}`);
     const tab = path.match(/^\/tab\/(\d+)$/);
     if (tab) return html(tabPage(Number(tab[1])));
@@ -97,6 +111,10 @@ const server = Bun.serve({
     return new Response("not found", { status: 404 });
   },
 });
+
+// How long B10's slow image takes, which a goto that waits for the full load waits out too.
+const lateMs = 300;
+let lateAsked = 0;
 
 const html = (body: string) => new Response(body, { headers: { "content-type": "text/html" } });
 
@@ -120,6 +138,10 @@ function tabPage(n: number) {
   return `<title>Tab ${n}</title><style>body{font:15px/1.5 system-ui;margin:24px}table{border-collapse:collapse}td{border:1px solid #ccc;padding:2px 6px}</style>
 <h1>Tab ${n}</h1><svg width="600" height="200">${circles.join("")}</svg><table>${rows.join("")}</table>${paragraphs.join("")}`;
 }
+
+// B10's page: a button that counts its clicks and a field, on a page with as much content as B5's.
+const actPage = `<button id="add" onclick="count.textContent = Number(count.textContent) + 1">Add</button> <output id="count">0</output>
+<label>Note <input id="note"></label>${tabPage(1)}`;
 
 // A shaped profile's open tab: B2's page, which also reports its first paint and each frame it draws when shown.
 function shapedPage(n: number) {
@@ -154,7 +176,7 @@ const launch = (name: string, opts: { cdp?: boolean; dir?: string; args?: string
   Hush.launch(name, { ...opts, args: ["--hush-bench", ...(opts.args ?? [])] });
 
 // The harness has no global cleanup, so a measurement that throws still quits its instance.
-async function withHush<T>(name: string, opts: { cdp?: boolean; args?: string[] }, measure: (hush: Hush) => Promise<T>) {
+async function withHush<T>(name: string, opts: { cdp?: boolean; dir?: string; args?: string[] }, measure: (hush: Hush) => Promise<T>) {
   const hush = await launch(name, opts);
   let result: T;
   try {
@@ -214,17 +236,19 @@ const tenTabs = () => withHush("b2-tabs", { cdp: false, args: ["--hush-url", ser
   return b2;
 });
 
-// B4: from spawn to the start page's first contentful paint, on a fresh profile.
-async function coldStart() {
+async function firstPaint(name: string, dir?: string) {
   const painted = new Promise<number>(resolve => (paintSeen = resolve));
   const t0 = Date.now();
-  const at = await withHush("b4-cold", { cdp: false, args: ["--hush-url", server.url + "start"] }, () =>
+  const at = await withHush(name, { cdp: false, dir, args: ["--hush-url", server.url + "start"] }, () =>
     Promise.race([painted, Bun.sleep(20_000).then(() => NaN)]),
   );
   paintSeen = null;
-  if (Number.isNaN(at)) throw new Error("B4 saw no first paint in 20 s");
+  if (Number.isNaN(at)) throw new Error(`${name} saw no first paint in 20 s`);
   return at - t0;
 }
+
+// B4: from spawn to the start page's first contentful paint, on a fresh profile.
+const coldStart = () => firstPaint("b4-cold");
 
 // B5: one agent step over MCP, the way Claude drives a task. An empty execute's round trip, and how much snapshot a
 // one-field change costs on a page with real content.
@@ -255,6 +279,142 @@ const agentStep = () => withHush("b5-agent", { cdp: false }, async hush => {
     mcp.kill();
   }
 });
+
+const round = (ms: number) => Math.round(ms * 10) / 10;
+const middle = (times: number[]) => round([...times].sort((a, b) => a - b)[times.length >> 1]!);
+
+// B10: agent steps that do something, each one execute from the call to its result, on pages the bench serves.
+const agentActs = () => withHush("b10-acts", { cdp: false }, async hush => {
+  const mcp = await Mcp.start(join(hush.dir, "control.sock"));
+  const step = async (code: string) => {
+    const reply = await mcp.tool("execute", { task: "b10", code });
+    if (reply.isError) throw new Error(`B10 execute failed: ${reply.text.slice(0, 300)}`);
+    return reply.text;
+  };
+  // A step can leave work behind its reply, like a late image, so each one starts after a rest.
+  const timed = async (code: string, wanted: string) => {
+    await Bun.sleep(500);
+    const t0 = performance.now();
+    const text = await step(code);
+    const ms = performance.now() - t0;
+    if (!text.includes(wanted)) throw new Error(`B10 expected ${wanted} in the result of ${code}, got ${text.slice(0, 300)}`);
+    return ms;
+  };
+  const goto = (path: string, options = "") => `await page.goto(${JSON.stringify(server.url + path)}${options})`;
+  const clicks: number[] = [], links: number[] = [], fills: number[] = [], loads: number[] = [], doms: number[] = [], shots: number[] = [];
+  const samples = 9;
+  try {
+    const started = await mcp.tool("task_start", { name: "b10", space: "general", allow: ["*"] });
+    if (started.isError) throw new Error(`B10 task_start failed: ${started.text}`);
+    await step(goto("act"));
+    for (let i = 1; i <= samples; i++) clicks.push(await timed(`await page.locator("#add").click()`, "\nsnapshot changes:\n"));
+    for (let i = 1; i <= samples; i++) fills.push(await timed(`await page.locator("#note").fill("note ${i}")`, `note ${i}`));
+    for (let i = 1; i <= samples; i++) shots.push(await timed("return await screenshot()", ".png"));
+    const counted = await step(`return "clicks " + await page.locator("#count").textContent()`);
+    if (!counted.includes(`clicks ${samples}`)) throw new Error(`B10 expected ${samples} clicks on the page, got ${counted.slice(0, 300)}`);
+    await step(goto("link/0"));
+    for (let i = 1; i <= samples; i++) links.push(await timed(`await page.locator("#next").click()`, `Link ${i}`));
+    lateAsked = 0;
+    for (let i = 1; i <= samples; i++) {
+      loads.push(await timed(goto(`slow/load${i}`), `Slow load${i}`));
+      doms.push(await timed(goto(`slow/dom${i}`, `, { waitUntil: "domcontentloaded" }`), `Slow dom${i}`));
+    }
+    if (lateAsked !== samples * 2) throw new Error(`B10 expected ${samples * 2} slow images, the pages asked for ${lateAsked}`);
+    await mcp.tool("task_end", { task: "b10" });
+    return {
+      clickMs: middle(clicks), linkMs: middle(links), fillMs: middle(fills), gotoMs: middle(loads), gotoDomMs: middle(doms), shotMs: middle(shots), lateMs,
+      clicksMs: clicks.map(round), linksMs: links.map(round), fillsMs: fills.map(round), gotosMs: loads.map(round), gotoDomsMs: doms.map(round), shotsMs: shots.map(round),
+    };
+  } finally {
+    mcp.kill();
+  }
+});
+
+// B11: hush-agent's start, from its spawn to its answer to initialize, and its resident memory once it listed its tools.
+// It connects to Hush at its first tool call, so a socket nobody listens on keeps every Hush out of it.
+async function agentStarts() {
+  const dir = join(runDir, "b11-agent");
+  mkdirSync(dir, { recursive: true });
+  const starts: number[] = [], residents: number[] = [];
+  for (let i = 0; i < 9; i++) {
+    await Bun.sleep(500);
+    const t0 = performance.now();
+    const mcp = await Mcp.start(join(dir, "none.sock"));
+    starts.push(performance.now() - t0);
+    try {
+      const { tools } = await mcp.request("tools/list");
+      if (!tools.length) throw new Error("B11 expected hush-agent to list its tools");
+      residents.push(Number(Bun.spawnSync(["ps", "-o", "rss=", "-p", String(mcp.pid)]).stdout.toString()) / 1024);
+    } finally {
+      mcp.kill();
+    }
+  }
+  return { startMs: middle(starts), residentMB: middle(residents), startsMs: starts.map(round), residentsMB: residents.map(round) };
+}
+
+// B12: a profile with a history of a real one's size. A launch with it against the same launch without it, and a key in the
+// command bar to its last ranked answer, which debug state's answered names. A test instance asks no suggest server, so the
+// history's answer is the last one.
+async function history() {
+  const rows = madeUpHistory();
+  const full = historyFile(rows), empty = historyFile([]);
+  const start = async (file: string) => {
+    const dir = join(runDir, `b12-start-${Math.random().toString(36).slice(2, 6)}`);
+    visitedProfile(dir, file);
+    return firstPaint("b12-start", dir);
+  };
+  const starts: number[] = [], blanks: number[] = [];
+  // The two kinds take turns, so a busy minute slows both.
+  for (let i = 0; i < 5; i++) {
+    blanks.push(await start(empty));
+    starts.push(await start(full));
+  }
+  const dir = join(runDir, "b12-keys");
+  rmSync(dir, { recursive: true, force: true });
+  visitedProfile(dir, full);
+  const keys = await withHush("b12-keys", { cdp: false, dir, args: ["--hush-url", server.url + "start"] }, async hush => {
+    await hush.waitFor("the start page", s => s.page?.title === "Start" && !s.page.loading);
+    await Bun.sleep(3000);
+    const answered = async (text: string) => {
+      for (const end = performance.now() + 20_000; performance.now() < end; ) {
+        const state = await hush.state();
+        if (state.commandBar.answered === text) return state;
+      }
+      throw new Error(`B12 saw no last answer for ${text} in 20 s`);
+    };
+    const key = async (query: string, found: number) => {
+      const before = query.slice(0, -1);
+      await hush.key("t", "cmd");
+      await hush.waitFor("the command bar", s => s.commandBar.shown && s.commandBar.inField && s.commandBar.text === "");
+      if (before) {
+        await hush.type(before);
+        await answered(before);
+      }
+      // Each letter before the last started a ranking of its own that nothing stops, so the timed key waits for them to end.
+      await Bun.sleep(before ? 3000 : 600);
+      const t0 = performance.now();
+      await hush.type(query.slice(-1));
+      const state = await answered(query);
+      const ms = performance.now() - t0;
+      const pages = state.commandBar.rows.filter((r: { kind: string; target?: { url?: string } }) => r.kind === "history" && r.target?.url?.includes(".test/")).length;
+      if (pages < found) throw new Error(`B12 expected ${found} history rows for ${query}, the bar shows ${pages}`);
+      await hush.key("escape");
+      await hush.waitFor("the bar to close", s => !s.commandBar.shown);
+      return ms;
+    };
+    const shorts: number[] = [], longs: number[] = [], states: number[] = [];
+    for (const letter of shortKeys) shorts.push(await key(letter, 2));
+    for (const query of longQueries(rows)) longs.push(await key(query, 1));
+    // The answer is read by asking for the state again and again, so one ask is how finely a key is timed.
+    for (let i = 0; i < 9; i++) {
+      const t0 = performance.now();
+      await hush.state();
+      states.push(performance.now() - t0);
+    }
+    return { shortKeyMs: middle(shorts), longKeyMs: middle(longs), stateMs: middle(states), shortKeysMs: shorts.map(round), longKeysMs: longs.map(round) };
+  });
+  return { ...keys, startsMs: starts, blanksMs: blanks, pages: rows.length, fileKB: Math.round(full.length / 1024) };
+}
 
 // B3: a Space switch, from the key to the first frame of the page it shows, timed by the page itself.
 async function spaceSwitch() {
@@ -388,7 +548,6 @@ const arcImport = () => withHush("bench-b7", { cdp: false, args: ["--hush-url", 
     if (i > 0) switches.push(performance.now() - t);
     await hush.waitFor("General", s => s.space === "general" && s.sidebar.pictures === 0);
   }
-  const round = (ms: number) => Math.round(ms * 10) / 10;
   // The round trip after the key lands before or after the run loop's next pass by chance, 42 or 105 ms, so the number is the hold Hush logs.
   const holds = [...hush.log().matchAll(/ space general shows \d+ pages, held ([\d.]+) ms/g)].map(m => Number(m[1])).slice(-switches.length);
   if (holds.length < switches.length) throw new Error(`the log holds ${holds.length} switch times for ${switches.length} switches`);
@@ -524,7 +683,6 @@ async function shapedIdle(dir: string) {
     state = await hush.state();
     const quit = await hush.quit();
     if (quit.exit !== 0 || quit.crashes.length || quit.failLines.length) throw new Error(`b8-idle quit badly: ${JSON.stringify(quit)}, log at ${dir}/hush.log`);
-    const round = (ms: number) => Math.round(ms * 10) / 10;
     const sorted = [...switches].sort((a, b) => a - b);
     return {
       idle: footprint(settled), renderers, cpuMs: Math.round(cpuNs / 1e6), wakeups, loaded,
@@ -648,6 +806,12 @@ try {
   rmSync(join(shapedDir, "User Data"), { recursive: true, force: true });
   if (runs("b9")) console.log("B9: the GPU process after a tab strip and a capture");
   const b9 = runs("b9") ? await readbacks() : undefined;
+  if (runs("b10")) console.log("B10: agent steps that click, type, load a page and take a screenshot");
+  const b10 = runs("b10") ? await agentActs() : undefined;
+  if (runs("b11")) console.log("B11: nine starts of hush-agent");
+  const b11 = runs("b11") ? await agentStarts() : undefined;
+  if (runs("b12")) console.log("B12: launches and command bar keys with a history of 67,376 pages");
+  const b12 = runs("b12") ? await history() : undefined;
 
   // A part that didn't run leaves its keys out of the record.
   const metrics: Partial<Metrics> = JSON.parse(JSON.stringify({
@@ -677,6 +841,19 @@ try {
     ...(b8 ? kinds("b8", b8.idle) : {}),
     b9StripGpuMB: b9?.stripMB,
     b9CaptureGpuMB: b9?.captureMB,
+    b10ClickMs: b10?.clickMs,
+    b10LinkMs: b10?.linkMs,
+    b10FillMs: b10?.fillMs,
+    b10GotoMs: b10?.gotoMs,
+    b10GotoDomMs: b10?.gotoDomMs,
+    b10ShotMs: b10?.shotMs,
+    b11StartMs: b11?.startMs,
+    b11ResidentMB: b11?.residentMB,
+    // Launches again, so the fastest of each kind, as in B4.
+    b12StartMs: b12 && Math.min(...b12.startsMs),
+    b12BlankMs: b12 && Math.min(...b12.blanksMs),
+    b12ShortKeyMs: b12?.shortKeyMs,
+    b12LongKeyMs: b12?.longKeyMs,
   }));
   const note = process.env.BENCH_NOTE ?? null;
   const record = {
@@ -690,7 +867,7 @@ try {
     load: { start: startLoad, end: Math.round(loadavg()[0] * 10) / 10 },
     pressure: { start: startPressure, end: pressure() },
     metrics,
-    detail: { b1, b2, b3, b6, b4StartsMs: starts, b5, b7, b8: b8 && { ...b8, shape, startsMs: shapedStartsMs }, b9 },
+    detail: { b1, b2, b3, b6, b4StartsMs: starts, b5, b7, b8: b8 && { ...b8, shape, startsMs: shapedStartsMs }, b9, b10, b11, b12 },
     note,
   };
   mkdirSync(join(resultsFile, ".."), { recursive: true });

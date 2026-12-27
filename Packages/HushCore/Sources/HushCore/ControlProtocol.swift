@@ -81,7 +81,7 @@ public enum ControlCodec {
 
     public static let tooDeep = ControlFailure("too_deep", "the page's answer nests more than \(maxDepth - 1) levels deep or holds itself, so return only the part you need")
 
-    // A value a page shares is written out at each place it shows and nothing after this caps the reply, so this bounds how long an answer holds Hush.
+    // A value a page shares is written out at each place it shows and nothing after this caps the reply, so this bounds the time Hush spends on an answer once WebKit hands it over.
     public static let maxAnswer = 200_000
 
     public static let tooLarge = ControlFailure("too_large", "the page's answer holds more than \(maxAnswer) values or \(maxAnswer * JSON.textPerValue / 1_000_000) million characters, so return only the part you need")

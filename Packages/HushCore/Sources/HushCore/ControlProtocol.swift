@@ -45,15 +45,14 @@ public enum ControlResponse: Sendable, Equatable {
     case failed(id: Int?, ControlFailure)
 
     public func encoded() -> Data {
-        var object: [String: JSON]
         switch self {
         case .ok(let id, let result):
-            object = ["id": Self.json(id), "ok": true, "result": result]
+            return ControlCodec.line(["id": Self.json(id), "ok": true, "result": result]) ?? Self.failed(id: id, ControlCodec.badReply).encoded()
         case .failed(let id, let failure):
-            object = ["id": Self.json(id), "ok": false,
-                      "error": ["code": .string(failure.code), "message": .string(failure.message)]]
+            // Text and a whole number always encode, so an error reply is never empty.
+            return ControlCodec.line(["id": Self.json(id), "ok": false,
+                                      "error": ["code": .string(failure.code), "message": .string(failure.message)]]) ?? Data()
         }
-        return ControlCodec.line(.object(object))
     }
 
     private static func json(_ id: Int?) -> JSON {
@@ -67,14 +66,16 @@ public enum Decoded: Sendable, Equatable {
 }
 
 public enum ControlCodec {
-    // One JSON line of the wire format, replies and pushed events alike.
-    public static func line(_ object: JSON) -> Data {
+    // One JSON line of the wire format, replies and pushed events alike. A NaN or infinite number can't be written, so it gives nil.
+    public static func line(_ object: JSON) -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        var data = (try? encoder.encode(object)) ?? Data()
+        guard var data = try? encoder.encode(object) else { return nil }
         data.append(0x0A)
         return data
     }
+
+    public static let badReply = ControlFailure("bad_reply", "Hush couldn't write its answer as JSON")
 
     // A script may hand its page a value of any depth, and decoding this many levels takes about a third of a queue's stack.
     public static let maxDepth = 64

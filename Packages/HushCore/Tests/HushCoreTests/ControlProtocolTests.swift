@@ -126,6 +126,15 @@ import HushCore
         #expect(throws: ControlCodec.tooLarge) { try ControlCodec.answer([Any](repeating: 1, count: ControlCodec.maxAnswer)) }
     }
 
+    @Test func aReplyThatCannotEncodeStillAnswersItsRequest() throws {
+        let reply = ControlResponse.ok(id: 7, result: ["n": .number(.nan)]).encoded()
+        #expect(reply == ControlResponse.failed(id: 7, ControlCodec.badReply).encoded())
+        let sent = try JSONDecoder().decode(JSON.self, from: reply)
+        #expect(sent["id"] == 7)
+        #expect(sent["error"]?["code"] == "bad_reply")
+        #expect(ControlCodec.line(["n": .number(.infinity)]) == nil)
+    }
+
     @Test func responsesEncodeAsOneLine() {
         let ok = ControlResponse.ok(id: 1, result: ["path": "/tmp/a.png", "w": 2560]).encoded()
         #expect(String(decoding: ok, as: UTF8.self) == #"{"id":1,"ok":true,"result":{"path":"/tmp/a.png","w":2560}}"# + "\n")

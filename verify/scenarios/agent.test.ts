@@ -1773,7 +1773,7 @@ describe("who connects", () => {
     hush.dropProfile();
   });
 
-  test("a page's answer nested too deep, holding itself or growing too large fails its step by name, and the next step still answers", async () => {
+  test("a page's answer nested too deep, holding itself or growing too large fails its step by name, NaN and Infinity come back as null, and the next step still answers", async () => {
     const hush = await Hush.launch("deep", { cdp: false });
     const agent = await Mcp.start(join(hush.dir, "control.sock"));
     try {
@@ -1789,6 +1789,10 @@ describe("who connects", () => {
       expect(loop.text).toStartWith(tooDeep);
       const shared = await agent.tool("execute", { task: "deep", code: "return await page.evaluate(() => { let v = {}; for (let i = 0; i < 26; i++) v = { a: v, b: v }; return v; })" });
       expect(shared.text).toStartWith("code_failed: too_large: the page's answer holds more than 200000 values or 51 million characters");
+      const endless = await agent.tool("execute", { task: "deep", code: `const read = [];
+        for (const n of ["NaN", "Infinity", "-Infinity", "({ a: NaN, b: [Infinity, -Infinity, 1] })"]) read.push(await page.evaluate(n));
+        return read` });
+      expect(endless.text).toStartWith(`value: [null,null,null,{"a":null,"b":[null,null,1]}]\n`);
       const next = await agent.tool("execute", nested(3));
       expect(next.isError).toBe(false);
       expect(next.text).toStartWith(`value: {"a":{"a":{"a":1}}}\n`);

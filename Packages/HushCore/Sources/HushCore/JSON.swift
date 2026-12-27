@@ -90,7 +90,8 @@ extension JSON {
         switch value {
         case nil, is NSNull: self = .null
         case let number as NSNumber:
-            self = CFGetTypeID(number) == CFBooleanGetTypeID() ? .bool(number.boolValue) : .number(number.doubleValue)
+            // JSON has no NaN or infinity and one of them fails the whole reply, so it reads as null the way JSON.stringify writes it.
+            self = CFGetTypeID(number) == CFBooleanGetTypeID() ? .bool(number.boolValue) : number.doubleValue.isFinite ? .number(number.doubleValue) : .null
         case let string as String:
             try spend(string.utf16.count / Self.textPerValue)
             self = .string(string)

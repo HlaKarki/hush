@@ -217,7 +217,7 @@ private final class Link: @unchecked Sendable {
         let size = head.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }
         // Chrome refuses a helper's message over 1 MB, so a bigger length means the helper speaks something else.
         guard size <= 1_048_576, let body = take(Int(size)) else { return nil }
-        return try? JSONSerialization.jsonObject(with: body, options: .fragmentsAllowed)
+        return NativeMessage.read(body)
     }
 
     private func take(_ count: Int) -> Data? {

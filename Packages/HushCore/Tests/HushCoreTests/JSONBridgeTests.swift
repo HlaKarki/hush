@@ -26,20 +26,26 @@ private final class WatchedText: NSString, @unchecked Sendable {
 private final class WatchedObject: NSDictionary, @unchecked Sendable {
     static let size = 50
     var keys: [NSString] = (0..<size).map { "\($0)" as NSString }
-    var keyReads = 0, valueReads = 0
-    var reads: Int { keyReads + valueReads }
-    convenience init(keys: [NSString]) {
+    var value: Any = NSNull()
+    var walks = 0, lookups = 0
+    convenience init(keys: [NSString], value: Any) {
         self.init()
         self.keys = keys
+        self.value = value
     }
     override var count: Int { keys.count }
     override func keyEnumerator() -> NSEnumerator {
-        keyReads += 1
+        walks += 1
         return (keys as NSArray).objectEnumerator()
     }
     override func object(forKey key: Any) -> Any? {
-        valueReads += 1
-        return NSNull()
+        lookups += 1
+        return value
+    }
+    override func enumerateKeysAndObjects(_ block: (Any, Any, UnsafeMutablePointer<ObjCBool>) -> Void) {
+        walks += 1
+        var stop: ObjCBool = false
+        for key in keys where !stop.boolValue { block(key, value, &stop) }
     }
 }
 
@@ -139,7 +145,8 @@ private final class WatchedObject: NSDictionary, @unchecked Sendable {
         #expect(throws: JSON.TooLarge.self) { try JSON(any: object, within: 63, upTo: WatchedObject.size) }
         #expect(throws: JSON.TooLarge.self) { try JSON(any: text, within: 63, upTo: WatchedText.size / JSON.textPerValue) }
         #expect(list.reads == 0)
-        #expect(object.reads == 0)
+        #expect(object.walks == 0)
+        #expect(object.lookups == 0)
         #expect(text.reads == 0)
         // One more value of budget lets each be read, so the zeros above are not a watch that never sees a thing.
         #expect(throws: Never.self) { try JSON(any: list, within: 63, upTo: WatchedList.size + 1) }
@@ -148,13 +155,36 @@ private final class WatchedObject: NSDictionary, @unchecked Sendable {
     }
 
     @Test func aLongKeyIsMeasuredBeforeItIsRead() {
-        let key = WatchedText(), object = WatchedObject(keys: [key])
+        let key = WatchedText(), value = WatchedList(), object = WatchedObject(keys: [key], value: value)
         let cost = 2 + JSON.cost(ofKey: WatchedText.size) / JSON.textPerValue
         #expect(throws: JSON.TooLarge.self) { try JSON(any: object, within: 63, upTo: cost - 1) }
         #expect(key.reads == 0)
-        #expect(object.valueReads == 0)
-        #expect(throws: Never.self) { try JSON(any: object, within: 63, upTo: cost) }
-        #expect(key.reads > 0 && object.valueReads > 0)
+        #expect(value.reads == 0)
+        #expect(throws: Never.self) { try JSON(any: object, within: 63, upTo: cost + WatchedList.size) }
+        #expect(key.reads > 0 && value.reads > 0)
+    }
+
+    // A long CFString hashes only 96 of its characters, so a lookup among keys that differ elsewhere walks them all.
+    @Test func keysThatHashAlikeAreNeverLookedUp() throws {
+        let watched = WatchedObject()
+        #expect(throws: Never.self) { try JSON(any: watched, within: 1, upTo: 100) }
+        #expect(watched.walks == 1)
+        #expect(watched.lookups == 0)
+
+        let keys = (0..<8000).map { index in
+            var units = [unichar](repeating: 0x61, count: 97)
+            units[64] = unichar(0x100 + index)
+            return NSString(characters: units, length: units.count)
+        }
+        let object = NSDictionary(objects: keys, forKeys: keys)
+        let took = try ContinuousClock().measure { _ = try JSON(any: object, within: 1, upTo: ControlCodec.maxAnswer) }
+        #expect(took < .milliseconds(500))
+    }
+
+    @Test func aDateCostsTwoValues() throws {
+        let dates = [Date](repeating: Date(timeIntervalSince1970: 0), count: 10)
+        #expect(throws: Never.self) { try JSON(any: dates, within: 1, upTo: 21) }
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: dates, within: 1, upTo: 20) }
     }
 
     @Test func aValueThatHoldsItselfIsRefused() {

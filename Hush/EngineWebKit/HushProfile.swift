@@ -406,7 +406,10 @@ final class HushProfile: NSObject {
         if pick.cookies { types.formUnion(WKWebsiteDataStore.allWebsiteDataTypes().subtracting(Self.cacheTypes)) }
         // WebKit waits with no limit for every open tab to empty its memory cache, so send that part without awaiting it.
         if types.remove(WKWebsiteDataTypeMemoryCache) != nil {
-            Task { await store.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: start) }
+            Task {
+                await store.removeData(ofTypes: [WKWebsiteDataTypeMemoryCache], modifiedSince: start)
+                Log.line("emptied the memory cache of \(name)")
+            }
         }
         if !types.isEmpty { await store.removeData(ofTypes: types, modifiedSince: start) }
         Log.line("deleted browsing data of \(name) for \(pick.range.rawValue): \(pick.history ? "\(pages) history pages" : "no history"), "

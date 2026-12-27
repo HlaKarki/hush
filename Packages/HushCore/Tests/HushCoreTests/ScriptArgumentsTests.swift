@@ -7,7 +7,7 @@ import HushCore
     private func read(_ line: String) -> Script {
         ScriptHost.script(arguments: line.split(separator: " ").map(String.init), agent: "/hush/agent.ts") { path in
             let path = URL(fileURLWithPath: path).standardizedFileURL.path
-            return path == "/link.ts" ? "/hush/agent.ts" : path == "/work/gone.js" ? nil : path
+            return ["/link.ts", "/dev/fd/9"].contains(path) ? "/hush/agent.ts" : path == "/work/gone.js" ? nil : path
         }
     }
 
@@ -31,6 +31,7 @@ import HushCore
         "bun test /hush/agent.ts ./evil.test.js", "bun -u /hush/agent.ts ./evil.js", "bun run /hush/agent.ts", "bun -- /hush/agent.ts",
         "bun /work/gone.js /hush/agent.ts", "bun ./x.ts", "bun ../hush/agent.ts", "bun x.ts", "bun src/x.ts", "bun -", "bun",
         "node ./x.js /hush/agent.ts", "deno ./x.ts", "python3 ./x.py", "sh ./x.sh",
+        "bash /dev/fd/63", "bun /dev/fd/9", "bun /dev/stdin /hush/agent.ts", "sh /work/../dev/fd/63",
         "node --snapshot-blob s.blob /hush/agent.ts", "node --build-snapshot-config snap.json /hush/agent.ts", "node --test ./a.js ./b.js",
         "node inspect /hush/agent.ts", "deno run -A /hush/agent.ts", "deno https://x.dev/a.ts",
         "perl -Ve CODE x.pl", "perl -lne CODE x.pl", "perl -w ./x.pl", "ruby -0777ne CODE x.rb", "uv run python x.py", "uv run ./x.py",

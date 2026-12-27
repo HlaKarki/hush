@@ -23,8 +23,9 @@ const task = { type: "string", description: "The task's name, or the lent- name 
 const page = { type: "string", description: "A page id like p2. Defaults to the task's current page." };
 const spaceArg = { type: "string", description: "A Space's id or name from spaces_list." };
 const colors = "Blue, Purple, Pink, Red, Orange, Yellow, Green, Teal or Gray";
+const siteList = { type: "array", items: { type: "string" }, examples: [["example.edu"]] };
 const sites = {
-  type: "array", items: { type: "string" },
+  ...siteList,
   description: "Sites whose links open in this Space, like example.edu. The list replaces the Space's sites, and each site " +
     "leaves any other Space that had it.",
 };
@@ -32,10 +33,12 @@ const askWait = { type: "number", minimum: 1, maximum: 600, description: "How lo
 const placeArgs = (whereDefault: string) => ({
   where: { type: "string", enum: ["favorites", "pinned", "open"], description: whereDefault },
   folder: { type: "string", description: "A folder's id from tabs_list, to put a pinned tab or folder inside it." },
-  index: { type: "number", description: "The place within that section or folder, 0 first. Defaults to the end." },
+  index: { type: "number", minimum: 0, maximum: 10_000, description: "The place within that section or folder, 0 first. Defaults to the end." },
 });
 
-export const definitions: { name: string; description: string; inputSchema: Schema }[] = [
+type Definition = { name: string; description: string; inputSchema: Schema };
+
+const loose: Definition[] = [
   {
     name: "spaces_list",
     description: "List the user's Spaces. A task runs in one Space's profile, so it has that Space's logins. Spaces in one " +
@@ -179,7 +182,7 @@ export const definitions: { name: string; description: string; inputSchema: Sche
         name: { type: "string", description: "Lowercase letters, digits, - and _." },
         space: { type: "string", description: "A Space's id or name from spaces_list." },
         allow: {
-          type: "array", items: { type: "string" },
+          ...siteList,
           description: "Where the task's pages may go. A host like example.edu covers it and its subdomains over http and " +
             "https, an origin like https://example.edu:8443 covers only that scheme, host and port, and \"*\" allows " +
             "everything. Hush stops a page navigating anywhere else and reports a blocked event. Frames inside a page " +
@@ -296,7 +299,7 @@ export const definitions: { name: string; description: string; inputSchema: Sche
     name: "snapshot",
     description: "A page's whole accessibility snapshot with refs. A snapshot too long to send starts with the page's main region. " +
       "A password field that holds a value reads (hidden password).",
-    inputSchema: { type: "object", properties: { task, page, full: { type: "boolean" } }, required: ["task"] },
+    inputSchema: { type: "object", properties: { task, page }, required: ["task"] },
   },
   {
     name: "screenshot",
@@ -317,6 +320,8 @@ export const definitions: { name: string; description: string; inputSchema: Sche
     inputSchema: { type: "object", properties: { task }, required: ["task"] },
   },
 ];
+
+export const definitions = loose.map((definition): Definition => ({ ...definition, inputSchema: { ...definition.inputSchema, additionalProperties: false } }));
 
 // A task nobody has used for this long gives its pages back, and task_start wakes it where it was.
 const idleMs = Number(process.env.HUSH_AGENT_IDLE_MS) || 10 * 60_000;

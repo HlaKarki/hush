@@ -202,7 +202,7 @@ test("hush-agent listens on no TCP port", async () => {
 });
 
 test("a ref fill and a ref click each come back as only the snapshot lines that changed", async () => {
-  const full = (await mcp.tool("snapshot", { task: "form", full: true })).text;
+  const full = (await mcp.tool("snapshot", { task: "form" })).text;
   const email = refOf(full, /textbox "Email"/);
   const send = refOf(full, /button "Send"/);
   expect(email && send).toBeTruthy();
@@ -321,7 +321,8 @@ test("a call with a wrong argument runs nothing and names the argument", async (
   expect(wrong.isError).toBe(true);
   expect(wrong.text).toBe(`bad_args: execute's timeout_ms must be a number, and it got "5000", so send a number without quotes\n` +
     "execute has no argument wait, it takes task, code, doing, timeout_ms");
-  expect((await mcp.tool("execute", { task: "form", code: "return await page.evaluate(() => window.ran === true)" })).text).toStartWith("value: false\n");
+  const filled = { task: "form", code: "return await page.evaluate(() => window.ran === true)", timeout_ms: null, doing: null };
+  expect((await mcp.tool("execute", filled)).text).toStartWith("value: false\n");
 });
 
 test("a throw, a stale ref and a timeout come back as tool errors with the page they left", async () => {
@@ -1289,7 +1290,7 @@ test("a waiting call reports progress to a client that asked, and execute, dialo
   const progress = (token: string) => agent.notifications.filter(n => n.method === "notifications/progress" && n.params.progressToken === token);
   try {
     await startOn(agent, "slow", "/compose");
-    const ref = refOf((await agent.tool("snapshot", { task: "slow", full: true })).text, /button "Send"/)!;
+    const ref = refOf((await agent.tool("snapshot", { task: "slow" })).text, /button "Send"/)!;
     await take("slow");
     const run = agent.begin("execute", { task: "slow", code: "await page.evaluate(() => { document.title = 'ran' })" }, { progressToken: "run" });
     const dialog = agent.begin("dialog", { task: "slow", accept: true }, { progressToken: "dialog" });

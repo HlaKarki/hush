@@ -158,7 +158,7 @@ async function pickUp(prompt: string) {
   const [, name, space] = /^- (\S+) in the (\S+) Space, on /m.exec(prompt)!;
   await acts(async (call, refOf) => {
     await call("task_start", { name, space, allow: ["127.0.0.1"] });
-    const page = await call("snapshot", { task: name, full: true });
+    const page = await call("snapshot", { task: name });
     await call("execute", { task: name, code: `await ref("${refOf(page, 'textbox "Item"')}").fill("milk"); await ref("${refOf(page, 'button "Add[^"]*"')}").click()` });
     return name!;
   });
@@ -183,7 +183,7 @@ async function drive(how?: string) {
   const { agent, use } = await connect();
   // A refusal is what the test reads here, so an error comes back as text.
   const call: Call = async (name, input) => (await use(name, input)).result.content[0].text;
-  const page = await call("snapshot", { task: lend, full: true });
+  const page = await call("snapshot", { task: lend });
   if (how === "run") {
     await call("execute", { task: lend, doing: "Working on the page", code: words.slice(1).join(" ") });
     return void setInterval(() => {}, 1 << 30);
@@ -204,7 +204,7 @@ async function drive(how?: string) {
   put("added.json", JSON.stringify(added));
   if (how === "stay") return void setInterval(() => {}, 1 << 30);
   if (how === "late") {
-    const ask = { task: lend, summary: "Send the list", ref: refOf(await call("snapshot", { task: lend, full: true }), 'button "Send"'), wait_s: 1 };
+    const ask = { task: lend, summary: "Send the list", ref: refOf(await call("snapshot", { task: lend }), 'button "Send"'), wait_s: 1 };
     put("pending.json", JSON.stringify(await call("approve", ask)));
     await go();
     put("approve.json", JSON.stringify(await call("approve", ask)));
@@ -213,7 +213,7 @@ async function drive(how?: string) {
     return void await agent.exited;
   }
   if (how !== "twice") await go();
-  const ask = { task: lend, summary: "Send the list", ref: refOf(await call("snapshot", { task: lend, full: true }), 'button "Send"'), wait_s: 60 };
+  const ask = { task: lend, summary: "Send the list", ref: refOf(await call("snapshot", { task: lend }), 'button "Send"'), wait_s: 60 };
   if (how === "twice") {
     put("reject.json", JSON.stringify(await call("approve", ask)));
     await go();
@@ -236,7 +236,7 @@ async function read() {
   const seen: Record<string, string> = {};
   for (const lend of lends) {
     await go();
-    seen[lend] = await call("snapshot", { task: lend, full: true });
+    seen[lend] = await call("snapshot", { task: lend });
     put("read.json", JSON.stringify(seen));
   }
   seen.refused = await call("execute", { task: lends[0], code: "return await page.title()" });
@@ -257,7 +257,7 @@ async function acts(add: (call: Call, refOf: (text: string, control: string) => 
   };
   try {
     const task = await add(call, refOf);
-    const read = await call("snapshot", { task, full: true });
+    const read = await call("snapshot", { task });
     await call("approve", { task, summary: "Send the list", ref: refOf(read, 'button "Send"'), wait_s: 60 });
     const title = await call("execute", { task, code: "return await page.title()" });
     emit({ type: "result", subtype: "success", is_error: false, result: await say(`Done, the page says ${title.split("\n")[0]!.replace("value: ", "")}`),

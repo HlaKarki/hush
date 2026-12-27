@@ -314,8 +314,8 @@ export class Page {
     try {
       return await this.wire.call(this.id, verb, args, ms);
     } catch (error) {
-      // An input Hush refused never reached the page, but one that got no answer in time can have.
-      if (this.pointer === now && !/^timeout: /.test(String((error as Error).message))) this.pointer = was;
+      // An input Hush refused never reached the page, but one whose answer never came or can't be read can have.
+      if (this.pointer === now && !/^(timeout|unreadable_reply): /.test(String((error as Error).message))) this.pointer = was;
       throw error;
     }
   }

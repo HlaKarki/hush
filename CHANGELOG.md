@@ -29,6 +29,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - A step of Claude's that runs out of time or that you cancel stops there. It could go on clicking and typing in the page before. Time a page's dialog waits for an answer no longer counts against the step.
 - Claude can go on once a page's own content is there, so a slow image or ad no longer holds it up. Its wait for that used to last until the whole page had loaded.
 - Claude waits for the page it goes back or forward to, and for the answer when the page it leaves asks "Leave this page?". It hears when its allow list blocks the page it goes to. It used to read the page it was leaving.
+- On a page with thousands of rows that look alike, such as a mostly empty table, Claude gets only what changed after each step. It used to get the top of the page again and could miss a change further down.
 - Claude hears when a mouse button it pressed is still down, as after a drag that stops halfway, and how to let it go.
 - Claude hears which argument it got wrong when it calls one of Hush's tools badly. Hush used to ignore the argument and carry on without it.
 - Claude's clicks land in a frame the page shrinks, zooms or turns, such as a scaled preview. They used to miss.

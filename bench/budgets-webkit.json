@@ -9,6 +9,7 @@
     "b4ColdStartMs": 367,
     "b5ExecuteMs": 5.7,
     "b5DiffChars": 164,
+    "b5LongDiffMs": 36.1,
     "b6IdleCpuMs": 3,
     "b6IdleWakeups": 42,
     "b7StallMs": 85.6,

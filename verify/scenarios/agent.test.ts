@@ -768,6 +768,8 @@ test("a click on a disabled control says the page didn't report it, and a click 
     ["a link among disabled controls", `<fieldset disabled style="margin:0;border:0;padding:0"><a href="#x" style="display:block;width:200px;height:100px">go</a></fieldset>`],
     ["a disabled button the pointer enables", button, "b.disabled = true; b.onpointerdown = () => { b.disabled = false; }"],
     ["a disabled button whose pointer opens a page", button, `b.disabled = true; b.onpointerdown = () => { location.href = "/hello"; }`],
+    ["a link around a disabled button that lets the click through", `<a href="/hello">${button.replace("<button", "<button disabled").replace(`style="`, `style="pointer-events:none;`)}</a>`],
+    ["a frame its disabled button navigates", inFrame('disabled onpointerdown="location.href = `/hello`"')],
     ["an empty page", ""],
   ];
   const line = /p\d+ didn't report the click.*/g;
@@ -782,10 +784,19 @@ test("a click on a disabled control says the page didn't report it, and a click 
   }
   expect(wrong).toEqual([]);
   const off = button.replace("<button", "<button disabled").replace("go", "<b>go</b>");
-  for (const html of [off, frame(`srcdoc='${off}'`), `<fieldset disabled style="margin:0;border:0;padding:0">${button}</fieldset>`]) {
+  const through = button.replace("<button", "<button disabled").replace(`style="`, `style="pointer-events:none;`);
+  const loud = [
+    off,
+    frame(`srcdoc='${off}'`),
+    `<fieldset disabled style="margin:0;border:0;padding:0">${button}</fieldset>`,
+    frame(`srcdoc='${off}'`).replace(`style="`, `style="transform:scale(0.5);transform-origin:0 0;`),
+    through,
+    frame(`srcdoc='${through}'`),
+  ];
+  for (const html of loud) {
     const missed = await click(html);
-    expect({ error: missed.isError, lines: missed.text.match(line) })
-      .toEqual({ error: false, lines: [expect.stringMatching(/^p\d+ didn't report the click at 40, 40, where the control was disabled, so read the page before the next step$/)] });
+    expect({ html, error: missed.isError, lines: missed.text.match(line) })
+      .toEqual({ html, error: false, lines: [expect.stringMatching(/^p\d+ didn't report the click at 40, 40, where the control was disabled, so read the page before the next step$/)] });
   }
 });
 

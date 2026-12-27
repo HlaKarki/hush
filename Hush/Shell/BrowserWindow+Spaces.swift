@@ -26,8 +26,8 @@ extension BrowserWindow {
 
     func open(_ space: Space, startTab: Bool, meanwhile: (() async -> Void)?) async throws -> SpaceTabs {
         let regular = try await spaces.profile(for: space)
-        // The last private window's close drops every private profile, so a load that outlives its window must not make a new one.
-        guard isOpen else { throw CancellationError() }
+        // A private window can close and a Space on a shared profile can go during the load, so neither may get a profile or tabs after it.
+        guard isOpen, spaces.list.contains(where: { $0.id == space.id }) else { throw CancellationError() }
         let profile = isPrivate ? try await engine.privateProfile(of: regular) : regular
         // Every Space's page shows in this window, so a browser on that window would take the pages of the others on its profile.
         let home = HomeWindow(frame: window?.frame ?? AppController.firstFrame)
@@ -96,6 +96,13 @@ extension BrowserWindow {
         let next: SpaceTabs
         do {
             next = try await tabs(for: space, startTab: startTab)
+        } catch is CancellationError {
+            // The Space or the window went during the load, so the user already knows and stays where they are.
+            if wanted == space.id {
+                if handOff { dropSwipe() }
+                wanted = current?.space.id
+            }
+            return
         } catch {
             Log.line("FAIL the \(space.name) profile failed to load: \(error)")
             if wanted == space.id {

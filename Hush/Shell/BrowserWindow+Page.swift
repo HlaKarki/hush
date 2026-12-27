@@ -221,7 +221,9 @@ extension BrowserWindow {
         let target = LinkRouter.space(for: url, in: spaces.list, current: from)
         if target != from, let space = spaces.find(target) { await activate(space, startTab: false) }
         guard let tabs = current, tabs.space.id == target else {
-            Log.line("FAIL a link for \(target) was dropped because that Space didn't load")
+            // A Space deleted during its load can't take the link, so the link goes where it would with that Space gone.
+            if !spaces.list.contains(where: { $0.id == target }) { return await openURL(url) }
+            app.switchLost(to: target, "a link for \(target) was dropped because that Space didn't load")
             return nil
         }
         // A Space switch already pages the list in, so only a tab in the Space the user is in drops in.

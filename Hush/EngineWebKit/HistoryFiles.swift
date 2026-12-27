@@ -1,7 +1,7 @@
 import Foundation
 import HushCore
 
-// The history's two files, touched only on the writes queue once the profile has loaded, so nothing here needs a lock.
+// The history's two files. One thread opens them before the profile exists and only the writes queue touches them after, so nothing here needs a lock.
 final class HistoryFiles: @unchecked Sendable {
     struct Saved: Codable {
         var history: [VisitedPage]
@@ -10,9 +10,10 @@ final class HistoryFiles: @unchecked Sendable {
     }
 
     // What a launch reads. With no files the disk holds pages Hush couldn't read, so nothing may be written over them.
-    struct Opened {
+    struct Opened: Sendable {
         var files: HistoryFiles?
         var pages: [VisitedPage] = []
+        var rows: [String: Int] = [:]
         var searches: [SearchSite] = []
         var zooms: [String: Double] = [:]
         // The base already holds every page, since the log had no changes.
@@ -44,8 +45,27 @@ final class HistoryFiles: @unchecked Sendable {
         self.name = name
     }
 
+    // Decoding 67,376 pages takes over 100 ms, so a launch reads them off the main thread. This makes no folder, since its Space can be deleted meanwhile.
+    static func open(dir: URL, name: String, hold: TimeInterval = 0) -> Opened {
+        let start = Date()
+        var opened = read(dir: dir, name: name)
+        opened.rows = HistoryLog.index(opened.pages)
+        let ms = String(format: "%.1f", Date().timeIntervalSince(start) * 1000)
+        // The bench reads the time and the thread from this line, so keep its words.
+        Log.line("history of \(name): read \(opened.pages.count) pages in \(ms) ms, \(Thread.isMainThread ? "on" : "off") the main thread")
+        if hold > 0 {
+            Log.line("history of \(name) holds its load up to \(hold) s before the profile")
+            _ = holdEnd.wait(timeout: .now() + hold)
+        }
+        return opened
+    }
+
+    // The hold blocks the reading thread, so a read back on the main thread freezes the window a test watches.
+    private static let holdEnd = DispatchSemaphore(value: 0)
+    static func endHold() { holdEnd.signal() }
+
     // A torn last line is the one append a kill cut short, so it goes. A bad line before it is skipped, since each line stands alone.
-    static func open(dir: URL, name: String) -> Opened {
+    private static func read(dir: URL, name: String) -> Opened {
         let files = HistoryFiles(dir: dir, name: name)
         var opened = Opened(files: files)
         do {

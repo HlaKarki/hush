@@ -870,6 +870,8 @@ extension AppController: HushEngineDelegate {
                 // A link that started Hush shows in front, so the Little windows that come back don't take focus from it.
                 Task { await reopenLittles(focus: waiting.isEmpty && options.afterUpdate == nil) }
                 if !waiting.isEmpty { openExternal(waiting) }
+            } catch is CancellationError {
+                Log.line("the launch stopped at a quit before the first Space opened")
             } catch {
                 Log.line("FAIL the \(first.name) profile failed to load: \(error)")
                 shutdown()

@@ -98,6 +98,13 @@ import HushCore
         #expect(pages.map(\.url) == ["https://example.com/c"])
     }
 
+    @Test func theIndexNamesTheFirstRowOfARepeatedAddressAsTheReplayDoes() {
+        var pages = [page("https://example.com/a", "A"), page("https://example.com/b"), page("https://example.com/a", "again")]
+        #expect(HistoryLog.index(pages) == ["https://example.com/a": 0, "https://example.com/b": 1])
+        HistoryLog.apply([.page(page("https://example.com/a", "A2"))], to: &pages)
+        #expect(pages.map(\.title) == ["A2", "", "again"])
+    }
+
     @Test func theLogPastTheBaseOrAMegabyteAsksForACompaction() {
         #expect(!HistoryLog.compacts(log: 900_000, base: 100))
         #expect(HistoryLog.compacts(log: HistoryLog.floor + 1, base: 100))

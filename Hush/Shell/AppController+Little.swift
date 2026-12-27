@@ -38,11 +38,14 @@ extension AppController {
         let profile: HushProfile
         do {
             profile = try await spaces.profile(for: space)
+        } catch is CancellationError {
+            return nil
         } catch {
             Log.line("FAIL the \(space.name) profile failed to load for a Little window: \(error)")
             NSSound.beep()
             return nil
         }
+        guard spaces.list.contains(where: { $0.id == space.id }) else { return nil }
         let made = makeLittle(space: space, profile: profile)
         made.show(made.browser.makePage())
         if let url {
@@ -109,11 +112,15 @@ extension AppController {
         do {
             profile = try await spaces.profile(for: space)
         } catch {
+            // A quit keeps the windows that haven't come back yet, so one it cut off stays in the list.
+            guard !quitting else { return }
             pendingLittles.removeFirst()
+            if error is CancellationError { return }
             return Log.line("FAIL the \(space.name) profile failed to load for a Little window: \(error)")
         }
         guard !quitting else { return }
         pendingLittles.removeFirst()
+        guard spaces.list.contains(where: { $0.id == space.id }) else { return }
         let frame = WindowPlacement.frame(saved: saved.frame.rect, screens: NSScreen.screens.map(\.visibleFrame), minimum: LittleWindow.minimum)
         let made = makeLittle(space: space, profile: profile, frame: frame, focus: focus)
         if let window = saved.window,
@@ -155,7 +162,7 @@ extension AppController {
         Task {
             if main.current?.space.id != space.id { await main.activate(space) }
             guard let tabs = main.current, tabs.space.id == space.id else {
-                return Log.line("FAIL a Little window's page stayed put because \(space.id) didn't load")
+                return switchLost(to: space.id, "a Little window's page stayed put because \(space.id) didn't load")
             }
             little.release()
             tabs.browser.take(page, from: little.browser)
@@ -177,7 +184,7 @@ extension AppController {
         Task {
             if main.current?.space.id != space.id { await main.activate(space) }
             guard let tabs = main.current, tabs.space.id == space.id else {
-                return Log.line("FAIL a Little window's page didn't open because \(space.id) didn't load")
+                return switchLost(to: space.id, "a Little window's page didn't open because \(space.id) didn't load")
             }
             main.showTab(tabs.openTab(url))
             Log.line("little window opened in \(space.id)")

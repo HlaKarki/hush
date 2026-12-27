@@ -360,11 +360,15 @@ async function history() {
     const dir = join(runDir, `b12-start-${Math.random().toString(36).slice(2, 6)}`);
     visitedProfile(dir, file);
     const ms = await firstPaint("b12-start", dir);
-    const hold = readFileSync(join(dir, "hush.log"), "utf8").match(/ history of General: longest hold ([\d.]+) ms, (\d+) pages/);
-    if (!hold) throw new Error(`B12 found no line for how long the history held the main thread, log at ${dir}/hush.log`);
-    return { ms, hold: Number(hold[1]), pages: Number(hold[2]) };
+    const log = readFileSync(join(dir, "hush.log"), "utf8");
+    const hold = log.match(/ history of General: longest hold ([\d.]+) ms, (\d+) pages/);
+    const read = log.match(/ history of General: read \d+ pages in ([\d.]+) ms, (on|off) the main thread/);
+    if (!hold || !read) throw new Error(`B12 found no line for how long the history held the main thread or for its read, log at ${dir}/hush.log`);
+    // The hold times only the visited links, so a read back on the main thread would not show in it.
+    if (read[2] === "on") throw new Error(`B12 saw the history read hold the main thread ${read[1]} ms, log at ${dir}/hush.log`);
+    return { ms, hold: Number(hold[1]), read: Number(read[1]), pages: Number(hold[2]) };
   };
-  const starts: number[] = [], blanks: number[] = [], holds: number[] = [];
+  const starts: number[] = [], blanks: number[] = [], holds: number[] = [], reads: number[] = [];
   // The two kinds take turns, so a busy minute slows both.
   for (let i = 0; i < 5; i++) {
     blanks.push((await start(empty)).ms);
@@ -372,6 +376,7 @@ async function history() {
     if (loaded.pages !== rows.length) throw new Error(`B12 expected ${rows.length} pages loaded, the log says ${loaded.pages}`);
     starts.push(loaded.ms);
     holds.push(loaded.hold);
+    reads.push(loaded.read);
   }
   const dir = join(runDir, "b12-keys");
   rmSync(dir, { recursive: true, force: true });
@@ -417,7 +422,7 @@ async function history() {
     }
     return { shortKeyMs: middle(shorts), longKeyMs: middle(longs), stateMs: middle(states), shortKeysMs: shorts.map(round), longKeysMs: longs.map(round) };
   });
-  return { ...keys, startsMs: starts, blanksMs: blanks, holdsMs: holds, pages: rows.length, fileKB: Math.round(full.length / 1024) };
+  return { ...keys, startsMs: starts, blanksMs: blanks, holdsMs: holds, readsMs: reads, pages: rows.length, fileKB: Math.round(full.length / 1024) };
 }
 
 // B3: a Space switch, from the key to the first frame of the page it shows, timed by the page itself.

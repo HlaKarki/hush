@@ -1409,6 +1409,11 @@ test("a script stopped by its timeout or by a cancel never acts on the page agai
     // A loop that catches everything would hold up every task's calls if a stopped script's steps failed at once.
     await within(timeOut("for (;;) try { await page.evaluate(() => 1) } catch {}"), "the loop that catches");
     seen["timeout, a loop that catches"] = await within(clicks(), "a call beside a stopped loop");
+    for (const wait of [`page.waitForURL("**/never"`, `page.waitForEvent("popup"`, `page.waitForResponse("**/never"`, `context.waitForEvent("page"`]) {
+      await timeOut(`globalThis.turns = 0; for (;;) { turns++; await ${wait}, { timeout: 20 }).catch(() => {}) }`);
+      const turned = await agent.tool("execute", { task: "stopped", code: `const before = turns; ${sleep(500)} return before > 1 ? turns - before : "never ran"` });
+      seen[`timeout, a loop on ${wait}`] = turned.text.split("\n")[0];
+    }
 
     const asleep = await cancel(sleep(1500) + press1);
     await Bun.sleep(2000);

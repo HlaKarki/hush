@@ -140,6 +140,15 @@ export function never(): Promise<never> {
   return new Promise(() => {});
 }
 
+// A wait that sends Hush nothing would still time out for a stopped script, so it asks here before it settles.
+export async function settled<T>(wire: { readonly stopped: boolean }, wait: Promise<T>): Promise<T> {
+  try {
+    return await wait;
+  } finally {
+    if (wire.stopped) await never();
+  }
+}
+
 // Names the method code asked for that WebKit has no way to serve, rather than letting it read as undefined.
 export function strict<T extends object>(target: T, what: string, own: Partial<T> = {}): T {
   return new Proxy(target, {
@@ -321,7 +330,11 @@ export class Page {
   }
   removeListener(name: string, listener: (value: any) => void) { return this.off(name, listener); }
 
-  async waitForEvent(name: string, options: { timeout?: number; predicate?: (value: any) => unknown } | ((value: any) => unknown) = {}) {
+  async waitForEvent(name: string, options: EventWait = {}) {
+    return await settled(this.wire, this.nextEvent(name, options));
+  }
+
+  private async nextEvent(name: string, options: EventWait): Promise<any> {
     const timeout = typeof options === "function" ? this.defaultTimeout : options.timeout ?? this.defaultTimeout;
     if (networkEvents.has(name)) {
       const predicate = typeof options === "function" ? options : options.predicate;
@@ -341,11 +354,11 @@ export class Page {
   }
 
   async waitForRequest(match: UrlMatch | ((request: any) => unknown), options: { timeout?: number } = {}) {
-    return this.waitForLoad("request", "waitForRequest", this.loadTest(match), options.timeout ?? this.defaultTimeout);
+    return await settled(this.wire, this.waitForLoad("request", "waitForRequest", this.loadTest(match), options.timeout ?? this.defaultTimeout));
   }
 
   async waitForResponse(match: UrlMatch | ((response: any) => unknown), options: { timeout?: number } = {}) {
-    return this.waitForLoad("response", "waitForResponse", this.loadTest(match), options.timeout ?? this.defaultTimeout);
+    return await settled(this.wire, this.waitForLoad("response", "waitForResponse", this.loadTest(match), options.timeout ?? this.defaultTimeout));
   }
 
   // A function takes the request or response itself as Playwright's does, while a string or a pattern reads its URL.
@@ -604,7 +617,7 @@ export class Page {
 
   async waitForURL(match: string | RegExp | ((url: URL) => boolean), options: { timeout?: number } = {}) {
     const test = (url: string) => urlMatches(match, url);
-    await poll(async () => test(this.address) && !(await this.call("state")).loading, options.timeout ?? this.navigationTimeout, "page.waitForURL");
+    await settled(this.wire, poll(async () => test(this.address) && !(await this.call("state")).loading, options.timeout ?? this.navigationTimeout, "page.waitForURL"));
   }
 
   async waitForLoadState(_state?: string, options: { timeout?: number } = {}) {
@@ -817,6 +830,7 @@ function mouseButton(button: string | undefined, what: string): string {
   throw new MissingError(`${what} with button "${button}" isn't available in Hush's WebKit engine, which sends the left and right buttons only`);
 }
 
+type EventWait = { timeout?: number; predicate?: (value: any) => unknown } | ((value: any) => unknown);
 type ClickOptions = { clickCount?: number; button?: string; modifiers?: string[]; position?: Point; timeout?: number; force?: boolean };
 type Files = string | string[] | FilePayload | FilePayload[];
 

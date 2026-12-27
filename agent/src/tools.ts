@@ -231,7 +231,7 @@ const loose: Definition[] = [
         doing: { type: "string", description: "A few words for the user on what this code does, like \"Filling in the shipping form\". " +
           "Hush shows them on the tab while you work in it." },
         // A timer set for longer than 2^31 - 1 ms fires at once, so the range ends there.
-        timeout_ms: { type: "number", minimum: 1, maximum: 2 ** 31 - 1, description: "Defaults to 30000. Code that runs longer is stopped. Time a dialog holds it doesn't count." },
+        timeout_ms: { type: "number", minimum: 1, maximum: 2 ** 31 - 1, description: "Defaults to 30000. Code that waits longer is stopped. Time a dialog holds it doesn't count, except on a lent tab." },
       },
       required: ["task", "code"],
     },

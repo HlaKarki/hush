@@ -1611,7 +1611,7 @@ describe("who connects", () => {
       expect(harness).toMatchObject({ client: 1, script: "inline", path: null, host: "bun", storable: false });
 
       writeFileSync(join(hush.dir, "caller.ts"), `require("node:net").connect(${JSON.stringify(join(hush.dir, "control.sock"))});`);
-      const script = Bun.spawn([process.execPath, "./caller.ts"], { cwd: hush.dir });
+      const script = Bun.spawn([process.execPath, join(hush.dir, "caller.ts")]);
       try {
         const { callers } = await hush.waitFor("the script's connection read", s => s.callers.length === 2);
         expect(callers[1]).toMatchObject({ client: 2, script: "file", path: realpathSync(join(hush.dir, "caller.ts")), host: "bun" });

@@ -46,10 +46,9 @@ public struct ScriptHost: Equatable, Sendable {
         self.signers = signers
     }
 
-    // An option can hide or replace the script and a bare word can be a command, so only a path given first names it.
-    public static func script(arguments: [String], folder: String, agent: String, resolve: (String) -> String?) -> Script {
-        guard arguments.count > 1, arguments[1].hasPrefix("/") || arguments[1].hasPrefix("./"),
-              let file = resolve(arguments[1].hasPrefix("/") ? arguments[1] : folder + "/" + arguments[1]) else { return .inline }
+    // An option can hide the script, a bare word can be a command and the caller can change folders, so only an absolute path given first names it.
+    public static func script(arguments: [String], agent: String, resolve: (String) -> String?) -> Script {
+        guard arguments.count > 1, arguments[1].hasPrefix("/"), let file = resolve(arguments[1]) else { return .inline }
         return file == agent ? .agent : .file(file)
     }
 

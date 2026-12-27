@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Cancelled, type Call } from "../call";
+import { Clock } from "../clock";
 import { ControlError, type ControlClient } from "../control";
 import { compareSnapshots, type SnapshotChange } from "../diff";
 import { withRun, type HushLink } from "../link";
@@ -22,7 +23,7 @@ import { Feed, MissingError, Page, strict, WkDialog, type Locator, type Wire, ty
 type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; snapshot?: string; snapshotURL?: string; dialog?: Held; filledURL?: string };
 type Held = { dialog: WkDialog; kind: string; message: string };
 type Outcome = { value?: unknown; failure?: unknown };
-type Script = { from: number; refused?: ControlError };
+type Script = { from: number; refused?: ControlError; stopped?: true };
 type HandBack = { page?: string; did?: string };
 // Hush says what the user did with an ask. An older one says nothing.
 const hadIt = (back: HandBack | undefined) => back?.did ?? "the user had this page and handed it back";
@@ -50,6 +51,9 @@ export class WebKitSession implements Wire {
   private paused: Paused | undefined;
   // Set for what a script itself sends. Once a takeover refuses one of its steps, none of the later ones reach the page.
   private readonly scripts = new AsyncLocalStorage<Script>();
+  // Set for a script and for the page listeners it leaves behind, so a stop reaches both.
+  private readonly owners = new AsyncLocalStorage<Script>();
+  private readonly clocks = new Set<Clock>();
   // A script that was running when the user had the page stops too, even when another call heard of the hand back.
   private handBacks = 0;
   private owed: HandBack | undefined;
@@ -176,7 +180,18 @@ export class WebKitSession implements Wire {
     return [...this.byId.values()].map(entry => ({ id: entry.id, url: entry.page.url(), current: entry === this.current }));
   }
 
+  get stopped(): boolean {
+    return this.owners.getStore()?.stopped === true;
+  }
+
+  bind<T>(listener: (value: T) => void): (value: T) => void {
+    const script = this.owners.getStore();
+    if (!script) return listener;
+    return value => { if (!script.stopped) this.owners.run(script, () => listener(value)); };
+  }
+
   async call(page: string, verb: string, args: Record<string, unknown> = {}, ms?: number): Promise<any> {
+    if (this.stopped) return never();
     this.check();
     this.refuseStopped();
     const script = this.scripts.getStore();
@@ -201,6 +216,7 @@ export class WebKitSession implements Wire {
 
   async newPage(): Promise<Page> {
     const seq = this.feed.seq;
+    if (this.stopped) return never();
     this.refuseStopped();
     const { targetID } = await this.control.call("task.open", { name: this.name, url: "about:blank" }).catch((error: unknown) => {
       if (!(error instanceof ControlError) || !stopsScript.has(error.code)) throw error;
@@ -234,7 +250,9 @@ export class WebKitSession implements Wire {
         await this.proof(), await this.drain());
     }
     const script: Script = { from: this.handBacks };
-    const paused: Paused = { run: this.scripts.run(script, () => this.run(code, timeoutMs)), script, code, from: this.current?.page.url() ?? null, started: performance.now(), claimed: true };
+    if (call?.cancelled) throw new Cancelled();
+    const run = this.owners.run(script, () => this.scripts.run(script, () => this.run(code, timeoutMs, script)));
+    const paused: Paused = { run, script, code, from: this.current?.page.url() ?? null, started: performance.now(), claimed: true };
     return this.follow(paused, call);
   }
 
@@ -253,7 +271,10 @@ export class WebKitSession implements Wire {
       throw new ToolError("no_dialog", `${page ?? `task ${this.name}`} has no dialog open, so check events for one Hush dismissed`,
         await this.proof(), await this.drain());
     }
+    // Nothing has reached the page yet, so a cancelled answer leaves the dialog open and its code waiting.
+    if (call?.cancelled) throw new Cancelled();
     entry.dialog = undefined;
+    this.pace();
     const paused = this.paused;
     this.paused = undefined;
     if (paused) paused.claimed = true;
@@ -270,24 +291,52 @@ export class WebKitSession implements Wire {
       this.dialogWaiters.add(waiter);
       stop = () => this.dialogWaiters.delete(waiter);
     });
-    const first = this.openDialog() ? "dialog" : await Promise.race([paused.run, opened]);
-    stop();
+    let first: Outcome | "dialog";
+    try {
+      const next = this.openDialog() ? Promise.resolve("dialog" as const) : Promise.race([paused.run, opened]);
+      first = await (call ? call.wait(next, () => { paused.script.stopped = true; }) : next);
+    } catch (error) {
+      if (error instanceof Cancelled) this.logCancelled(paused);
+      throw error;
+    } finally {
+      stop();
+    }
     if (first === "dialog") {
       paused.claimed = false;
       this.paused = paused;
       paused.run.then(outcome => this.finishedLate(paused, outcome));
       const proof = await this.proof();
       const events = await this.drain();
+      // The client never hears this call paused, so nothing may go on once the dialog is answered.
+      if (call?.cancelled && this.paused === paused) {
+        this.paused = undefined;
+        paused.claimed = true;
+        paused.script.stopped = true;
+        this.logCancelled(paused);
+        throw new Cancelled();
+      }
       this.log({ event: "execute", code: sha12(paused.code), from: paused.from, paused: true });
       return { proof, events, ms: Math.round(performance.now() - paused.started), paused: true };
     }
     return this.settle(paused, first, call);
   }
 
-  private run(code: string, timeoutMs: number): Promise<Outcome> {
+  private logCancelled(paused: Paused) {
+    this.log({ event: "execute", code: sha12(paused.code), from: paused.from, ms: Math.round(performance.now() - paused.started), ok: false, cancelled: true });
+  }
+
+  private async run(code: string, timeoutMs: number, script: Script): Promise<Outcome> {
+    let late = (_: ToolError) => {};
+    const ranOut = new Promise<never>((_, reject) => { late = reject; });
+    const clock = new Clock(timeoutMs, () => {
+      script.stopped = true;
+      late(this.ranPast(timeoutMs));
+    });
+    this.clocks.add(clock);
+    this.pace();
     try {
       const run = new AsyncFunction(...helperNames, code);
-      return within(timeoutMs, run(
+      return { value: await Promise.race([ranOut, run(
         this.current?.page.proxy,
         this.ctx.proxy,
         () => this.pages(),
@@ -296,11 +345,25 @@ export class WebKitSession implements Wire {
         (id: string) => this.ref(id),
         (options?: ShotOptions) => this.screenshot(options ?? {}),
         (method: string, params?: object) => this.cdp(method, params),
-      ), () => new ToolError("timeout", `the code ran past ${timeoutMs} ms and may still be running`))
-        .then(value => ({ value }), failure => ({ failure }));
+      )]) };
     } catch (failure) {
-      return Promise.resolve({ failure });
+      return { failure };
+    } finally {
+      clock.stop();
+      this.clocks.delete(clock);
     }
+  }
+
+  // A dialog holds the page until somebody answers it, so the code's time stops with it.
+  private pace() {
+    const held = this.openDialog() !== undefined;
+    for (const clock of this.clocks) held ? clock.hold() : clock.run();
+  }
+
+  private ranPast(timeoutMs: number): ToolError {
+    const down = [...this.byId.values()].flatMap(({ id, page }) => page.holding ? [`. ${id} still has the ${page.holding} mouse button down, so let go with page.mouse.up()`] : []);
+    return new ToolError("timeout", `the code ran past ${timeoutMs} ms, so it was stopped, and nothing it does from here reaches the page. ` +
+      `A step already sent can still land, and so can code it left running in the page with page.evaluate, so read the page before the next step${down.join("")}`);
   }
 
   private async settle(paused: Paused, { value, failure }: Outcome, call?: Call): Promise<Executed> {
@@ -737,6 +800,7 @@ export class WebKitSession implements Wire {
       case "dialog_closed":
         if (entry?.dialog) {
           entry.dialog = undefined;
+          this.pace();
           if (line.timeout) this.timedOut.push(entry.id);
         }
         break;
@@ -782,6 +846,7 @@ export class WebKitSession implements Wire {
     entry.page.heard({ type: "closed", seq: 0 });
     this.byAgent.delete(entry.agent);
     this.byId.delete(entry.id);
+    this.pace();
     this.closedAt.set(entry.page.url(), entry.id);
     if (this.closedAt.size > 20) this.closedAt.delete(this.closedAt.keys().next().value!);
     this.push({ type: "closed", page: entry.id });
@@ -801,6 +866,7 @@ export class WebKitSession implements Wire {
     setTimeout(() => {
       if (answered) return this.push({ ...event, answered });
       entry.dialog = { dialog, kind, message };
+      this.pace();
       this.push(event);
       for (const waiter of [...this.dialogWaiters]) waiter(entry);
     }, 0);
@@ -833,7 +899,7 @@ export class WebKitSession implements Wire {
 
   private use(id: string): Page {
     const entry = this.pick(id);
-    this.current = entry;
+    if (!this.stopped) this.current = entry;
     return entry.page.proxy;
   }
 
@@ -882,6 +948,11 @@ export class WebKitSession implements Wire {
   log(entry: Record<string, unknown>) {
     this.control.call("task.log", { name: this.name, entry }).catch(() => {});
   }
+}
+
+// A stopped script waits here for good. A refusal would let a loop that catches it spin without a pause, which holds up every task's calls.
+function never(): Promise<never> {
+  return new Promise(() => {});
 }
 
 // The parts of Playwright's BrowserContext that execute code reaches for.

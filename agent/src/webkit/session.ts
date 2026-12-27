@@ -304,8 +304,11 @@ export class WebKitSession implements Wire {
     this.paused = undefined;
     if (paused) paused.claimed = true;
     const seq = this.feed.seq;
-    await (accept ? held.dialog.accept(text) : held.dialog.dismiss()).catch(() => {
-      if (this.feed.since(seq, entry.agent).some(event => event.type === "dialog_closed" || event.type === "closed")) return;
+    await (accept ? held.dialog.accept(text) : held.dialog.dismiss()).catch((error: unknown) => {
+      const reason = clip(error instanceof Error ? error.message : String(error), textCap);
+      this.push({ type: "answer_failed", page: entry.id, kind: held.kind, reason });
+      // A dialog Hush no longer has open would hold every later execute, so it isn't put back.
+      if (reason.startsWith("no_dialog:") || this.feed.since(seq, entry.agent).some(event => event.type === "dialog_closed" || event.type === "closed")) return;
       entry.dialog = held;
       this.pace();
     });

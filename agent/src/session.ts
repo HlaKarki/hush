@@ -17,6 +17,7 @@ export type TaskEvent =
   | { type: "filled"; page: string; host: string }
   | { type: "crashed"; page?: string; url: string; reason: "crashed" | "out_of_memory" }
   | { type: "dialog"; page: string; kind: string; message: string; default?: string; answered?: "accepted" | "dismissed" }
+  | { type: "answer_failed"; page: string; kind: string; reason: string }
   | { type: "dialog_timeout"; page?: string; kind: string; message: string }
   | { type: "refused"; kind: "permission" | "signin" | "app" | "filechooser" | "extension" | "popup" | "menu"; detail?: string; origin?: string }
   | { type: "download"; state: "started" | "done" | "failed"; url: string; path: string; reason?: string }

@@ -98,7 +98,9 @@ extension JSON {
         case let string as NSString:
             try spend(string.length)
             self = .string(Self.copied(string))
-        case let date as Date: self = date.timeIntervalSince1970.isFinite ? .string(Self.dates.string(from: date)) : .null
+        case let date as Date:
+            try spend(Self.textPerValue)
+            self = date.timeIntervalSince1970.isFinite ? .string(Self.dates.string(from: date)) : .null
         // A cast to a Swift container copies it whole and hashes its keys, so spend the size of the Foundation one before reading any of it.
         case let array as NSArray:
             guard levels > 0 else { throw TooDeep() }
@@ -107,10 +109,16 @@ extension JSON {
         case let object as NSDictionary:
             guard levels > 0 else { throw TooDeep() }
             try spend(object.count * Self.textPerValue)
-            guard let keys = object.allKeys as? [NSString] else { fallthrough }
+            // Foundation hashes only 96 characters of a long key and a lookup among keys that differ elsewhere walks them all, so take each value along with its key.
+            var names: [Any] = [], values: [Any] = []
+            object.enumerateKeysAndObjects { name, value, _ in
+                names.append(name)
+                values.append(value)
+            }
+            guard let keys = names as? [NSString] else { fallthrough }
             for key in keys { try spend(Self.cost(ofKey: key.length)) }
             var fields = [String: JSON](minimumCapacity: keys.count)
-            for key in keys { fields[Self.copied(key)] = try JSON(any: object.object(forKey: key), within: levels - 1, left: &left, other: other) }
+            for (key, value) in zip(keys, values) { fields[Self.copied(key)] = try JSON(any: value, within: levels - 1, left: &left, other: other) }
             self = .object(fields)
         default: self = other(value!) ?? .string(String(describing: value!))
         }

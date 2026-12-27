@@ -120,6 +120,8 @@ test("a task_start waits a minute for a Space's profile to open, then says to ca
 });
 
 const good = (id: number, result: unknown) => JSON.stringify({ id, ok: true, result }) + "\n";
+// Long enough for a loaded Mac, and under the 5 s Bun gives a test so a call nobody answers still fails with its own error.
+const patience = 4000;
 const unreadable = {
   "an empty line": () => "",
   "a cut line": (id: number) => `{"id":${id},"ok":true,"resu`,
@@ -136,10 +138,10 @@ test.each(Object.entries(unreadable))("a reply the client can't read (%s) fails 
   fakes.get(path)!.say = ({ id, verb }) => verb === "lost" ? line(id) + "\n" : undefined;
   const control = await ControlClient.connect(path);
   try {
-    const failed: ControlError = await control.call("lost", {}, 500).catch(error => error);
+    const failed: ControlError = await control.call("lost", {}, patience).catch(error => error);
     expect(failed).toMatchObject({ code: "unreadable_reply" });
     expect(failed.reason).toContain("Hush sent a reply the agent could not read");
-    expect(await control.call("next", {}, 500)).toEqual({});
+    expect(await control.call("next", {}, patience)).toEqual({});
   } finally {
     control.close();
   }
@@ -156,8 +158,8 @@ test("an unreadable reply fails every call still waiting, after the answers that
   };
   const control = await ControlClient.connect(path);
   try {
-    const later = new Promise(resolve => control.onEvent(() => resolve(control.call("later", {}, 500))));
-    const calls = await Promise.allSettled(["answered", "waiting", "lost"].map(verb => control.call(verb, {}, 500)));
+    const later = new Promise(resolve => control.onEvent(() => resolve(control.call("later", {}, patience))));
+    const calls = await Promise.allSettled(["answered", "waiting", "lost"].map(verb => control.call(verb, {}, patience)));
     expect(calls[0]).toEqual({ status: "fulfilled", value: "here" });
     for (const call of calls.slice(1)) expect(call).toMatchObject({ status: "rejected", reason: { code: "unreadable_reply" } });
     expect(await later).toBe("whole");
@@ -179,10 +181,10 @@ test("a line with an id fails only the call it names when the rest of it can't b
   };
   const control = await ControlClient.connect(path);
   try {
-    const kept = control.call("waiting", {}, 500);
+    const kept = control.call("waiting", {}, patience);
     kept.catch(() => {});
-    await expect(control.call("lost", {}, 500)).rejects.toMatchObject({ code: "unreadable_reply" });
-    expect(await control.call("end", {}, 500)).toBe("done");
+    await expect(control.call("lost", {}, patience)).rejects.toMatchObject({ code: "unreadable_reply" });
+    expect(await control.call("end", {}, patience)).toBe("done");
     expect(await kept).toBe("here");
   } finally {
     control.close();
@@ -262,7 +264,7 @@ test("an approve that ends without an answer keeps its outline while Hush still 
 
 async function read(name: string, answers: Record<string, unknown>[]) {
   let asked = 0;
-  const said = await execute(name, `page.setDefaultTimeout(300); return await page.locator("main").textContent()`, ({ id, verb, args }) => {
+  const said = await execute(name, `page.setDefaultTimeout(${patience}); return await page.locator("main").textContent()`, ({ id, verb, args }) => {
     if (verb !== "wk.js" || args.args?.selector !== "main") return undefined;
     const answer = answers[Math.min(asked++, answers.length - 1)]!;
     return "code" in answer ? JSON.stringify({ id, ok: false, error: answer }) + "\n" : good(id, answer.value ?? answer);

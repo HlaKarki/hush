@@ -263,7 +263,9 @@ extension AppController {
                     let page = try debugPage(request.args)
                     do { text = try await page.evaluate(asyncBody: wrapped) } catch { throw ControlFailure("eval_failed", "\(error)") }
                 }
-                result = ["value": try text.map { try JSONDecoder().decode(JSON.self, from: Data($0.utf8)) } ?? .null]
+                let answer = text.map { Data($0.utf8) }
+                guard answer.map({ JSONNesting.fits($0, within: ControlCodec.maxDepth - 2) }) ?? true else { throw ControlCodec.tooDeep }
+                result = ["value": try answer.map { try JSONDecoder().decode(JSON.self, from: $0) } ?? .null]
             case "debug.load":
                 let page = try debugPage(request.args)
                 guard let url = URL(string: try request.args.required("url")) else { throw ControlFailure("bad_args", "args.url must be a URL") }

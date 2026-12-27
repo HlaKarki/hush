@@ -109,6 +109,15 @@ import HushCore
         return (id, failure.code)
     }
 
+    @Test func anAnswersReplyStaysInsideTheWiresDepth() throws {
+        func nested(_ depth: Int) -> Any { (1..<depth).reduce([1] as Any) { inner, _ in ["a": inner] } }
+        let deepest = try ControlCodec.answer(nested(ControlCodec.maxDepth - 1))
+        #expect(JSONNesting.depth(ControlResponse.ok(id: 1, result: deepest).encoded()) == ControlCodec.maxDepth)
+        #expect(throws: ControlCodec.tooDeep) { try ControlCodec.answer(nested(ControlCodec.maxDepth)) }
+        #expect(ControlCodec.tooDeep.code == "too_deep")
+        #expect(try ControlCodec.answer([Data()], other: { _ in "handled" }) == ["handled"])
+    }
+
     @Test func responsesEncodeAsOneLine() {
         let ok = ControlResponse.ok(id: 1, result: ["path": "/tmp/a.png", "w": 2560]).encoded()
         #expect(String(decoding: ok, as: UTF8.self) == #"{"id":1,"ok":true,"result":{"path":"/tmp/a.png","w":2560}}"# + "\n")

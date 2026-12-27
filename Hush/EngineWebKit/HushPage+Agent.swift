@@ -416,7 +416,9 @@ extension HushPage: AgentDriven {
         """
 
     func agentLeftovers() async -> JSON {
-        let frames = await eachFrame(Self.leftBody).map { Self.json($0) }
+        // Each script returns one flat object, so anything deeper is a page that replaced what the script calls.
+        func flat(_ value: Any?) -> JSON { (try? JSON(any: value, within: 1)) ?? .null }
+        let frames = await eachFrame(Self.leftBody).map { flat($0) }
         let stage = try? await call("return { unstage: typeof globalThis.hushUnstage, approved: typeof window.webkit?.messageHandlers?.approved }",
                                     [:], frame: nil, world: AgentMessages.stageWorld, timeout: 3)
         let page = try? await call("""
@@ -425,7 +427,7 @@ extension HushPage: AgentDriven {
                      marked: marks(document, "[data-hush-stage]").length }
             """, [:], frame: nil, world: .page, timeout: 3)
         return ["rig": JSON(agentRig != nil), "navigation": JSON(onNavigation != nil), "network": JSON(web.map(PageNetwork.watched) ?? false), "occlusion": web.flatMap(PageOcclusion.detects).map { JSON($0) } ?? .null, "frames": .array(frames),
-                "stage": Self.json(stage), "page": Self.json(page),
+                "stage": flat(stage), "page": flat(page),
                 "userScripts": web.map { JSON($0.configuration.userContentController.userScripts.count) } ?? .null,
                 "policy": web.map { JSON($0.configuration.preferences.inactiveSchedulingPolicy.rawValue) } ?? .null,
                 "fraudWarning": web.map { JSON($0.configuration.preferences.isFraudulentWebsiteWarningEnabled) } ?? .null]
@@ -579,7 +581,10 @@ extension HushPage: AgentDriven {
         let arguments = args["args"]?.objectValue?.mapValues(\.foundation) ?? [:]
         let frame = try frame(args), world = try world(args["world"]?.string)
         let value = try await lentCall(body, arguments, frame: frame, world: world, timeout: args["timeout_ms"]?.number.map { $0 / 1000 }, gesture: true)
-        return Self.json(value)
+        return try ControlCodec.answer(value) { other in
+            if #available(macOS 27.0, *), other is WKJSHandle { return "<handle>" }
+            return nil
+        }
     }
 
     // Evaluating the 300 KB script costs more than a call, so a lent document gets it only when a call finds it missing.
@@ -605,13 +610,6 @@ extension HushPage: AgentDriven {
                 once.answer(.success(()))
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 10) { once.answer(.failure(ControlFailure("timeout", "the page took over 10 s to take hush-agent's script"))) }
-        }
-    }
-
-    private static func json(_ value: Any?) -> JSON {
-        JSON(any: value) { other in
-            if #available(macOS 27.0, *), other is WKJSHandle { return "<handle>" }
-            return nil
         }
     }
 

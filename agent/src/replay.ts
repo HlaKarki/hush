@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
+import { fitted } from "./args";
 import { HushLink } from "./link";
 import { replayName, samePlace, type Script, type Step } from "./script";
 import type { Frame } from "./session";
-import { Tools, type ToolResult } from "./tools";
+import { definitions, Tools, type ToolResult } from "./tools";
 
 // Runs a saved script again with no model. Hush reads stdout the way it reads claude's stream-json, so the replay
 // shows as a chat of its own.
@@ -27,7 +28,7 @@ export async function replay(script: Script, tools: Tools, link: HushLink, run: 
   for (const [index, step] of steps.entries()) {
     const at = `Step ${index + 1} of ${steps.length}`;
     const key = step.tool === "task_start" ? "name" : "task";
-    const args: Record<string, unknown> = { ...step.args, [key]: rename(step.args[key]) };
+    const args: Record<string, unknown> = { ...fit(step.tool, step.args), [key]: rename(step.args[key]) };
     // The agent's wait was its own polling choice, so a replay waits as long as Hush allows and asks again.
     if (step.tool === "handoff" || step.tool === "approve") args.wait_s = 600;
     const task = String(args[key]);
@@ -73,9 +74,15 @@ async function fresh(steps: Step[], names: Map<string, string>, tools: Tools, li
   for (const [old, name] of names) {
     if (!listed.some(task => task.name === name && task.state !== "ended")) continue;
     const start = steps.find(step => step.tool === "task_start" && step.args.name === old);
-    await tools.call("task_start", { ...start?.args, name, take: true });
+    await tools.call("task_start", { ...fit("task_start", start?.args ?? {}), name, take: true });
     await tools.call("task_end", { task: name });
   }
+}
+
+// An older Hush saved steps with arguments it ignored, and no model is here to mend a refused call, so a replay drops what a live call refuses.
+function fit(tool: string, args: Record<string, unknown>): Record<string, unknown> {
+  const known = definitions.find(definition => definition.name === tool);
+  return known ? fitted(known.inputSchema, args) : args;
 }
 
 function head(result: ToolResult): string {

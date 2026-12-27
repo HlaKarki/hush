@@ -36,6 +36,15 @@ export function wrongArguments(tool: string, schema: Schema, args: unknown): str
   return lines.length ? lines.join("\n") : null;
 }
 
+export function fitted(schema: Schema, args: Record<string, unknown>): Record<string, unknown> {
+  const known = schema.properties ?? {};
+  return Object.fromEntries(Object.entries(args).flatMap(([name, value]) => {
+    const want = Object.hasOwn(known, name) ? known[name]! : undefined;
+    if (kindOf(value) !== want?.type) return [];
+    return [[name, want.type === "number" ? Math.min(want.maximum ?? Infinity, Math.max(want.minimum ?? -Infinity, value as number)) : value]];
+  }));
+}
+
 const kinds: Record<string, string> = { string: "a string", number: "a number", boolean: "true or false", array: "a list", object: "an object" };
 
 function mismatch(want: Schema, value: unknown): string | null {

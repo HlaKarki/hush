@@ -6,6 +6,26 @@ import type { Tools, ToolResult } from "./tools";
 
 const text = (line: string): ToolResult => ({ content: [{ type: "text", text: line }] });
 
+test("a step saved with an argument its tool lacks or a value of the wrong type runs without it, in a leftover task's restart too", async () => {
+  const script: Script = { id: "s", title: "t", space: "general", created: "2026-11-23T00:00:00Z", steps: [
+    { tool: "task_start", args: { name: "mail", space: "general", allow: ["*"], take: "false", note: "x" }, refs: {}, from: null, to: null },
+    { tool: "execute", args: { task: "mail", code: "return 1", description: "Read the title", timeout_ms: "60000", page: "p1" }, refs: {}, from: null, to: null },
+  ] };
+  const called: [string, object][] = [];
+  const tools = {
+    call: async (name: string, args: object) => { called.push([name, args]); return text(`${name}: fine`); },
+    where: () => null,
+    frame: async () => null,
+  } as unknown as Tools;
+  const task = "mail-replay3";
+  const link = { call: async (verb: string) => verb === "task.list" ? [{ name: task, state: "running" }] : null } as unknown as HushLink;
+  await replay(script, tools, link, "ask:3", async () => {});
+
+  const start = { name: task, space: "general", allow: ["*"] };
+  expect(called).toEqual([["task_start", { ...start, take: true }], ["task_end", { task }], ["task_start", start], ["snapshot", { task }],
+    ["execute", { task, code: "return 1" }]]);
+});
+
 // The site still remembers the sign-in, so the page sits past the handoff's page and the user is never asked.
 test("a handoff the page already sits past ends its call with a result, so Hush never shows it waiting on the user", async () => {
   const script: Script = { id: "s", title: "t", space: "general", created: "2026-11-23T00:00:00Z", steps: [

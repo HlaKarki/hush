@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { wrongArguments, type Schema } from "./args";
+import { fitted, wrongArguments, type Schema } from "./args";
 import { definitions } from "./tools";
 
 const schemaOf = (tool: string): Schema => definitions.find(definition => definition.name === tool)!.inputSchema;
@@ -68,6 +68,17 @@ test("the line says what to send instead", () => {
   expect(wrong("task_start", { name: "form", space: "general", allow: "example.edu" })).toBe(`task_start's allow must be a list, and it got "example.edu"`);
   expect(wrong("task_start", { name: "form", space: "general", allow: ["example.edu", 5] })).toBe("task_start's allow must be a list where every entry is a string, and entry 1 is 5");
   expect(wrong("execute", ["form"])).toBe(`execute takes its arguments as an object, and it got ["form"]`);
+});
+
+test("a saved step's arguments fit the schema: the unknown and the wrong typed go, and a number comes into its range", () => {
+  const fit = (tool: string, args: Record<string, unknown>) => fitted(schemaOf(tool), args);
+  const run = { task: "form", code: "return 1" };
+  for (const [tool, args] of Object.entries(right)) expect(fit(tool, args)).toEqual(args);
+  expect(fit("execute", { ...run, description: "Read the title", timeout: 60000, page: "p1", constructor: "x", doing: null, timeout_ms: "60000" })).toEqual(run);
+  expect(fit("execute", { ...run, timeout_ms: 2 ** 40 })).toEqual({ ...run, timeout_ms: 2 ** 31 - 1 });
+  expect(fit("handoff", { task: "form", message: "Sign in", wait_s: 0 })).toEqual({ task: "form", message: "Sign in", wait_s: 1 });
+  expect(fit("task_start", { name: "form", space: "general", allow: ["*"], take: "false" })).toEqual({ name: "form", space: "general", allow: ["*"] });
+  expect(fit("sidebar_add", { space: "general", where: "top" })).toEqual({ space: "general", where: "top" });
 });
 
 test("a number outside the range its schema states is named with the range", () => {

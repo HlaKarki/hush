@@ -738,9 +738,36 @@ test("a click lands on its control in a frame the page scales or turns, in a fra
     const zoomed = page.frameLocator(".zoomed");
     for (const frame of [page.frameLocator(".plain"), page.frameLocator(".scaled"), inner, page.frameLocator(".turned"), zoomed, zoomed.frameLocator(".deep")]) await button(frame).click();
     await far.click();
-    const { width, height } = await button(inner).boundingBox();
-    return [...await page.evaluate(() => hits), await far.evaluate(() => log.filter(line => line.startsWith("mouseup")).length), width + "x" + height].join(", ")` });
-  expect(landed.text).toStartWith("value: plain BUTTON, scaled BUTTON, inner BUTTON, turned BUTTON, zoomed BUTTON, deep BUTTON, 1, 15x7.5\n");
+    const { x, y, width, height } = await button(inner).boundingBox();
+    await button(inner).hover();
+    const hovered = await button(inner).evaluate(el => el.matches(":hover"));
+    return [...await page.evaluate(() => hits), await far.evaluate(() => log.filter(line => line.startsWith("mouseup")).length), hovered, x, y, width, height].join(", ")` });
+  // The button's 200, 140 and each frame's 10 px of border and padding halve twice, from the outer frame's 400, 100.
+  expect(landed.text).toStartWith("value: plain BUTTON, scaled BUTTON, inner BUTTON, turned BUTTON, zoomed BUTTON, deep BUTTON, 1, true, 457.5, 142.5, 15, 7.5\n");
+
+  // A frame with no size has no scale to read, and an engine that drops WebKit's point conversion leaves the frame's own box.
+  const bare = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/third"))});
+    await page.evaluate(async () => {
+      const add = (name, css) => new Promise(done => {
+        const frame = document.createElement("iframe");
+        frame.className = name;
+        frame.style.cssText = "position:absolute;left:100px;top:100px;" + css;
+        frame.onload = () => done();
+        frame.srcdoc = "<!doctype html><body style='margin:0'><button style='position:absolute;left:20px;top:30px;width:60px;height:30px' onclick='parent.pressed = true'>go</button>";
+        document.body.append(frame);
+      });
+      await add("none", "width:0;height:0;border:0;padding:0");
+      await add("some", "width:300px;height:200px;border:4px solid;padding:6px");
+    });
+    const box = async name => Object.values(await page.frameLocator(name).locator("button").boundingBox()).join(" ");
+    const sizeless = await box(".none");
+    await page.locator("html").evaluateAll(() => { globalThis.webkitConvertPointFromNodeToPage = globalThis.webkitConvertPointFromPageToNode = undefined; });
+    await page.frameLocator(".some").locator("button").click();
+    await page.frameLocator(".some").locator("button").click();
+    return [sizeless, await box(".some"), await page.evaluate(() => window.pressed === true)].join(", ")` });
+  expect(bare.text).toStartWith("value: 120 130 60 30, 130 140 60 30, true\n");
+  const steps = readFileSync(join(hush.dir, "tasks/form/log.jsonl"), "utf8").split("\n").filter(line => line.includes("no_point_conversion"));
+  expect(steps).toHaveLength(1);
 });
 
 test("a click on a disabled control says the page didn't report it, and a click a page took any other way doesn't", async () => {

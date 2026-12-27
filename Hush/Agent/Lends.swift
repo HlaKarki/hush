@@ -381,7 +381,8 @@ final class Lends {
                 throw failure(refusal, lend)
             }
         case "task.events":
-            return ["events": .array(await lend.inbox.take(settle: args["settle_ms"]?.number))]
+            await lend.inbox.settle(args["settle_ms"]?.number)
+            return ["events": .array(lend.inbox.take())]
         case "task.approve":
             let summary = try AgentInbox.text(args, key: "summary")
             let wait = AgentInbox.waitSeconds(args)

@@ -228,7 +228,10 @@ final class AgentHost {
             try checkHolder(task, client)
             worked(task)
             task.inCall = false
-            return ["events": .array(await task.inbox.take(settle: args["settle_ms"]?.number))]
+            await task.inbox.settle(args["settle_ms"]?.number)
+            // The task can change hands during the wait, so its events stay for whoever holds it now.
+            try checkHolder(task, client)
+            return ["events": .array(task.inbox.take())]
         case "task.handoff", "task.approve":
             let task = try liveTask(try args.required("name"))
             let kind: Ask.Kind = request.verb == "task.handoff" ? .handoff : .approval
@@ -359,10 +362,11 @@ final class AgentHost {
         guard task.record.space == space.id else {
             throw ControlFailure("space_mismatch", "task \(task.record.name) runs in the \(task.record.space) Space")
         }
-        if !take { try checkHolder(task, client, hint: ", pass take: true to take it over") }
         if let holder = task.holder, holder != client {
+            guard take else { throw held(task, hint: ", pass take: true to take it over") }
             let waiters = task.inbox.takeWaiters() + task.inbox.takeHandBackWaiters()
-            waiters.finish(.failure(ControlFailure("task_held", "another agent session holds task \(task.record.name)")))
+            waiters.finish(.failure(held(task)))
+            task.inbox.releaseSettleWaiters()
             waitingChanged(task)
         }
         if task.holder != client {
@@ -913,10 +917,13 @@ final class AgentHost {
         onChange?()
     }
 
-    private func checkHolder(_ task: LiveTask, _ client: Int, hint: String = "") throws {
-        if let holder = task.holder, holder != client {
-            throw ControlFailure("task_held", "another agent session holds task \(task.record.name)\(hint)")
-        }
+    private func checkHolder(_ task: LiveTask, _ client: Int) throws {
+        if task.holder == nil { throw ControlFailure("task_held", "no agent session holds task \(task.record.name), so call task.start first") }
+        if task.holder != client { throw held(task) }
+    }
+
+    private func held(_ task: LiveTask, hint: String = "") -> ControlFailure {
+        ControlFailure("task_held", "another agent session holds task \(task.record.name)\(hint)")
     }
 
     private func liveTask(_ name: String) throws -> LiveTask {

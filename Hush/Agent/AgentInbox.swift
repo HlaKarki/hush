@@ -41,10 +41,12 @@ final class AgentInbox {
     }
 
     // A download the agent's code just started is usually done within seconds, so its result can carry the path.
-    func take(settle ms: Double?) async -> [JSON] {
-        if let ms, !downloading.isEmpty {
-            await SettleWaiter.wait(ms / 1000) { settleWaiters.append($0) }
-        }
+    func settle(_ ms: Double?) async {
+        guard let ms, !downloading.isEmpty else { return }
+        await SettleWaiter.wait(ms / 1000) { settleWaiters.append($0) }
+    }
+
+    func take() -> [JSON] {
         defer { events = [] }
         return events
     }

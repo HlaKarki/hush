@@ -23,7 +23,7 @@ import { Feed, MissingError, never, Page, settled, strict, WkDialog,type Locator
 type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; snapshot?: string; snapshotURL?: string; dialog?: Held; filledURL?: string };
 type Held = { dialog: WkDialog; kind: string; message: string };
 type Outcome = { value?: unknown; failure?: unknown };
-type Script = { from: number; refused?: ControlError; stopped?: true; wire: WebKitSession; context: Context };
+type Script = { from: number; refused?: ControlError; stopped?: true; bound: WeakSet<object>; wire: WebKitSession; context: Context };
 type HandBack = { page?: string; did?: string };
 // Hush says what the user did with an ask. An older one says nothing.
 const hadIt = (back: HandBack | undefined) => back?.did ?? "the user had this page and handed it back";
@@ -186,7 +186,7 @@ export class WebKitSession implements Wire {
 
   // Bun runs some callbacks, like an AbortSignal's or a MessagePort's, outside the script's async context, so what a script holds puts it back.
   private script(): Script {
-    const script = { from: this.handBacks } as Script;
+    const script = { from: this.handBacks, bound: new WeakSet() } as Script;
     const as = <T>(work: () => T): T => this.owners.getStore() ? work() : this.owners.run(script, () => this.scripts.run(script, work));
     script.wire = new Proxy<WebKitSession>(this, {
       get: (session, key) => {
@@ -206,11 +206,19 @@ export class WebKitSession implements Wire {
   bind<T>(listener: (value: T) => void): (value: T) => void {
     const script = this.owners.getStore();
     if (!script) return listener;
-    return value => {
+    const bound = (value: T) => {
       if (script.stopped) return;
       const own = value instanceof Page || value instanceof WkDialog ? value.as(script.wire) as T : value;
       this.owners.run(script, () => listener(own));
     };
+    script.bound.add(bound);
+    return bound;
+  }
+
+  // A page keeps its listeners for as long as it is open, so a stopped script's go now with all they hold.
+  private halt(script: Script) {
+    script.stopped = true;
+    for (const { page } of this.byId.values()) page.drop(script.bound);
   }
 
   async call(page: string, verb: string, args: Record<string, unknown> = {}, ms?: number): Promise<any> {
@@ -327,7 +335,7 @@ export class WebKitSession implements Wire {
     let first: Outcome | "dialog";
     try {
       const next = this.openDialog() ? Promise.resolve("dialog" as const) : Promise.race([paused.run, opened]);
-      first = await (call ? call.wait(next, () => { paused.script.stopped = true; }) : next);
+      first = await (call ? call.wait(next, () => this.halt(paused.script)) : next);
     } catch (error) {
       if (error instanceof Cancelled) this.logCancelled(paused);
       throw error;
@@ -344,7 +352,7 @@ export class WebKitSession implements Wire {
       if (call?.cancelled && this.paused === paused) {
         this.paused = undefined;
         paused.claimed = true;
-        paused.script.stopped = true;
+        this.halt(paused.script);
         this.logCancelled(paused);
         throw new Cancelled();
       }
@@ -362,7 +370,7 @@ export class WebKitSession implements Wire {
     let late = (_: ToolError) => {};
     const ranOut = new Promise<never>((_, reject) => { late = reject; });
     const clock = new Clock(timeoutMs, () => {
-      script.stopped = true;
+      this.halt(script);
       late(this.ranPast(timeoutMs));
     });
     this.clocks.add(clock);

@@ -239,7 +239,7 @@ public enum HistoryRank {
     // A mark can join the plain character before it, so a match counts here only when its neighbors are plain too.
     private static func plainStart(of word: Word, inMixed field: UnsafeBufferPointer<UInt8>) -> Bool? {
         word.bytes.withUnsafeBufferPointer { bytes in
-            guard field.count >= bytes.count else { return foldsToPlain(field) ? nil : false }
+            guard field.count >= bytes.count else { return false }
             let first = bytes[0], fold: UInt8 = first &- 0x61 < 26 ? 0x20 : 0
             var unsure = false
             search: for at in 0...(field.count - bytes.count) where field[at] | fold == first {

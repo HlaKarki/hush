@@ -12,6 +12,11 @@ extension AppController {
         }
     }
 
+    // A delete of the Space or a quit during its load is the user's own doing, so only a switch that failed by itself logs a FAIL.
+    func switchLost(to id: String, _ what: String) {
+        if !quitting, spaces.list.contains(where: { $0.id == id }) { Log.line("FAIL \(what)") }
+    }
+
     // The standard About panel is a system window, so Hush shows its own dialog in the main window.
     @objc func showAbout(_ sender: Any?) {
         if let window = main.window, NSApp.keyWindow !== window || !window.isVisible || window.isMiniaturized { showMainWindow(nil) }
@@ -62,7 +67,7 @@ extension AppController {
             // A profile loads only when its Space opens, so only a source that never opened gets loaded here to name its folder.
             if let source { folder = try await spaces.folder(of: source) }
         } catch {
-            Log.line("FAIL the \(source?.name ?? "") profile failed to load: \(error)")
+            if !(error is CancellationError) { Log.line("FAIL the \(source?.name ?? "") profile failed to load: \(error)") }
             throw error
         }
         let space = try spaces.add(text, color: color, profile: folder).get()

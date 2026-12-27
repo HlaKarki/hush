@@ -125,12 +125,17 @@ public enum HistoryLog {
         return Read(changes: changes, keep: data.count, unterminated: unterminated, skipped: skipped)
     }
 
+    // Where each address's row is, and the first one for an address a file holds twice.
+    public static func index(_ pages: [VisitedPage]) -> [String: Int] {
+        Dictionary(pages.indices.map { (pages[$0].url, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
     public static func apply(_ changes: [HistoryChange], to pages: inout [VisitedPage]) {
         var rows: [String: Int]?
         for change in changes {
             switch change {
             case .page(let page):
-                if rows == nil { rows = Dictionary(pages.indices.map { (pages[$0].url, $0) }, uniquingKeysWith: { first, _ in first }) }
+                if rows == nil { rows = index(pages) }
                 if let index = rows?[page.url] {
                     pages[index] = page
                 } else {

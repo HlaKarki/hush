@@ -10,6 +10,8 @@ extension BrowserWindow {
             do {
                 let owner = try await tabs(for: home, startTab: false)
                 if owner.list.tab(id) != nil { body(owner) }
+            } catch is CancellationError {
+                return
             } catch {
                 Log.line("FAIL the \(home.name) profile failed to load: \(error)")
                 NSSound.beep()
@@ -30,6 +32,8 @@ extension BrowserWindow {
         let owner: SpaceTabs
         do {
             owner = try await tabs(for: home, startTab: false)
+        } catch is CancellationError {
+            return
         } catch {
             Log.line("FAIL the \(home.name) profile failed to load: \(error)")
             if wantedGuest == id { NSSound.beep() }

@@ -68,7 +68,7 @@ final class HushProfile: NSObject {
     private var compacted = true
     // Searches and zooms live only in the base, and a damaged delete line would bring its pages back, so a delete or a change to either compacts.
     private var compactDue = false
-    // Each visit and title looks its page up, and a scan of 20,000 pages held the main thread 3 to 7 ms, so the pages keep an index once one is asked for.
+    // Each visit and title looks its page up, and a scan of 20,000 pages held the main thread 3 to 7 ms, so the pages keep an index until a delete.
     private var rows: [String: Int]?
     private var zooms: [String: Double] = [:]
     private let zoomPages = NSHashTable<HushPage>.weakObjects()
@@ -80,13 +80,7 @@ final class HushProfile: NSObject {
     private var notes: SiteNoteStore?
     var downloads: [String: Download] = [:]
     var downloadCount = 0
-    // WebKit draws a link visited only from the store a page's configuration names, so each profile keeps its own, seeded
-    // from its history, and a private profile's starts empty and goes with it.
-    private let visitedLinks: NSObject? = {
-        let made = (NSClassFromString("_WKVisitedLinkStore") as? NSObject.Type)?.init()
-        _ = WebKitSPI.check(made != nil, "_WKVisitedLinkStore", "a visited link shows as unvisited")
-        return made
-    }()
+    private let visitedLinks: NSObject?
 
     // A private profile has no folder of its own, and that is the one definition of private.
     var isPrivate: Bool { dir == nil }
@@ -96,9 +90,11 @@ final class HushProfile: NSObject {
     // The command bar ranks a copy of the pages on each key, so the profile keeps them in the rank's own type and the copy costs nothing.
     typealias Page = VisitedPage
 
-    // A private profile has no folder of its own, so it keeps its history in memory only.
-    init(store: WKWebsiteDataStore, folder: String, name: String, dir: URL?, downloads: URL, partials: URL, testing: Bool, oldExtensions: UUID? = nil, sharing: ProfileExtensions? = nil) {
+    // A private profile has no folder of its own, so it opens no history and keeps its visits in memory only.
+    init(store: WKWebsiteDataStore, folder: String, name: String, dir: URL?, history opened: HistoryFiles.Opened? = nil, links: NSObject?,
+         downloads: URL, partials: URL, testing: Bool, oldExtensions: UUID? = nil, sharing: ProfileExtensions? = nil) {
         self.store = store
+        visitedLinks = links
         sharedExtensions = sharing
         StoreWatch.own(store)
         self.oldExtensions = oldExtensions
@@ -112,17 +108,14 @@ final class HushProfile: NSObject {
         guard let dir else { return }
         notes = SiteNoteStore(profile: self)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let began = CACurrentMediaTime()
-        let opened = HistoryFiles.open(dir: dir, name: name)
+        guard let opened else { return }
         files = opened.files
         history = opened.pages
+        rows = opened.rows
         searches = opened.searches
         zooms = opened.zooms
         compacted = opened.compacted
         if opened.rewrite { compactSoon() }
-        seedLinks()
-        // The bench reads the hold from this line, so keep its words.
-        Log.line("history of \(name): longest hold \(String(format: "%.1f", (CACurrentMediaTime() - began) * 1000)) ms, \(history.count) pages")
     }
 
     // An idle connection stays up 30 s on its own, so it closes with the profile. A page holds its profile, so no fetch can still need it.
@@ -240,7 +233,7 @@ final class HushProfile: NSObject {
 
     // An import brings thousands of visits a batch, so the rows are found through one index and saved once.
     func addVisits(_ visits: [HistoryVisit]) async -> Bool {
-        var rows = self.rows ?? Self.index(history)
+        var rows = self.rows ?? HistoryLog.index(history)
         for visit in visits {
             let key = visit.url.absoluteString
             let typed = visit.transition & 0xff == 1 ? 1 : 0
@@ -315,12 +308,8 @@ final class HushProfile: NSObject {
     }
 
     private func row(of url: String) -> Int? {
-        if rows == nil { rows = Self.index(history) }
+        if rows == nil { rows = HistoryLog.index(history) }
         return rows?[url]
-    }
-
-    private static func index(_ pages: [Page]) -> [String: Int] {
-        Dictionary(pages.indices.map { (pages[$0].url, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     // An import's sites fill reads 20,000 pages a profile, which held the main thread about 145 ms, so the search runs on a copy off it.
@@ -446,6 +435,9 @@ final class HushProfile: NSObject {
     // A test holds a quit's compaction this long between its rename and its empty, so a kill can land between the two.
     static let compactGapFlag = "--hush-compact-gap="
     static var compactGap: TimeInterval = 0
+    // A test holds a Space's load after its read until debug.endLoadGap or the quit, and this only caps the wait, so no check races it.
+    static let loadGapFlag = "--hush-load-gap="
+    static var loadGap: TimeInterval = 0
 
     private func write() {
         saveSoon = nil

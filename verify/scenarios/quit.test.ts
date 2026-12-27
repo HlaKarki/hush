@@ -10,7 +10,8 @@ import { center } from "../lib/sidebar";
 // Hush keeps history as a base and a log of changes: a quit leaves a log under the floor for the next launch and folds a larger one,
 // a kill inside a compaction keeps each page once, and a line that doesn't read costs only itself. A base that doesn't read moves
 // both files aside, a file Hush can't open stays as it is until an all time delete, a failed write lands with the next one, and a
-// history delete takes the .broken files too and leaves no line in the log.
+// history delete takes the .broken files too and leaves no line in the log. A Space's history loads while the window keeps answering,
+// and a quit or a delete of the Space during that load makes no profile.
 const fixtures = serveFixtures();
 
 async function expectCleanExit(hush: Hush, quit: () => unknown) {
@@ -396,6 +397,65 @@ test("a visit whose write failed lands with the next write that works", async ()
   expect(lines[0]).toBe("https://log.example/again");
   expect(lines).toContain(fixtures.url("/second"));
   hush.dropProfile();
+});
+
+const campusHistory = { "profile.json": base("https://base.example/"), "history.jsonl": record("https://log.example/", "Log") };
+// Longer than any test runs, so only debug.endLoadGap or the quit ends a held load.
+const loadGap = "--hush-load-gap=600";
+const campusHeld = (hush: Hush) => hush.log().includes(" history of Campus holds its load ");
+const campusReady = (hush: Hush) => hush.log().includes(" profile ready: Campus ");
+
+test("the window that shows answers while another Space's history loads, and that Space opens with it", async () => {
+  const dir = seeded("quit-load", { Campus: campusHistory });
+  const hush = await Hush.launch("quit-load", { cdp: false, dir, args: [loadGap] });
+  try {
+    await hush.key("2", "ctrl");
+    await hush.waitFor("the held load", () => campusHeld(hush));
+    await hush.open(fixtures.url("/second"));
+    const s = await hush.waitFor("a page opened during the load", s => s.page?.url === fixtures.url("/second") && s.page.title === "Second");
+    expect({ space: s.space, ready: campusReady(hush) }).toEqual({ space: "general", ready: false });
+    await hush.call("debug.endLoadGap");
+    await hush.waitFor("Campus", s => s.space === "campus");
+    const rows = ((await hush.call("debug.history", { space: "campus" })) as any).rows.map((r: any) => r.url);
+    expect(rows).toEqual(expect.arrayContaining(["https://base.example/", "https://log.example/"]));
+  } finally {
+    expectQuit(await hush.quit());
+    hush.dropProfile();
+  }
+});
+
+test("a quit while a Space's history loads leaves its folder as it was", async () => {
+  const dir = seeded("quit-midload", { Campus: campusHistory });
+  const folder = join(dir, "User Data", "Campus");
+  // The quit ends the held load, and the close gap keeps the run loop turning 2 s after that, so the load comes back inside the quit.
+  const hush = await Hush.launch("quit-midload", { cdp: false, dir, args: [loadGap, "--hush-close-gap", "2"] });
+  await hush.key("2", "ctrl");
+  await hush.waitFor("the held load", () => campusHeld(hush));
+  expectQuit(await hush.quit());
+  expect(campusReady(hush)).toBe(false);
+  expect(Object.fromEntries(readdirSync(folder).map(f => [f, readFileSync(join(folder, f), "utf8")]))).toEqual(campusHistory);
+  hush.dropProfile();
+});
+
+test("a Space deleted while its history loads leaves no folder", async () => {
+  const dir = seeded("quit-gone", { Campus: campusHistory });
+  const hush = await Hush.launch("quit-gone", { cdp: false, dir, args: [loadGap] });
+  try {
+    const s = await hush.state();
+    await hush.key("2", "ctrl");
+    await hush.waitFor("the held load", () => campusHeld(hush));
+    await hush.menu(...center(s.sidebar.spaces.find((b: any) => b.id === "campus").frame), "Delete Space…");
+    await hush.waitFor("the delete ask", s => s.ask?.title === "Delete Campus?" && s.ask.focused);
+    await hush.key("delete", "cmd");
+    await hush.waitFor("Campus gone", s => !s.spaces.some((one: any) => one.id === "campus"));
+    await hush.call("debug.endLoadGap");
+    await hush.waitFor("the load's end", () => hush.log().includes(" history of Campus: its Space's delete came during the load, so no profile was made"));
+    expect({ space: (await hush.state()).space, ready: campusReady(hush), folder: existsSync(join(dir, "User Data", "Campus")) })
+      .toEqual({ space: "general", ready: false, folder: false });
+  } finally {
+    expectQuit(await hush.quit());
+    hush.dropProfile();
+  }
 });
 
 afterAll(() => fixtures.stop());

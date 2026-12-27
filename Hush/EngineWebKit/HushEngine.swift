@@ -112,6 +112,7 @@ final class HushEngine: NSObject {
             }
             HushProfile.saveGap = seconds(HushProfile.saveGapFlag)
             HushProfile.compactGap = seconds(HushProfile.compactGapFlag)
+            HushProfile.loadGap = seconds(HushProfile.loadGapFlag)
         }
         storeSkip = StoreMove.skip(dataDir: config.dataDir, testing: config.testing, locked: config.locked, guarded: config.guarded,
                                    bookReadable: !book.broken)
@@ -121,7 +122,7 @@ final class HushEngine: NSObject {
         SuggestFetch.configure(testing: config.testing, args: config.extraArgs)
         let ignored = config.extraArgs.filter { !(config.testing && ($0.hasPrefix("--host-resolver-rules=") || $0.hasPrefix(keys) || $0.hasPrefix(StoreMove.realStore)
             || $0.hasPrefix(SuggestFetch.flag) || $0 == PageOcclusion.testSwitch || $0 == PiPHost.silentFlag || $0 == StoreWatch.testSwitch
-            || $0.hasPrefix(HushProfile.saveGapFlag) || $0.hasPrefix(HushProfile.compactGapFlag))) }
+            || $0.hasPrefix(HushProfile.saveGapFlag) || $0.hasPrefix(HushProfile.compactGapFlag) || $0.hasPrefix(HushProfile.loadGapFlag))) }
         if !ignored.isEmpty { Log.line("webkit: engine switches ignored: \(ignored.count)") }
         Log.line("engine \(version)")
         DispatchQueue.main.async { [weak self] in
@@ -175,6 +176,8 @@ final class HushEngine: NSObject {
         guard !quitting else { return }
         quitting = true
         Log.line("shutdown: closing \(pages.count) pages in \(browsers.count) browsers")
+        // A test's held load goes on from here, so it comes back inside the quit.
+        if HushProfile.loadGap > 0 { endLoadGap() }
         let kept = Array(profiles.values)
         for profile in kept { profile.flush() }
         let saving = Task { for profile in kept { await profile.keepSessionCookies() } }
@@ -264,11 +267,20 @@ final class HushEngine: NSObject {
             entry = book.add(name: name, folder: folder)
         }
         let dir = folderDir(entry.folder)
+        // A new profile has nothing to read, so it is made in this turn.
+        let history = folder == nil ? HistoryFiles.open(dir: dir, name: entry.name) : await openHistory(in: dir, name: entry.name)
+        let links = await VisitedLinks.seeded(with: history.pages, name: entry.name)
+        if let loaded = profiles[entry.folder] { return loaded }
+        // The user can delete the Space or quit while its history loads, and a profile made after that brings the folder back or opens a store mid-quit.
+        guard !quitting, book.entries.contains(where: { $0.folder == entry.folder }) else {
+            Log.line("history of \(entry.name): \(quitting ? "the quit" : "its Space's delete") came during the load, so no profile was made")
+            throw CancellationError()
+        }
         let old = StoreMove.opening(entry, in: dir, skip: storeSkip, testing: config.testing, args: config.extraArgs)
         let store = old.store ?? Self.store(in: dir.appending(path: "WebKit"))
         map?.apply(to: store)
-        let profile = HushProfile(store: store, folder: entry.folder, name: entry.name, dir: dir, downloads: config.downloads, partials: partials, testing: config.testing,
-                                  oldExtensions: old.extensions)
+        let profile = HushProfile(store: store, folder: entry.folder, name: entry.name, dir: dir, history: history, links: links,
+                                  downloads: config.downloads, partials: partials, testing: config.testing, oldExtensions: old.extensions)
         profile.onUserDownload = { [weak self] in self?.onDownload?($0) }
         profile.extensions.engine = self
         profile.onExtensionGrant = { [weak self, weak profile] ask, window, done in
@@ -280,6 +292,14 @@ final class HushEngine: NSObject {
         Log.line("profile ready: \(profile.name) in \(profile.folder) after \(Int(Date().timeIntervalSince(start) * 1000)) ms")
         return profile
     }
+
+    private func openHistory(in dir: URL, name: String) async -> HistoryFiles.Opened {
+        // The control socket starts after the first profile, so a test can act only in a later one's load.
+        let hold = profiles.isEmpty ? 0 : HushProfile.loadGap
+        return await Task.detached(priority: .userInitiated) { HistoryFiles.open(dir: dir, name: name, hold: hold) }.value
+    }
+
+    func endLoadGap() { HistoryFiles.endHold() }
 
     // An identified store lives under ~/Library/WebKit/<bundle id>, where any app can read it, so each store sits in its profile's folder in the box
     // through WebKit's private configuration.
@@ -305,7 +325,7 @@ final class HushEngine: NSObject {
         if let made = privateProfiles[profile.folder] { return made }
         let store = WKWebsiteDataStore.nonPersistent()
         map?.apply(to: store)
-        let made = HushProfile(store: store, folder: profile.folder, name: profile.name, dir: nil, downloads: config.downloads, partials: partials, testing: config.testing, sharing: profile.extensions)
+        let made = HushProfile(store: store, folder: profile.folder, name: profile.name, dir: nil, links: VisitedLinks.empty(), downloads: config.downloads, partials: partials, testing: config.testing, sharing: profile.extensions)
         made.onUserDownload = { [weak self] in self?.onDownload?($0) }
         made.extensions.engine = self
         privateProfiles[profile.folder] = made

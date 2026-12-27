@@ -432,6 +432,9 @@ extension AppController {
             case "debug.holdQuit":
                 engine.holdsQuit = true
                 result = [:]
+            case "debug.endLoadGap":
+                engine.endLoadGap()
+                result = [:]
             case "debug.holdSuspend":
                 guard let ms = request.args["ms"]?.number, ms >= 0 else { throw ControlFailure("bad_args", "ms must be a number of 0 or more") }
                 agents.suspendHold = ms / 1000

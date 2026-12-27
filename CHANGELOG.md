@@ -43,6 +43,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - A task no longer stays in the sidebar when the Claude session that asked for it left before its Space opened.
 - Claude no longer waits 2 seconds after each click and key in a frame inside a page, such as an embedded editor or form.
 - A step of Claude's that runs out of time or that you cancel stops there. It could go on clicking and typing in the page before. Time a page's dialog waits for an answer no longer counts against the step.
+- Claude hears when a mouse button it pressed is still down, so a drag that stops halfway gets let go.
 - Claude hears which argument it got wrong when it calls one of Hush's tools badly. Hush used to ignore the argument and carry on without it.
 - Claude's clicks land in a frame the page shrinks, zooms or turns, such as a scaled preview. They used to miss.
 - Claude hears when it clicked a disabled button, where before the click looked like it worked.

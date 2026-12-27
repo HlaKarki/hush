@@ -1057,7 +1057,7 @@ final class AgentHost {
         guard let push, !clients.isEmpty else { return }
         var event = event
         event["task"] = JSON(name)
-        let line = ControlCodec.line(["event": .object(event)])
+        guard let line = ControlCodec.line(["event": .object(event)]) else { return Log.line("FAIL agent: an event couldn't be written as JSON") }
         for client in clients { push(line, client) }
     }
 

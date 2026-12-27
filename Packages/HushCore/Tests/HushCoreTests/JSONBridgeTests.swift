@@ -19,6 +19,12 @@ import Testing
         #expect(try JSON(any: NSNumber(value: false), within: 0, upTo: 100) == .bool(false))
     }
 
+    @Test func aNumberJSONCannotHoldBecomesNull() throws {
+        #expect(try JSON(any: [Double.nan, Double.infinity, -Double.infinity, 1], within: 1, upTo: 100) == [nil, nil, nil, 1])
+        #expect(try JSON(any: Double.nan, within: 0, upTo: 100) == .null)
+        #expect(try JSON(any: ["a": Double.nan], within: 1, upTo: 100) == ["a": nil])
+    }
+
     @Test func anUnknownKindGoesToTheCallerOrItsDescription() throws {
         struct Odd: CustomStringConvertible { var description: String { "odd" } }
         #expect(try JSON(any: Odd(), within: 0, upTo: 100) == .string("odd"))

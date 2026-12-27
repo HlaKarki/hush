@@ -90,12 +90,15 @@ const store = Bun.serve({
 // One mapped host keeps every other host off WebKit's local proxy, so only an extension page's ask for that host reaches it.
 const launchArgs = ["--hush-url", fixtures.url("/hello"), "--hush-store", `http://127.0.0.1:${store.port}/store/`,
   "--host-resolver-rules=MAP ext-map.test 127.0.0.1"];
+// A shell takes a variable with this name as its ulimit, so the marker shows up if Hush hands its own environment to one.
+const shellMarker = join(runDir, "ulimit-ran");
+const launchEnv = { CFFIXED_USER_HOME: home, "BASH_FUNC_ulimit%%": `() { : > '${shellMarker}'; }` };
 
 beforeAll(async () => {
   // Every run on one run folder shares this home, so an earlier build's extension data there can't pass for this run's.
   rmSync(join(home, "Library/WebKit"), { recursive: true, force: true });
   mkdirSync(hosts, { recursive: true });
-  hush = await Hush.launch("extensions", { args: launchArgs, env: { CFFIXED_USER_HOME: home } });
+  hush = await Hush.launch("extensions", { args: launchArgs, env: launchEnv });
   await hush.waitFor("the start page", s => s.page?.title === "Hello" && !s.page.loading);
 });
 
@@ -917,7 +920,7 @@ const relaunch = async (meanwhile?: () => void) => {
   const quit = await hush.quit();
   expectQuit(quit);
   meanwhile?.();
-  hush = await Hush.launch("extensions", { args: launchArgs, env: { CFFIXED_USER_HOME: home }, dir: hush.dir });
+  hush = await Hush.launch("extensions", { args: launchArgs, env: launchEnv, dir: hush.dir });
 };
 // A Remove ask shows on the shown tab only, so the list page the session brought back comes to the front.
 const listInFront = async () => {
@@ -929,8 +932,12 @@ const listInFront = async () => {
 };
 const keptFile = (id: string) => join(hush.dir, "extension-files", id);
 
-test("a .crx installs under the id of its key with its icon in the row, and the same version again changes nothing", async () => {
+test("a .crx installs under the id of its key with its icon in the row, runs no shell function from Hush's environment, and the same version again changes nothing", async () => {
   mkdirSync(work, { recursive: true });
+  // A macOS whose shell stops importing functions would pass the marker check for nothing, so this proves the trick still works.
+  Bun.spawnSync(["/bin/sh", "-c", "ulimit -f 1"], { env: launchEnv });
+  expect(existsSync(shellMarker)).toBe(true);
+  rmSync(shellMarker);
   const crx = file("v1.crx", crx3(readFileSync(zipFolder(folder, work, "v1")), key));
   expect(await install(crx)).toEqual({ ok: true, id: key.id, name: "Hush Verify", version: "1.0", outcome: "installed" });
   id = key.id;
@@ -944,6 +951,7 @@ test("a .crx installs under the id of its key with its icon in the row, and the 
   expect(opened.extensions.popup.url).toBe(`chrome-extension://${id}/popup.html`);
   await hush.key("escape");
   await hush.waitFor("the popup gone", s => s.extensions.popup === null);
+  expect(existsSync(shellMarker)).toBe(false);
 
   const made = statSync(held).ino;
   expect(await install(crx)).toEqual({ ok: true, id, name: "Hush Verify", version: "1.0", outcome: "same" });
@@ -1680,7 +1688,7 @@ test("a launch a day after the last check takes a new version with no toast, and
   expectQuit(quit);
   const saved = { ...updateState(), checked: Date.now() / 1000 - 2 * 86400, failures: 0 };
   writeFileSync(join(hush.dir, "extension-updates.json"), JSON.stringify(saved));
-  hush = await Hush.launch("extensions", { args: launchArgs, env: { CFFIXED_USER_HOME: home }, dir: hush.dir });
+  hush = await Hush.launch("extensions", { args: launchArgs, env: launchEnv, dir: hush.dir });
   await hush.waitFor("the extensions back", s => actionOf(s, upd));
   // Only the Space that opened takes the version, and the others still hold the old one on disk.
   await until("the launch's update", () => versionsOf(upd).join() === "1.2,1.2,1.2,1.3").catch(() => {});
@@ -2131,7 +2139,7 @@ test("deleting a Space clears its extension data at once, its folder goes at the
 
   const quit = await hush.quit();
   expectQuit(quit);
-  hush = await Hush.launch("extensions", { dir: hush.dir, args: launchArgs, env: { CFFIXED_USER_HOME: home } });
+  hush = await Hush.launch("extensions", { dir: hush.dir, args: launchArgs, env: launchEnv });
   await hush.waitFor("the relaunch", s => s.page && !s.page.loading);
   expect(hush.log()).toContain("a deleted profile's files left the disk at launch");
   expect(existsSync(gone)).toBe(false);

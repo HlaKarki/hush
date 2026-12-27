@@ -61,7 +61,7 @@ struct CallerReader {
         let identifier = SecTaskCreateWithAuditToken(nil, token).flatMap { SecTaskCopySigningIdentifier($0, nil) as String? }
         if let signer = ScriptHost.signers.first(where: { $0.identifier == identifier && Self.passes($0, token) }) {
             guard let launch else { return .host(.inline, signer: signer) }
-            return .host(ScriptHost.script(arguments: launch.arguments, folder: Self.folder(of: pid) ?? "/", agent: agent, resolve: Self.realFile), signer: signer)
+            return .host(ScriptHost.script(arguments: launch.arguments, agent: agent, resolve: Self.realFile), signer: signer)
         }
         // macOS has no path for a program whose file is gone, like an app that updated itself, so the path it launched with stands in.
         let path = Self.path(of: pid) ?? launch?.path ?? ""
@@ -171,13 +171,6 @@ struct CallerReader {
     private static func path(of pid: Int32) -> String? {
         var bytes = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         return proc_pidpath(pid, &bytes, UInt32(bytes.count)) > 0 ? String(cString: bytes) : nil
-    }
-
-    private static func folder(of pid: Int32) -> String? {
-        var info = proc_vnodepathinfo()
-        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
-        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
-        return withUnsafeBytes(of: info.pvi_cdir.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
 
     private static func launch(of pid: Int32) -> ScriptHost.Launch? {

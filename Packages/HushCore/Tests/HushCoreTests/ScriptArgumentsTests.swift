@@ -5,7 +5,7 @@ import HushCore
 @Suite struct ScriptArgumentsTests {
     // Every path but /work/gone.js is a file here, so a line reads as unnamed for its shape alone.
     private func read(_ line: String) -> Script {
-        ScriptHost.script(arguments: line.split(separator: " ").map(String.init), folder: "/work", agent: "/hush/agent.ts") { path in
+        ScriptHost.script(arguments: line.split(separator: " ").map(String.init), agent: "/hush/agent.ts") { path in
             let path = URL(fileURLWithPath: path).standardizedFileURL.path
             return path == "/link.ts" ? "/hush/agent.ts" : path == "/work/gone.js" ? nil : path
         }
@@ -15,10 +15,10 @@ import HushCore
         ("bun /hush/agent.ts", Script.agent),
         ("bun /hush/agent.ts --flag value", .agent),
         ("bun /link.ts", .agent),
-        ("bun ./x.ts /hush/agent.ts", .file("/work/x.ts")),
+        ("bun /abs/x.ts /hush/agent.ts", .file("/abs/x.ts")),
         ("node /abs/x.js ./other.js", .file("/abs/x.js")),
-        ("deno ./x.ts", .file("/work/x.ts")),
-        ("python3 ./x.py", .file("/work/x.py")),
+        ("deno /abs/x.ts", .file("/abs/x.ts")),
+        ("python3 /abs/x.py", .file("/abs/x.py")),
         ("sh /abs/x.sh", .file("/abs/x.sh")),
         ("sh /abs/x.sh -c", .file("/abs/x.sh")),
     ])
@@ -29,7 +29,8 @@ import HushCore
     @Test(arguments: [
         "bun --seed ./evil.js /hush/agent.ts", "bun -r ./evil.js /hush/agent.ts", "bun --preload=./evil.js /hush/agent.ts",
         "bun test /hush/agent.ts ./evil.test.js", "bun -u /hush/agent.ts ./evil.js", "bun run /hush/agent.ts", "bun -- /hush/agent.ts",
-        "bun ./gone.js /hush/agent.ts", "bun x.ts", "bun src/x.ts", "bun -", "bun",
+        "bun /work/gone.js /hush/agent.ts", "bun ./x.ts", "bun ../hush/agent.ts", "bun x.ts", "bun src/x.ts", "bun -", "bun",
+        "node ./x.js /hush/agent.ts", "deno ./x.ts", "python3 ./x.py", "sh ./x.sh",
         "node --snapshot-blob s.blob /hush/agent.ts", "node --build-snapshot-config snap.json /hush/agent.ts", "node --test ./a.js ./b.js",
         "node inspect /hush/agent.ts", "deno run -A /hush/agent.ts", "deno https://x.dev/a.ts",
         "perl -Ve CODE x.pl", "perl -lne CODE x.pl", "perl -w ./x.pl", "ruby -0777ne CODE x.rb", "uv run python x.py", "uv run ./x.py",

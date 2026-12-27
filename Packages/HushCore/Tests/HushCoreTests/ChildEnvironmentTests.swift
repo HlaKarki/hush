@@ -27,6 +27,8 @@ import HushCore
         await #expect(processExitsWith: .success) {
             let before = ChildEnvironment.own()
             for name in Self.names + ["CFFIXED_USER_HOME", "BUN_OPTIONS", "BASH_FUNC_ulimit%%", "HUSH_SOCKET"] { setenv(name, "/planted", 1) }
+            setenv("DIRHELPER_USER_DIR_SUFFIX", "revprobe", 1)
+            ChildEnvironment.dropMovedTemp()
             let own = ChildEnvironment.own()
             #expect(own == before)
             #expect(own.keys.sorted() == Self.names)

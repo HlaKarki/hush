@@ -28,6 +28,11 @@ chmodSync(fake, 0o755);
 // Bun runs the file BUN_OPTIONS names before its script, so the marker shows up if Hush hands its own environment to a run.
 const preload = join(runDir, "preload.js"), preloadMarker = join(runDir, "preload-ran");
 const planted = { BUN_OPTIONS: `--preload ${preload}` };
+// This name moves every temp folder macOS answers with into a folder of its value.
+const moved = { DIRHELPER_USER_DIR_SUFFIX: "revprobe" };
+const temp = Bun.spawnSync(["getconf", "DARWIN_USER_TEMP_DIR"]).stdout.toString().trim();
+// macOS makes a missing one and locks it against removal, so the plain ones made here come first and go at the end.
+const movedFolders = ["0", "C", "T"].map(kind => mkdirSync(join(temp, "..", kind, moved.DIRHELPER_USER_DIR_SUFFIX), { recursive: true })).filter(made => made !== undefined);
 let hush: Hush;
 
 beforeAll(async () => {
@@ -36,7 +41,7 @@ beforeAll(async () => {
   Bun.spawnSync([process.execPath, "-e", "0"], { env: planted });
   expect(existsSync(preloadMarker)).toBe(true);
   rmSync(preloadMarker);
-  hush = await Hush.launch("ask", { cdp: false, env: planted, args: ["--hush-claude", fake, "--hush-url", fixtures.url("/hello"), "--host-resolver-rules=MAP wrap.test 127.0.0.1, MAP pay.test 127.0.0.1"] });
+  hush = await Hush.launch("ask", { cdp: false, env: { ...planted, ...moved }, args: ["--hush-claude", fake, "--hush-url", fixtures.url("/hello"), "--host-resolver-rules=MAP wrap.test 127.0.0.1, MAP pay.test 127.0.0.1"] });
   await hush.waitFor("the start tab", s => s.page?.title === "Hello");
   writeFileSync(join(hush.dir, "claude-settings.json"), JSON.stringify({ model: "claude-test-model" }));
 });
@@ -44,6 +49,7 @@ beforeAll(async () => {
 afterAll(async () => {
   fixtures.stop();
   const quit = await hush.quit();
+  for (const folder of movedFolders) rmSync(folder, { recursive: true });
   expectQuit(quit);
   hush.dropProfile();
 });
@@ -194,7 +200,7 @@ test("Cmd+E opens a panel beside the page whose field asks Claude about the show
     .map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)] as const));
   expect([...given.keys()].filter(name => !["PWD", "SHLVL", "_"].includes(name)).sort()).toEqual(["HOME", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER"]);
   const [user, , , , , , , , home, shell] = Bun.spawnSync(["id", "-P"]).stdout.toString().trim().split(":");
-  expect(["USER", "LOGNAME", "HOME", "SHELL", "PATH"].map(name => given.get(name))).toEqual([user, user, home, shell, "/usr/bin:/bin:/usr/sbin:/sbin"]);
+  expect(["USER", "LOGNAME", "HOME", "SHELL", "TMPDIR", "PATH"].map(name => given.get(name))).toEqual([user, user, home, shell, temp, "/usr/bin:/bin:/usr/sbin:/sbin"]);
   const after = (flag: string) => argv[argv.indexOf(flag) + 1];
   expect(argv.slice(0, 4)).toEqual(["-p", "--output-format", "stream-json", "--verbose"]);
   for (const flag of ["--restricted", "--disable-slash-commands", "--strict-mcp-config", "--include-partial-messages"]) {

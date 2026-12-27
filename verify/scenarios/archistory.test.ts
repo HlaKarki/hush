@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
@@ -12,7 +12,8 @@ import { Mcp } from "../lib/mcp";
 // that history, and a launch with no sites.json reads each Space's history again when its profile loads. A quit during
 // a copy waits for the batch in flight, so the mark never passes the stored visits or falls behind them, and a quit
 // while the icons copy keeps the history copy from starting and loads no profile for an icon. The icons stage says how many
-// icons it wrote, and where a quit stopped it. A kill during a copy leaves the mark on visits already on disk.
+// icons it wrote, and where a quit stopped it. A kill during a copy leaves the mark on visits already on disk,
+// and a batch the disk refuses stops the copy with the mark where it was.
 const fixtures = serveFixtures();
 const hello = fixtures.url("/hello");
 const args = ["--hush-url", hello];
@@ -341,6 +342,28 @@ test("a quit while the icons copy keeps the history copy from starting and loads
   expect(historyLines().at(-1)).toBe(`arc history: ${late} visits into 1 Spaces`);
   expect(await stored()).toBe(late);
   expect(marks().general).toEqual({ Default: mark + late });
+});
+
+test("a batch the disk refuses stops the copy and moves no mark", async () => {
+  await fresh();
+  writeSidebar();
+  writeHistory();
+  const general = JSON.parse(readFileSync(join(hush.dir, "spaces.json"), "utf8")).spaces.find((s: any) => s.id === "general").profile;
+  const folder = join(hush.dir, "User Data", general), log = join(folder, "history.jsonl");
+  // The starter site searches write a new base and drop the log, so the log is locked only after that.
+  await hush.waitFor("the first base", () => existsSync(join(folder, "profile.json")));
+  await hush.waitFor("the first compaction", () => hush.log().includes(" history of General compacted: "));
+  if (!existsSync(log)) writeFileSync(log, "");
+  chmodSync(log, 0o444);
+  await runImport();
+  await hush.key("return");
+  await hush.waitFor("the copy stopped", () => hush.log().includes(" arc history: General's profile didn't store a batch, so the copy stopped after 0 visits"));
+  expect(marks().general).toBeNull();
+  chmodSync(log, 0o644);
+  const failed = hush.log().split("\n").filter(line => line.includes(" FAIL history log write failed for General: ")).length;
+  expect(failed).toBeGreaterThan(0);
+  expectQuit(await hush.quit(), { failLines: Array(failed).fill(expect.stringMatching(/^FAIL history log write failed for General: /)) });
+  expect(readFileSync(log, "utf8")).toContain(typed[1]);
 });
 
 test("a kill during a copy leaves the mark on visits already on disk, and the next import copies the rest", async () => {

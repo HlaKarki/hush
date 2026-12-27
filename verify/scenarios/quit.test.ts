@@ -1,14 +1,16 @@
 import { afterAll, expect, test } from "bun:test";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Hush, expectQuit, macprobe } from "../lib/hush";
+import { Hush, expectQuit, macprobe, runDir } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
+import { center } from "../lib/sidebar";
 
 // S2 quit: every way out ends in exit 0 within 5 s, with no crash report and no stall. Cmd+Q asks first, so the key quits on a second press within 4 s.
 // A quit right after a visit keeps the visit for the next launch, and so does a title a page sets while it closes.
 // Hush keeps history as a base and a log of changes: a quit leaves a log under the floor for the next launch and folds a larger one,
-// a kill inside a compaction keeps each page once, a torn last line costs only itself, and a bad line before it or a base that
-// doesn't read moves both files aside and starts empty.
+// a kill inside a compaction keeps each page once, and a line that doesn't read costs only itself. A base that doesn't read moves
+// both files aside, a file Hush can't open stays as it is until an all time delete, a failed write lands with the next one, and a
+// history delete takes the .broken files too and leaves no line in the log.
 const fixtures = serveFixtures();
 
 async function expectCleanExit(hush: Hush, quit: () => unknown) {
@@ -203,7 +205,24 @@ test("a quit leaves a log under the floor for the next launch to read, and folds
   next.dropProfile();
 });
 
-test("a torn last line costs only that line, and a bad line before it or a base that doesn't read moves the files aside and starts empty", async () => {
+const record = (url: string, title: string) => JSON.stringify({ page: { url, title, visits: 1, typed: 0, last: 785000000 } }) + "\n";
+
+// General and Campus on profile folders the test writes itself, so a check starts from exact files and needs no launch to make them.
+function seeded(name: string, files: { Default?: Record<string, string>; Campus?: Record<string, string> }) {
+  const dir = join(runDir, `${name}-${Math.random().toString(36).slice(2, 6)}`);
+  mkdirSync(dir, { recursive: true });
+  const spaces = [{ id: "general", name: "General", sites: [], profile: "Default" }, { id: "campus", name: "Campus", sites: [], profile: "Campus" }];
+  writeFileSync(join(dir, "spaces.json"), JSON.stringify({ version: 2, spaces }));
+  for (const [folder, held] of Object.entries(files)) {
+    mkdirSync(join(dir, "User Data", folder), { recursive: true });
+    for (const [file, text] of Object.entries(held)) writeFileSync(join(dir, "User Data", folder, file), text);
+  }
+  return dir;
+}
+
+const base = (...urls: string[]) => JSON.stringify({ history: urls.map(url => ({ url, title: "Base", visits: 1, typed: 0, last: 785000000 })), searches: [], zooms: {} });
+
+test("a torn last line and a bad line before it each cost only that line", async () => {
   const hush = await Hush.launch("quit-torn", { cdp: false });
   await hush.open(fixtures.url("/second"));
   await hush.waitFor("the visit", s => s.page?.url === fixtures.url("/second") && s.page.title === "Second");
@@ -222,26 +241,161 @@ test("a torn last line costs only that line, and a bad line before it or a base 
   expect(next.log()).toContain("history of General: dropped a torn last line of history.jsonl");
   expect(existsSync(join(dir, "history.broken.jsonl"))).toBe(false);
   expectQuit(await next.quit());
-  writeFileSync(log, `${kept}\nnot a record\n${kept}\n`);
+  const bad = `${kept}\nnot a record\n${record("https://torn.example/after", "After")}`;
+  writeFileSync(log, bad);
   next = await Hush.launch("quit-torn", { cdp: false, dir: hush.dir });
-  urls = (await rowsOf(next)).map(r => r[0]);
-  expect(urls).not.toContain("https://torn.example/kept");
-  expect(urls).not.toContain(fixtures.url("/second"));
-  expect(next.log()).toContain("history of General: line 2 of history.jsonl doesn't read, so it and profile.json moved aside as .broken files and the history starts empty");
-  expect(readFileSync(join(dir, "history.broken.jsonl"), "utf8")).toContain("not a record");
-  expect(JSON.parse(readFileSync(join(dir, "profile.broken.json"), "utf8")).history.map((p: any) => p.url)).toContain(fixtures.url("/second"));
+  const sides = ["https://torn.example/kept", "https://torn.example/after", fixtures.url("/second")];
+  expect((await rowsOf(next)).map(r => r[0])).toEqual(expect.arrayContaining(sides));
+  expect(next.log()).toContain("history of General: lines of history.jsonl that don't read: 1 skipped, 2 kept, and a copy of the file is at history.broken.jsonl");
   expect((((await next.call("debug.siteSearch", {})) as any).sites as any[])).toEqual(sites);
   expectQuit(await next.quit());
-  // A base that doesn't read moves aside, so the next save can't write over it.
-  writeFileSync(join(dir, "profile.json"), "{\"history\": [");
-  next = await Hush.launch("quit-torn", { cdp: false, dir: hush.dir });
-  try {
-    expect(next.log()).toContain("history of General: profile.json doesn't read, so it and history.jsonl moved aside as .broken files and the history starts empty");
-    expect(readFileSync(join(dir, "profile.broken.json"), "utf8")).toBe("{\"history\": [");
-  } finally {
-    expectQuit(await next.quit());
-    next.dropProfile();
+  expect(readFileSync(join(dir, "history.broken.jsonl"), "utf8")).toBe(bad);
+  // The rows went into a new base, so the bad line can't be read a second time.
+  expect(existsSync(log)).toBe(false);
+  expect(JSON.parse(readFileSync(join(dir, "profile.json"), "utf8")).history.map((p: any) => p.url)).toEqual(expect.arrayContaining(sides));
+  hush.dropProfile();
+});
+
+// Deletes history and cached files from the dialog and answers the toast that follows.
+async function deleted(hush: Hush, range: string): Promise<string> {
+  const asks = (s: any, range: string) => s.ask?.title === "Delete Browsing Data" && s.ask.data.range === range && s.ask.data.history && s.ask.data.ready;
+  await hush.key("delete", "cmd", "shift");
+  const s = await hush.waitFor("the delete dialog", s => asks(s, "Last Hour"));
+  if (range !== "Last Hour") {
+    await hush.menu(...center(s.ask.data.rangeFrame), range);
+    await hush.waitFor(range, s => asks(s, range));
   }
+  await hush.key("delete", "cmd");
+  return (await hush.waitFor("the delete's toast", s => s.ask === null && s.toast.shown && s.toast.text.includes("elete"))).toast.text;
+}
+
+test("a base that doesn't read moves aside with its log and leaves an earlier .broken file alone, and a history delete removes them all", async () => {
+  const dir = seeded("quit-aside", { Default: { "profile.json": "{\"history\": [", "history.jsonl": record("https://log.example/", "Log"), "history.broken.jsonl": "an earlier one" } });
+  const folder = join(dir, "User Data", "Default");
+  const asides = () => Object.fromEntries(readdirSync(folder).filter(f => f.includes(".broken")).sort().map(f => [f, readFileSync(join(folder, f), "utf8")]));
+  const hush = await Hush.launch("quit-aside", { cdp: false, dir });
+  try {
+    expect(hush.log()).toContain("history of General: profile.json doesn't read, so it and history.jsonl moved aside as .broken files and the history starts empty");
+    expect(asides()).toEqual({ "history.broken.jsonl": "an earlier one", "history.broken.2.jsonl": record("https://log.example/", "Log"), "profile.broken.2.json": "{\"history\": [" });
+    await hush.open(fixtures.url("/second"));
+    await hush.waitFor("the visit", s => s.page?.url === fixtures.url("/second") && s.page.title === "Second");
+    expect(await deleted(hush, "Last Hour")).toBe("Deleted the last hour of history and cached files");
+    expect(asides()).toEqual({});
+  } finally {
+    expectQuit(await hush.quit());
+  }
+  // The delete went into a new base and left no line of its own, so a damaged line can't bring the page back.
+  expect(existsSync(join(folder, "history.jsonl"))).toBe(false);
+  expect(JSON.parse(readFileSync(join(folder, "profile.json"), "utf8")).history).toEqual([]);
+  hush.dropProfile();
+});
+
+test("a history file Hush can't open stays as it is, and that launch writes no history", async () => {
+  const dir = seeded("quit-unreadable", { Default: { "profile.json": base("https://base.example/"), "history.jsonl": record("https://log.example/", "Log") } });
+  const files = ["profile.json", "history.jsonl"].map(f => join(dir, "User Data", "Default", f));
+  const read = () => files.map(f => readFileSync(f, "utf8"));
+  const before = read();
+  chmodSync(files[0]!, 0);
+  // A relaunch on the same folder adds to the same log, so the second quit reads these lines too.
+  const failLines = [expect.stringMatching(/^FAIL history of General: profile\.json can't be opened or moved \(.+\), so it stays and this launch saves no history$/),
+    "FAIL history of General: this launch couldn't read the history on disk, so the delete left it there"];
+  const hush = await Hush.launch("quit-unreadable", { cdp: false, dir });
+  try {
+    await hush.open(fixtures.url("/second"));
+    await hush.waitFor("the visit", s => s.page?.url === fixtures.url("/second") && s.page.title === "Second");
+    const urls = (await rowsOf(hush)).map(r => r[0]);
+    expect(urls).toEqual(expect.arrayContaining(["https://log.example/", fixtures.url("/second")]));
+    expect(await deleted(hush, "Last Hour")).toBe("Couldn't delete the saved history");
+  } finally {
+    // The quit could write from here on, so files that still match show it kept its hands off.
+    chmodSync(files[0]!, 0o644);
+    expectQuit(await hush.quit(), { failLines });
+  }
+  expect(read()).toEqual(before);
+  const again = await Hush.launch("quit-unreadable", { cdp: false, dir });
+  try {
+    const urls = (await rowsOf(again)).map(r => r[0]);
+    expect(urls).toEqual(expect.arrayContaining(["https://base.example/", "https://log.example/"]));
+    expect(urls).not.toContain(fixtures.url("/second"));
+  } finally {
+    expectQuit(await again.quit(), { failLines });
+    again.dropProfile();
+  }
+});
+
+test("an all time delete takes a history file Hush can't open, and that launch keeps the site searches and saves history again", async () => {
+  const torn = { name: "Torn", keyword: "torn" };
+  const saved = JSON.stringify({ ...JSON.parse(base("https://base.example/")), searches: [["Torn", "torn", "https://torn.example/?q=%s"]] });
+  const dir = seeded("quit-delete", { Default: { "profile.json": saved, "history.jsonl": record("https://log.example/", "Log") } });
+  chmodSync(join(dir, "User Data", "Default", "history.jsonl"), 0);
+  const failLines = [expect.stringMatching(/^FAIL history of General: history\.jsonl can't be opened \(.+\), so it stays and this launch saves no history$/)];
+  const hush = await Hush.launch("quit-delete", { cdp: false, dir });
+  try {
+    expect((await rowsOf(hush)).map(r => r[0])).toContain("https://base.example/");
+    expect(await deleted(hush, "All Time")).toBe("Deleted all history and cached files");
+    await hush.open(fixtures.url("/second"));
+    await hush.waitFor("the visit", s => s.page?.url === fixtures.url("/second") && s.page.title === "Second");
+  } finally {
+    expectQuit(await hush.quit(), { failLines });
+  }
+  const again = await Hush.launch("quit-delete", { cdp: false, dir });
+  try {
+    expect((await rowsOf(again)).map(r => r[0])).toEqual([fixtures.url("/second")]);
+    expect(((await again.call("debug.siteSearch", {})) as any).sites).toContainEqual(torn);
+  } finally {
+    expectQuit(await again.quit(), { failLines });
+    again.dropProfile();
+  }
+});
+
+test("an all time delete says so when its write fails", async () => {
+  const dir = seeded("quit-refused", { Default: { "profile.json": base("https://base.example/") } });
+  const folder = join(dir, "User Data", "Default");
+  // The first launch adds the starter site searches, which writes the base, so the only write left for the next one is the delete's.
+  const first = await Hush.launch("quit-refused", { cdp: false, dir });
+  expectQuit(await first.quit());
+  writeFileSync(join(folder, "history.jsonl"), record("https://log.example/", "Log"));
+  const hush = await Hush.launch("quit-refused", { cdp: false, dir });
+  let toast, kept, quit;
+  try {
+    expect((await rowsOf(hush)).map(r => r[0])).toEqual(["https://base.example/", "https://log.example/"]);
+    // The log still takes a line in a folder that refuses writes, and only the new base fails, so the old base keeps its pages.
+    chmodSync(folder, 0o555);
+    toast = await deleted(hush, "All Time");
+    kept = JSON.parse(readFileSync(join(folder, "profile.json"), "utf8")).history.map((p: any) => p.url);
+  } finally {
+    chmodSync(folder, 0o755);
+    quit = await hush.quit();
+  }
+  expect(toast).toBe("Couldn't delete the saved history");
+  expect(kept).toEqual(["https://base.example/"]);
+  expectQuit(quit, { failLines: [expect.stringMatching(/^FAIL history base write failed for General: /)] });
+  hush.dropProfile();
+});
+
+test("a visit whose write failed lands with the next write that works", async () => {
+  const dir = seeded("quit-owed", { Default: { "profile.json": base("https://base.example/"), "history.jsonl": record("https://log.example/", "Log") } });
+  const log = join(dir, "User Data", "Default", "history.jsonl");
+  const failed = () => hush.log().split("\n").filter(line => line.includes(" FAIL history log write failed for General: ")).length;
+  // The first launch adds the starter site searches, which folds the log, so the failed write waits for the one after it.
+  const first = await Hush.launch("quit-owed", { cdp: false, dir });
+  expectQuit(await first.quit());
+  writeFileSync(log, record("https://log.example/again", "Log"));
+  chmodSync(log, 0o444);
+  const hush = await Hush.launch("quit-owed", { cdp: false, dir });
+  try {
+    await hush.open(fixtures.url("/second"));
+    await hush.waitFor("the failed write", () => failed() > 0);
+    expect(readFileSync(log, "utf8")).toBe(record("https://log.example/again", "Log"));
+    chmodSync(log, 0o644);
+  } finally {
+    const quit = await hush.quit();
+    expectQuit(quit, { failLines: Array(failed()).fill(expect.stringMatching(/^FAIL history log write failed for General: /)) });
+  }
+  const lines = readFileSync(log, "utf8").trimEnd().split("\n").map(line => JSON.parse(line).page.url);
+  expect(lines[0]).toBe("https://log.example/again");
+  expect(lines).toContain(fixtures.url("/second"));
+  hush.dropProfile();
 });
 
 afterAll(() => fixtures.stop());

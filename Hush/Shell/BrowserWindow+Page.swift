@@ -345,7 +345,10 @@ extension BrowserWindow {
             toast?.show("Couldn't open \(space.name)'s profile", .problem)
             return
         }
-        await profile.deleteData(pick)
+        guard await profile.deleteData(pick) else {
+            toast?.show("Couldn't delete the saved history", .problem)
+            return
+        }
         toast?.show(said, .removed)
     }
 

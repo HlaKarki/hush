@@ -66,7 +66,7 @@ final class HushProfile: NSObject {
     private var pending = HistoryPending()
     // The base holds the whole history once the queued writes land and the log is empty, so a quit's compaction can skip.
     private var compacted = true
-    // Searches and zooms live only in the base, so a change to either compacts.
+    // Searches and zooms live only in the base, and a damaged delete line would bring its pages back, so a delete or a change to either compacts.
     private var compactDue = false
     // Each visit and title looks its page up, and a scan of 20,000 pages held the main thread 3 to 7 ms, so the pages keep an index once one is asked for.
     private var rows: [String: Int]?
@@ -96,12 +96,6 @@ final class HushProfile: NSObject {
     // The command bar ranks a copy of the pages on each key, so the profile keeps them in the rank's own type and the copy costs nothing.
     typealias Page = VisitedPage
 
-    private struct Saved: Codable {
-        var history: [Page]
-        var searches: [[String]]
-        var zooms: [String: Double]?
-    }
-
     // A private profile has no folder of its own, so it keeps its history in memory only.
     init(store: WKWebsiteDataStore, folder: String, name: String, dir: URL?, downloads: URL, partials: URL, testing: Bool, oldExtensions: UUID? = nil, sharing: ProfileExtensions? = nil) {
         self.store = store
@@ -118,10 +112,14 @@ final class HushProfile: NSObject {
         guard let dir else { return }
         notes = SiteNoteStore(profile: self)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let files = HistoryFiles(dir: dir, name: name)
-        self.files = files
         let began = CACurrentMediaTime()
-        load(files)
+        let opened = HistoryFiles.open(dir: dir, name: name)
+        files = opened.files
+        history = opened.pages
+        searches = opened.searches
+        zooms = opened.zooms
+        compacted = opened.compacted
+        if opened.rewrite { compactSoon() }
         seedLinks()
         // The bench reads the hold from this line, so keep its words.
         Log.line("history of \(name): longest hold \(String(format: "%.1f", (CACurrentMediaTime() - began) * 1000)) ms, \(history.count) pages")
@@ -129,44 +127,6 @@ final class HushProfile: NSObject {
 
     // An idle connection stays up 30 s on its own, so it closes with the profile. A page holds its profile, so no fetch can still need it.
     deinit { madeIconSession?.finishTasksAndInvalidate() }
-
-    // A torn last line is the one append a kill cut short, so only it goes. Anything else that doesn't read means the files
-    // can't be trusted, so both move aside the way zaps.json does and the history starts empty, so no save writes over them.
-    private func load(_ files: HistoryFiles) {
-        if FileManager.default.fileExists(atPath: files.base.path) {
-            guard let data = try? Data(contentsOf: files.base), let saved = try? JSONDecoder().decode(Saved.self, from: data) else {
-                files.moveAside()
-                return Log.line("history of \(name): profile.json doesn't read, so it and history.jsonl moved aside as .broken files and the history starts empty")
-            }
-            history = saved.history
-            searches = saved.searches.compactMap { $0.count == 3 ? SearchSite(name: $0[0], keyword: $0[1], template: $0[2]) : nil }
-            zooms = saved.zooms ?? [:]
-            files.baseBytes = data.count
-        }
-        let replay = Date()
-        guard let data = try? Data(contentsOf: files.log) else { return }
-        let read = HistoryLog.read(data)
-        if let line = read.badLine {
-            history = []
-            files.moveAside()
-            // The base did read, so its searches and zooms go into a new base.
-            compactDue = true
-            save()
-            return Log.line("history of \(name): line \(line) of history.jsonl doesn't read, so it and profile.json moved aside as .broken files and the history starts empty")
-        }
-        if read.torn {
-            files.cut(to: read.keep)
-            Log.line("history of \(name): dropped a torn last line of history.jsonl")
-        } else if read.unterminated {
-            files.endLine(at: read.keep)
-        } else {
-            files.logBytes = read.keep
-        }
-        HistoryLog.apply(read.changes, to: &history)
-        compacted = read.changes.isEmpty
-        let ms = String(format: "%.1f", Date().timeIntervalSince(replay) * 1000)
-        Log.line("history of \(name): replayed \(read.changes.count) changes from a \(data.count / 1024) KB log in \(ms) ms")
-    }
 
     // Sites and extensions take a WebKit view with no Safari token for an app's own web view, so every page names the Mac's Safari.
     static let agentName: String = {
@@ -214,19 +174,25 @@ final class HushProfile: NSObject {
     func isOffRecord(_ page: HushPage) -> Bool { offRecord.contains(page.sessionID) }
 
     // History saves 0.3 s after a change and writes off the main thread, so a quit puts what is still waiting in the log and waits for every write.
-    // The next launch replays the log, so a quit folds it into the base only past HistoryLog.quitFloor, or once a search or zoom changed.
+    // The next launch replays the log, so a quit folds it into the base only past HistoryLog.quitFloor, or after a delete or a changed search or zoom.
     func flush() {
         saveSoon?.cancel()
         saveSoon = nil
-        if let files, !compacted || compactDue || !pending.isEmpty { compact(files, hold: Self.compactGap, weighed: !compactDue) }
+        if let files {
+            if !compacted || compactDue || !pending.isEmpty {
+                compact(files, hold: Self.compactGap, weighed: !compactDue)
+            } else {
+                Self.writes.async { _ = files.append(Data()) }
+            }
+        }
         Self.writes.sync {}
     }
 
-    // A kill loses visits still in memory and an import moves its mark after this answers, so it answers once the batch's write lands.
-    func historyStored() async -> Bool {
+    // A kill loses visits still in memory and an import moves its mark after this answers, so it answers once the batch's write lands or fails.
+    func historyStored(folded: Bool = false) async -> Bool {
         writeNow()
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in Self.writes.async { done.resume() } }
-        return true
+        guard let files else { return isPrivate }
+        return await withCheckedContinuation { done in Self.writes.async { done.resume(returning: !files.owes && (!folded || files.folded)) } }
     }
 
     private func writeNow() {
@@ -376,7 +342,7 @@ final class HushProfile: NSObject {
 
     func forget(_ url: String) -> Bool {
         let before = history.count
-        deleted(.forget(url))
+        _ = deleted(.forget(url))
         history.removeAll { $0.url == url }
         rows = nil
         if let visitedLinks, let link = URL(string: url) { WebKitSPI.removeVisitedLink.send(visitedLinks, link) }
@@ -389,13 +355,17 @@ final class HushProfile: NSObject {
     private static let cacheTypes: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache,
                                                   WKWebsiteDataTypeOfflineWebApplicationCache, WKWebsiteDataTypeFetchCache]
 
-    // The history keeps one row per page with its last visit, so a page visited inside the range goes whole, earlier visits included.
-    func deleteData(_ pick: DataDelete, now: Date = Date()) async {
+    // Answers false when a file on disk can still hold history the user asked to delete.
+    func deleteData(_ pick: DataDelete, now: Date = Date()) async -> Bool {
         let start = pick.range.start(from: now) ?? .distantPast
         var pages = 0
+        var gone = true
         if pick.history {
+            // The user asked for every page to go, so the files this launch couldn't read go whole.
+            let unread = files == nil && pick.range == .all
             pages = history.count
-            deleted(.since(start))
+            if !unread { gone = deleted(.since(start)) }
+            // The history keeps one row per page with its last visit, so a page visited inside the range goes whole, earlier visits included.
             history.removeAll { $0.last >= start }
             rows = nil
             pages -= history.count
@@ -404,6 +374,20 @@ final class HushProfile: NSObject {
                 WebKitSPI.removeAllVisitedLinks.call(visitedLinks)
                 seedLinks()
             }
+            if let dir {
+                let name = name
+                // Only a load makes these copies, so their removal needs no turn on the writes queue.
+                let removed = await Task.detached(priority: .userInitiated) { HistoryFiles.removeAside(in: dir, name: name, withHistory: unread) }.value
+                gone = gone && removed
+                if unread, removed, files == nil {
+                    // Nothing unread is left to write over, so this launch saves again, and the site searches and zooms it did read go back first.
+                    files = HistoryFiles(dir: dir, name: name)
+                    compactDue = true
+                    save()
+                }
+            }
+            // A full disk fails only the write, so the answer waits for it.
+            if files != nil { gone = await historyStored(folded: true) && gone }
         }
         var types = pick.cache ? Self.cacheTypes : []
         if pick.cookies { types.formUnion(WKWebsiteDataStore.allWebsiteDataTypes().subtracting(Self.cacheTypes)) }
@@ -420,12 +404,13 @@ final class HushProfile: NSObject {
         if pick.history {
             for page in zoomPages.allObjects { page.refreshHistoryPage() }
         }
+        return gone
     }
 
     var visitedPages: [VisitedPage] { history }
 
     private func save() {
-        guard dir != nil else { return }
+        guard files != nil else { return }
         saveSoon?.cancel()
         let work = DispatchWorkItem { self.write() }
         saveSoon = work
@@ -437,9 +422,15 @@ final class HushProfile: NSObject {
         if files != nil { pending.touch(url) }
     }
 
-    private func deleted(_ change: HistoryChange) {
-        guard files != nil else { return }
+    // Answers false when no file is open for the delete to reach. True only queues it, so historyStored says whether it landed.
+    private func deleted(_ change: HistoryChange) -> Bool {
+        guard files != nil else {
+            if !isPrivate { Log.line("FAIL history of \(name): this launch couldn't read the history on disk, so the delete left it there") }
+            return isPrivate
+        }
         pending.delete(change) { [self] url in row(of: url).map { history[$0] } }
+        compactDue = true
+        return true
     }
 
     private func take() -> [HistoryChange] {
@@ -487,102 +478,15 @@ final class HushProfile: NSObject {
         let changes = take()
         compactDue = false
         compacted = true
-        let saved = Saved(history: history, searches: searches.map { [$0.name, $0.keyword, $0.template] }, zooms: zooms)
+        let saved = HistoryFiles.Saved(history: history, searches: searches.map { [$0.name, $0.keyword, $0.template] }, zooms: zooms)
         let gap = Self.saveGap
         Self.writes.async {
-            if !changes.isEmpty {
-                if gap > 0 { Thread.sleep(forTimeInterval: gap) }
-                _ = files.append(HistoryLog.lines(changes))
-            }
+            if !changes.isEmpty, gap > 0 { Thread.sleep(forTimeInterval: gap) }
+            _ = files.append(HistoryLog.lines(changes))
             if weighed, !HistoryLog.quitFolds(log: files.logBytes) {
                 return Log.line("history of \(files.name) keeps its \(files.logBytes / 1024) KB log at the quit, under the \(HistoryLog.quitFloor / 1024) KB floor")
             }
             files.compact(pages: saved.history.count, hold: hold) { try JSONEncoder().encode(saved) }
         }
-    }
-
-}
-
-
-// The history's two files, touched only on the writes queue once the profile has loaded, so the sizes need no lock.
-private final class HistoryFiles: @unchecked Sendable {
-    let base: URL
-    let log: URL
-    let name: String
-    var baseBytes = 0
-    var logBytes = 0
-    private var asked = false
-
-    init(dir: URL, name: String) {
-        base = dir.appending(path: "profile.json")
-        log = dir.appending(path: "history.jsonl")
-        self.name = name
-    }
-
-    // Answers true once the log passes what a compaction is worth, and only once until that compaction runs.
-    func append(_ data: Data) -> Bool {
-        do {
-            if !FileManager.default.fileExists(atPath: log.path) { try Data().write(to: log) }
-            let handle = try FileHandle(forWritingTo: log)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            try handle.write(contentsOf: data)
-            logBytes += data.count
-        } catch {
-            Log.line("FAIL history log write failed for \(name): \(error.localizedDescription)")
-            return false
-        }
-        guard !asked, HistoryLog.compacts(log: logBytes, base: baseBytes) else { return false }
-        asked = true
-        return true
-    }
-
-    // A base that didn't land keeps the log, so the next launch still reads every change.
-    func compact(pages: Int, hold: TimeInterval, encode: () throws -> Data) {
-        let start = Date()
-        do {
-            let data = try encode()
-            try data.write(to: base, options: .atomic)
-            baseBytes = data.count
-        } catch {
-            return Log.line("FAIL history base write failed for \(name): \(error.localizedDescription)")
-        }
-        let ms = Int(Date().timeIntervalSince(start) * 1000)
-        if hold > 0 {
-            Log.line("history of \(name) holds its compaction \(hold) s between the rename and the empty")
-            Thread.sleep(forTimeInterval: hold)
-        }
-        do { try FileManager.default.removeItem(at: log) } catch CocoaError.fileNoSuchFile {} catch {
-            Log.line("FAIL history log removal failed for \(name): \(error.localizedDescription)")
-        }
-        Log.line("history of \(name) compacted: \(pages) pages and a \(logBytes / 1024) KB log into a \(baseBytes / 1024) KB base in \(ms) ms")
-        logBytes = 0
-        asked = false
-    }
-
-    func moveAside() {
-        for (file, aside) in [(base, "profile.broken.json"), (log, "history.broken.jsonl")] {
-            let target = file.deletingLastPathComponent().appending(path: aside)
-            try? FileManager.default.removeItem(at: target)
-            try? FileManager.default.moveItem(at: file, to: target)
-        }
-        baseBytes = 0
-        logBytes = 0
-    }
-
-    func cut(to keep: Int) {
-        guard let handle = try? FileHandle(forWritingTo: log) else { return }
-        defer { try? handle.close() }
-        try? handle.truncate(atOffset: UInt64(keep))
-        logBytes = keep
-    }
-
-    // A last record that landed without its newline is whole, so it stays and the next append starts on a line of its own.
-    func endLine(at end: Int) {
-        guard let handle = try? FileHandle(forWritingTo: log) else { return }
-        defer { try? handle.close() }
-        try? handle.seek(toOffset: UInt64(end))
-        try? handle.write(contentsOf: Data("\n".utf8))
-        logBytes = end + 1
     }
 }

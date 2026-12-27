@@ -738,6 +738,7 @@ function eventLines(events: TaskEvent[]): string[] {
       case "crashed": return `  ${event.page ?? "a page"} at ${shownURL(event.url)} ${crashLine(event.reason)}, so Hush closed it`;
       case "dialog": return `  ${event.page} ${event.kind} "${event.message}"` + (event.default ? ` (default "${event.default}")` : "") +
         (event.answered ? `, ${event.answered} by your handler` : ", open");
+      case "answer_failed": return `  your answer to ${event.page}'s ${event.kind} failed: ${event.reason}`;
       case "dialog_timeout": return `  Hush dismissed the ${event.kind} "${event.message}"${event.page ? ` on ${event.page}` : ""}, which nobody answered in time`;
       case "refused": return `  ${refusalLine(event)}${repeats}`;
       case "download": return `  ${downloadLine(event)}`;

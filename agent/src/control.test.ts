@@ -212,6 +212,54 @@ test("a mouse button whose press got an unreadable reply counts as down", async 
   expect(said).toContain("still has the left mouse button down");
 });
 
+// One task asks the user while another task on the same connection gets a line nobody can read. Gives the ask's result, its call and what Hush heard after it.
+async function askThenLose(name: string, tool: "handoff" | "approve", listed: { approval?: string } = {}) {
+  const path = fakeHush(name);
+  const heard: Request[] = [];
+  let ask: Request | undefined, landed = () => {};
+  const asked = new Promise<void>(resolve => { landed = resolve; });
+  fakes.get(path)!.say = request => {
+    const { id, verb, args } = request;
+    if (ask) heard.push(request);
+    if (verb === "task.pages") return good(id, { targetIDs: [args.name] });
+    if (verb === "wk.fields") return good(id, { values: [], filled: false });
+    if (verb === "wk.stage") return good(id, { armed: true });
+    if (verb === "task.list") return good(id, [{ name: "pay", ...(ask ? listed : {}) }]);
+    if (verb === "wk.input") return "\n";
+    if (verb !== `task.${tool}`) return undefined;
+    ask = request;
+    landed();
+    return "";
+  };
+  const tools = new Tools(new HushLink(path), { record: false });
+  const text = async (call: ReturnType<Tools["call"]>) => ((await call).content[0] as { text: string }).text;
+  try {
+    for (const task of ["pay", "other"]) await tools.call("task_start", { name: task, space: "general", allow: ["127.0.0.1"] });
+    const said = text(tools.call(tool, { task: "pay", ...(tool === "approve" ? { summary: "Pay", ref: "e1" } : { message: "Sign in" }) }));
+    await Promise.race([asked, said.then(early => { throw new Error(`the ask ended before it reached Hush: ${early}`); })]);
+    await tools.call("execute", { task: "other", code: "await page.mouse.down()" });
+    const result = await said;
+    // Hush reads its requests in order, so an answer to this one means it heard everything before it.
+    await tools.call("events", { task: "pay" });
+    return { said: result, call: ask!.args.call as string, heard };
+  } finally {
+    await tools.close();
+  }
+}
+
+test.each(["handoff", "approve"] as const)("a waiting %s that an unreadable line ends tells Hush its call stopped waiting", async tool => {
+  const { said, call, heard } = await askThenLose(`lost ${tool}`, tool, { approval: "Pay" });
+  expect(said).toStartWith("unreadable_reply: ");
+  expect(heard.filter(({ verb, args }) => verb === "task.unwait" && args.call === call).length).toBe(1);
+});
+
+test("an approve that ends without an answer keeps its outline while Hush still asks, and takes it off once Hush doesn't", async () => {
+  const offs = ({ heard }: { heard: Request[] }) => heard.filter(({ verb, args }) => verb === "wk.stage" && args.off).length;
+  expect(offs(await askThenLose("still asks", "approve", { approval: "Pay" }))).toBe(0);
+  expect(offs(await askThenLose("newer ask", "approve", { approval: "Pay twice" }))).toBe(0);
+  expect(offs(await askThenLose("asks nothing", "approve"))).toBe(1);
+});
+
 async function read(name: string, answers: Record<string, unknown>[]) {
   let asked = 0;
   const said = await execute(name, `page.setDefaultTimeout(300); return await page.locator("main").textContent()`, ({ id, verb, args }) => {

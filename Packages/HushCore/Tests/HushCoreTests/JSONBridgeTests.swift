@@ -60,6 +60,23 @@ import Testing
         #expect(throws: JSON.TooLarge.self) { try JSON(any: [text, text, text], within: 1, upTo: 33) }
     }
 
+    @Test func aWideValueIsCountedBeforeItIsRead() throws {
+        #expect(try JSON(any: ["a": 1, "b": 2], within: 1, upTo: 3) == ["a": 1, "b": 2])
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: ["a": 1, "b": 2], within: 1, upTo: 2) }
+        let list = NSMutableArray(), object = NSMutableDictionary()
+        for _ in 0..<1_000_000 { list.add(list) }
+        for key in 0..<300_000 { object["\(key)"] = object }
+        defer {
+            list.removeAllObjects()
+            object.removeAllObjects()
+        }
+        let took = ContinuousClock().measure {
+            #expect(throws: JSON.TooLarge.self) { try JSON(any: list, within: 63, upTo: 200_000) }
+            #expect(throws: JSON.TooLarge.self) { try JSON(any: object, within: 63, upTo: 200_000) }
+        }
+        #expect(took < .milliseconds(500))
+    }
+
     @Test func aValueThatHoldsItselfIsRefused() {
         let list = NSMutableArray(), object = NSMutableDictionary()
         list.add(list)

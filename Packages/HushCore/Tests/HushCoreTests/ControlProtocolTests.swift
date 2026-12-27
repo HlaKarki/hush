@@ -123,6 +123,7 @@ import HushCore
         #expect(throws: ControlCodec.tooLarge) { try ControlCodec.answer(shared) }
         #expect(ControlCodec.tooLarge.code == "too_large")
         #expect(try ControlCodec.answer([Any](repeating: 1, count: ControlCodec.maxAnswer - 1)).array?.count == ControlCodec.maxAnswer - 1)
+        #expect(throws: ControlCodec.tooLarge) { try ControlCodec.answer([Any](repeating: 1, count: ControlCodec.maxAnswer)) }
     }
 
     @Test func responsesEncodeAsOneLine() {

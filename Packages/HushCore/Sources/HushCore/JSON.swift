@@ -77,7 +77,8 @@ extension JSON {
 
     // What a script's answer holds once WebKit has turned it into Foundation values. A kind it can't read goes to `other`, then to its description.
     public init(any value: Any?, within levels: Int, upTo size: Int, other: (Any) -> JSON? = { _ in nil }) throws {
-        var left = size
+        guard size > 0 else { throw TooLarge() }
+        var left = size - 1
         try self.init(any: value, within: levels, left: &left, other: other)
     }
 
@@ -86,7 +87,6 @@ extension JSON {
             left -= cost
             guard left >= 0 else { throw TooLarge() }
         }
-        try spend(1)
         switch value {
         case nil, is NSNull: self = .null
         case let number as NSNumber:
@@ -95,11 +95,15 @@ extension JSON {
             try spend(string.utf16.count / Self.textPerValue)
             self = .string(string)
         case let date as Date: self = .string(Self.dates.string(from: date))
-        case let array as [Any]:
+        // Casting to a Swift container copies it whole, so match the Foundation one and spend its count first.
+        case let array as NSArray:
             guard levels > 0 else { throw TooDeep() }
+            try spend(array.count)
             self = .array(try array.map { try JSON(any: $0, within: levels - 1, left: &left, other: other) })
-        case let object as [String: Any]:
+        case let object as NSDictionary:
             guard levels > 0 else { throw TooDeep() }
+            try spend(object.count)
+            guard let object = object as? [String: Any] else { fallthrough }
             for key in object.keys { try spend(key.utf16.count / Self.textPerValue) }
             self = .object(try object.mapValues { try JSON(any: $0, within: levels - 1, left: &left, other: other) })
         default: self = other(value!) ?? .string(String(describing: value!))

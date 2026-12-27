@@ -265,7 +265,7 @@ extension AppController {
                 }
                 let answer = text.map { Data($0.utf8) }
                 guard answer.map({ JSONNesting.fits($0, within: ControlCodec.maxDepth - 1) }) ?? true else { throw ControlCodec.tooDeep }
-                result = ["value": try ControlCodec.answer(try answer.map { try JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) })]
+                result = ["value": try ControlCodec.answer(try answer.map { try JSONDecoder().decode(JSON.self, from: $0).foundation })]
             case "debug.load":
                 let page = try debugPage(request.args)
                 guard let url = URL(string: try request.args.required("url")) else { throw ControlFailure("bad_args", "args.url must be a URL") }

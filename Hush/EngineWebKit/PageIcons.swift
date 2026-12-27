@@ -4,15 +4,6 @@ import os
 import WebKit
 
 extension HushPage {
-    // The shared session caches under ~/Library/Caches/<bundle id> and keeps cookies outside any Space, so icons come through an ephemeral one.
-    // A connection kept from one visit to the next tells an icon's server both are one person's, so each profile, a private one too, has its own.
-    private static let iconSessions = NSMapTable<HushProfile, URLSession>.weakToStrongObjects()
-    private static func iconSession(of profile: HushProfile) -> URLSession {
-        if let made = iconSessions.object(forKey: profile) { return made }
-        let made = HostMap.iconSession()
-        iconSessions.setObject(made, forKey: profile)
-        return made
-    }
     // An icon is a few KB and a site picks its size, so a body past 1 MB is never decoded.
     nonisolated static let iconLimit = 1 << 20
     // The icon session would send CFNetwork's user agent, so an icon sends the page's, which WebKit builds with no view since a worker's banner can come before any page.
@@ -182,7 +173,7 @@ extension HushPage {
         for candidate in plan {
             guard TabIcon.keepsFetching(best: best?.score, next: candidate) else { break }
             if profile.iconMissing(candidate.url) { continue }
-            let (data, missing) = await Self.fetchedIcon(candidate.url, session: Self.iconSession(of: profile))
+            let (data, missing) = await Self.fetchedIcon(candidate.url, session: profile.iconSession)
             guard icons.run == run else { return }
             if missing { profile.iconMissed(candidate.url) }
             guard let data, let image = Self.icon(from: data) else { continue }

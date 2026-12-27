@@ -52,6 +52,14 @@ final class HushProfile: NSObject {
     // Chromium keeps only a hash of each icon URL that answered 404, so the set does too and a long URL costs one word.
     var missingIcons: Set<Int> = []
     var absentIcons: Set<String> = []
+    private var madeIconSession: URLSession?
+    // A connection kept from one visit to the next tells an icon's server both are one person's, so each profile, a private one too, has its own.
+    var iconSession: URLSession {
+        if let madeIconSession { return madeIconSession }
+        let made = HostMap.iconSession()
+        madeIconSession = made
+        return made
+    }
     private var saveSoon: DispatchWorkItem?
     // profile.json is the base and history.jsonl the changes since it, so a visit appends a line and a compaction folds the log back in.
     private var files: HistoryFiles?
@@ -115,6 +123,9 @@ final class HushProfile: NSObject {
         load(files)
         seedLinks()
     }
+
+    // An idle connection stays up 30 s on its own, so it closes with the profile. A page holds its profile, so no fetch can still need it.
+    deinit { madeIconSession?.finishTasksAndInvalidate() }
 
     // A torn last line is the one append a kill cut short, so only it goes. Anything else that doesn't read means the files
     // can't be trusted, so both move aside the way zaps.json does and the history starts empty, so no save writes over them.

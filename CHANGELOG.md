@@ -9,6 +9,11 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - Pages from your history come up in the command bar much sooner when your history is large. With 67,000 pages, ranking them for a key in plain letters took 0.4 to 0.9 seconds, and now it takes about 20 ms.
 - What you type in a private window's command bar stays on your Mac until you press Return. It used to go to Google as you typed.
 - A site can no longer use its tab icon to tell that a private window, or another Space with its own sign-ins, is yours. A cookie it set with the icon came back from every one of them until Hush quit, and one connection could carry the icons for all of them.
+- A step of Claude's that runs out of time or that you cancel stops there. It could go on clicking and typing in the page before. Time a page's dialog waits for an answer no longer counts against the step.
+- Claude hears when a mouse button it pressed is still down, as after a drag that stops halfway, and how to let it go.
+- Claude hears which argument it got wrong when it calls one of Hush's tools badly. Hush used to ignore the argument and carry on without it.
+- Claude's clicks land in a frame the page shrinks, zooms or turns, such as a scaled preview. They used to miss.
+- Claude hears when it clicked a disabled button, where before the click looked like it worked.
 
 ## 2026-12-26
 
@@ -42,11 +47,6 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - Saving a site's icon no longer holds Hush up while the page loads.
 - A task no longer stays in the sidebar when the Claude session that asked for it left before its Space opened.
 - Claude no longer waits 2 seconds after each click and key in a frame inside a page, such as an embedded editor or form.
-- A step of Claude's that runs out of time or that you cancel stops there. It could go on clicking and typing in the page before. Time a page's dialog waits for an answer no longer counts against the step.
-- Claude hears when a mouse button it pressed is still down, so a drag that stops halfway gets let go.
-- Claude hears which argument it got wrong when it calls one of Hush's tools badly. Hush used to ignore the argument and carry on without it.
-- Claude's clicks land in a frame the page shrinks, zooms or turns, such as a scaled preview. They used to miss.
-- Claude hears when it clicked a disabled button, where before the click looked like it worked.
 - A password stays hidden from Claude in a frame inside a web component too, where Claude could read back what was typed.
 - When a chat needs you while you have another of Claude's pages open, that page stays in front and the chat asks in the panel.
 - When a page of Claude's crashes while you have it, Hush says so and Claude carries on. The task used to wait for a page that was gone.

@@ -68,11 +68,7 @@ public enum Decoded: Sendable, Equatable {
 public enum ControlCodec {
     // One JSON line of the wire format, replies and pushed events alike. A NaN or infinite number can't be written, so it gives nil.
     public static func line(_ object: JSON) -> Data? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard var data = try? encoder.encode(object) else { return nil }
-        data.append(0x0A)
-        return data
+        JSONWriter(object).map { Data($0.bytes + [0x0A]) }
     }
 
     public static let badReply = ControlFailure("bad_reply", "Hush couldn't write its answer as JSON")
@@ -82,10 +78,10 @@ public enum ControlCodec {
 
     public static let tooDeep = ControlFailure("too_deep", "the page's answer nests more than \(maxDepth - 1) levels deep or holds itself, so return only the part you need")
 
-    // A value a page shares is written out at each place it shows and nothing after this caps the reply, so this bounds the time Hush spends on an answer once WebKit hands it over.
-    public static let maxAnswer = 200_000
+    // A value a page shares is written out at each place it shows and nothing after this caps the reply. The costliest answer this lets through took Hush about 0.2 s to read and write in a release build, on top of WebKit's own handover.
+    public static let maxAnswer = 100_000
 
-    public static let tooLarge = ControlFailure("too_large", "the page's answer holds more than \(maxAnswer) values or \(maxAnswer * JSON.textPerValue / 1_000_000) million characters, so return only the part you need")
+    public static let tooLarge = ControlFailure("too_large", "the page's answer holds more than \(maxAnswer) values or \(maxAnswer * JSON.textPerValue / 1_000_000) million characters, with object keys counted several times, so return only the part you need")
 
     // The reply's own object goes around the answer, so the answer gets one level less than the line.
     public static func answer(_ value: Any?, other: (Any) -> JSON? = { _ in nil }) throws(ControlFailure) -> JSON {

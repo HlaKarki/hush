@@ -2,6 +2,47 @@ import Foundation
 import Testing
 @testable import HushCore
 
+private final class WatchedList: NSArray, @unchecked Sendable {
+    static let size = 50
+    var reads = 0
+    override var count: Int { Self.size }
+    override func object(at index: Int) -> Any {
+        reads += 1
+        return NSNull()
+    }
+}
+
+private final class WatchedText: NSString, @unchecked Sendable {
+    static let size = 10 * JSON.textPerValue
+    var reads = 0
+    override var length: Int { Self.size }
+    override func character(at index: Int) -> unichar {
+        reads += 1
+        return 0x61
+    }
+    override func copy(with zone: NSZone? = nil) -> Any { self }
+}
+
+private final class WatchedObject: NSDictionary, @unchecked Sendable {
+    static let size = 50
+    var keys: [NSString] = (0..<size).map { "\($0)" as NSString }
+    var keyReads = 0, valueReads = 0
+    var reads: Int { keyReads + valueReads }
+    convenience init(keys: [NSString]) {
+        self.init()
+        self.keys = keys
+    }
+    override var count: Int { keys.count }
+    override func keyEnumerator() -> NSEnumerator {
+        keyReads += 1
+        return (keys as NSArray).objectEnumerator()
+    }
+    override func object(forKey key: Any) -> Any? {
+        valueReads += 1
+        return NSNull()
+    }
+}
+
 @Suite struct JSONBridgeTests {
     @Test func foundationValuesReadAsTheirJSONKind() throws {
         let value: [String: Any] = ["n": 2.5, "b": true, "s": "x", "z": NSNull(), "list": [1, "a"], "date": Date(timeIntervalSince1970: 0)]
@@ -54,33 +95,62 @@ import Testing
         let text = String(repeating: "a", count: 10 * JSON.textPerValue)
         #expect(try JSON(any: text, within: 0, upTo: 11) == .string(text))
         #expect(throws: JSON.TooLarge.self) { try JSON(any: text, within: 0, upTo: 10) }
-        #expect(try JSON(any: [text: 1], within: 1, upTo: 12) == .object([text: 1]))
-        #expect(throws: JSON.TooLarge.self) { try JSON(any: [text: 1], within: 1, upTo: 11) }
+        // Short text adds up too, so 128 strings of one character cost one value more.
+        let short = [String](repeating: "a", count: JSON.textPerValue)
+        #expect(throws: Never.self) { try JSON(any: short, within: 1, upTo: short.count + 2) }
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: short, within: 1, upTo: short.count + 1) }
+    }
+
+    @Test func aKeyCostsMoreThanTheSameText() throws {
+        let key = String(repeating: "a", count: JSON.textPerValue), cost = 2 + JSON.cost(ofKey: key.count) / JSON.textPerValue
+        #expect(cost > 3)
+        #expect(try JSON(any: [key: 1], within: 1, upTo: cost) == .object([key: 1]))
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: [key: 1], within: 1, upTo: cost - 1) }
+        #expect(JSON.cost(ofKey: 2000) > 10 * JSON.cost(ofKey: 200))
+        let ordinary = Dictionary(uniqueKeysWithValues: (0..<10_000).map { (String(repeating: "k", count: 35) + "\(10_000 + $0)", 1) })
+        #expect(try JSON(any: ordinary, within: 1, upTo: ControlCodec.maxAnswer / 3)["\(String(repeating: "k", count: 35))10007"] == 1)
+    }
+
+    @Test func textReadsWholeInAnyScript() throws {
+        for text in ["", "a", "é", "e\u{301}", "\u{1F600}", "中\u{0}\n"] {
+            #expect(try JSON(any: NSString(string: text), within: 0, upTo: 100) == .string(text))
+            #expect(try JSON(any: [text: text] as NSDictionary, within: 1, upTo: 100) == .object([text: .string(text)]))
+        }
+        // JavaScript text can end in half a pair, which no UTF-8 holds.
+        #expect(try JSON(any: NSString(characters: [0x61, 0xD83D], length: 2), within: 0, upTo: 100) == "a\u{FFFD}")
     }
 
     @Test func aSharedValueCostsItsSizeEachTimeItShows() throws {
         func shared(_ levels: Int) -> Any { (0..<levels).reduce([String: Any]() as Any) { inner, _ in ["a": inner, "b": inner] } }
-        #expect(throws: Never.self) { try JSON(any: shared(4), within: 5, upTo: 31) }
-        #expect(throws: JSON.TooLarge.self) { try JSON(any: shared(4), within: 5, upTo: 30) }
+        // 31 objects, and one value more for the text of their 30 keys.
+        #expect(throws: Never.self) { try JSON(any: shared(4), within: 5, upTo: 32) }
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: shared(4), within: 5, upTo: 31) }
         let text = String(repeating: "a", count: 10 * JSON.textPerValue)
         #expect(throws: JSON.TooLarge.self) { try JSON(any: [text, text, text], within: 1, upTo: 33) }
     }
 
     @Test func aWideValueIsCountedBeforeItIsRead() throws {
-        #expect(try JSON(any: ["a": 1, "b": 2], within: 1, upTo: 3) == ["a": 1, "b": 2])
-        #expect(throws: JSON.TooLarge.self) { try JSON(any: ["a": 1, "b": 2], within: 1, upTo: 2) }
-        let list = NSMutableArray(), object = NSMutableDictionary()
-        for _ in 0..<1_000_000 { list.add(list) }
-        for key in 0..<300_000 { object["\(key)"] = object }
-        defer {
-            list.removeAllObjects()
-            object.removeAllObjects()
-        }
-        let took = ContinuousClock().measure {
-            #expect(throws: JSON.TooLarge.self) { try JSON(any: list, within: 63, upTo: 200_000) }
-            #expect(throws: JSON.TooLarge.self) { try JSON(any: object, within: 63, upTo: 200_000) }
-        }
-        #expect(took < .milliseconds(500))
+        let list = WatchedList(), object = WatchedObject(), text = WatchedText()
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: list, within: 63, upTo: WatchedList.size) }
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: object, within: 63, upTo: WatchedObject.size) }
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: text, within: 63, upTo: WatchedText.size / JSON.textPerValue) }
+        #expect(list.reads == 0)
+        #expect(object.reads == 0)
+        #expect(text.reads == 0)
+        // One more value of budget lets each be read, so the zeros above are not a watch that never sees a thing.
+        #expect(throws: Never.self) { try JSON(any: list, within: 63, upTo: WatchedList.size + 1) }
+        #expect(throws: Never.self) { try JSON(any: text, within: 63, upTo: WatchedText.size / JSON.textPerValue + 1) }
+        #expect(list.reads > 0 && text.reads > 0)
+    }
+
+    @Test func aLongKeyIsMeasuredBeforeItIsRead() {
+        let key = WatchedText(), object = WatchedObject(keys: [key])
+        let cost = 2 + JSON.cost(ofKey: WatchedText.size) / JSON.textPerValue
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: object, within: 63, upTo: cost - 1) }
+        #expect(key.reads == 0)
+        #expect(object.valueReads == 0)
+        #expect(throws: Never.self) { try JSON(any: object, within: 63, upTo: cost) }
+        #expect(key.reads > 0 && object.valueReads > 0)
     }
 
     @Test func aValueThatHoldsItselfIsRefused() {

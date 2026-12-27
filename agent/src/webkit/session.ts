@@ -366,9 +366,8 @@ export class WebKitSession implements Wire {
   }
 
   private ranPast(timeoutMs: number): ToolError {
-    const down = [...this.byId.values()].flatMap(({ id, page }) => page.holding ? [`. ${id} still has the ${page.holding} mouse button down, so let go with page.mouse.up()`] : []);
     return new ToolError("timeout", `the code ran past ${timeoutMs} ms, so it was stopped, and nothing it does from here reaches the page. ` +
-      `A step already sent can still land, and so can code it left running in the page with page.evaluate, so read the page before the next step${down.join("")}`);
+      "A step already sent can still land, and so can code it left running in the page with page.evaluate, so read the page before the next step");
   }
 
   private async settle(paused: Paused, { value, failure }: Outcome, call?: Call): Promise<Executed> {
@@ -735,7 +734,8 @@ export class WebKitSession implements Wire {
     const events: TaskEvent[] = this.dropped ? [{ type: "dropped", count: this.dropped }, ...this.queue] : this.queue;
     this.queue = [];
     this.dropped = 0;
-    return events;
+    const holding = [...this.byId.values()].flatMap(({ id, page }): TaskEvent[] => page.holding ? [{ type: "holding", page: id, button: page.holding }] : []);
+    return [...events, ...holding];
   }
 
   private fromHush(event: any) {

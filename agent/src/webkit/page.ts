@@ -234,13 +234,34 @@ export class Page {
     for (;;) {
       const seq = this.wire.feed.seq;
       try {
-        return await this.wire.call(this.id, verb, args, ms);
+        return await this.send(verb, args, ms);
       } catch (error) {
         if (!(error instanceof Error && error.message.startsWith("dialog_open:"))) throw error;
         await this.wire.feed.wait(e => e.page === this.id && (e.type === "dialog_closed" || e.type === "closed"), 600_000, seq);
         if (this.closed) throw new Error("Target page, context or browser has been closed");
       }
     }
+  }
+
+  // The one place that moves the pointer, as each input goes out, so a script stopped between two inputs leaves it where the last one put it.
+  private async send(verb: string, args: Record<string, any>, ms?: number): Promise<any> {
+    // Without its own await this frame drops out of an error's stack, and the error loses the line of code it names.
+    if (verb !== "input" || args.x === undefined || this.wire.stopped) return await this.wire.call(this.id, verb, args, ms);
+    const was = this.pointer;
+    const lets = (args.kind === "up" || args.kind === "click") && args.button === was.held;
+    const now = this.pointer = { ...was, x: args.x, y: args.y, held: args.kind === "down" ? args.button : lets ? null : was.held };
+    try {
+      return await this.wire.call(this.id, verb, args, ms);
+    } catch (error) {
+      // An input Hush refused never reached the page, but one that got no answer in time can have.
+      if (this.pointer === now && !/^timeout: /.test(String((error as Error).message))) this.pointer = was;
+      throw error;
+    }
+  }
+
+  // The frame a button goes down in also hears it come up, wherever the pointer went by then.
+  private pressIn(frame: string | null) {
+    if (!this.wire.stopped) this.pointer = { ...this.pointer, frame, seq: this.wire.feed.seq };
   }
 
   emit(name: string, value: unknown) {
@@ -498,11 +519,8 @@ export class Page {
     down: async (options: { button?: string; clickCount?: number } = {}) => {
       const button = mouseButton(options.button, "page.mouse.down");
       const { x, y } = this.pointer;
-      // The frame a button goes down in also hears it come up, wherever the pointer went by then.
-      const { frame } = await this.inputTarget("mouseup", { x, y }, "held");
-      this.pointer = { ...this.pointer, frame, seq: this.wire.feed.seq };
+      this.pressIn((await this.inputTarget("mouseup", { x, y }, "held")).frame);
       await this.call("input", { kind: "down", x, y, button, clicks: options.clickCount ?? 1 });
-      this.pointer.held = button;
       await this.seen();
     },
     up: async (options: { button?: string; clickCount?: number } = {}) => {
@@ -510,7 +528,6 @@ export class Page {
       const { x, y, frame, seq } = this.pointer;
       const refused = () => this.wire.feed.since(seq, this.id).some(event => event.type === "drag_refused");
       const before = await this.inputTargetIn(frame, "mouseup", { x, y });
-      this.pointer.held = null;
       await this.inputSettled(before, () => this.call("input", { kind: "up", x, y, button, clicks: options.clickCount ?? 1 }), refused);
       if (refused()) {
         throw new MissingError("the page began a native drag there (a draggable element, a link, an image or selected text), which Hush's WebKit engine "
@@ -682,19 +699,16 @@ export class Page {
 
   // A held button turns each move into a drag, and the steps give a page that tracks the pointer more than one move to read.
   async moveTo(point: Point, steps = 1) {
-    const from = { x: this.pointer.x, y: this.pointer.y };
-    const held = this.pointer.held;
+    const { x, y, held } = this.pointer;
     const count = Math.max(1, Math.floor(steps));
     for (let step = 1; step <= count; step++) {
-      const at = { x: from.x + (point.x - from.x) * step / count, y: from.y + (point.y - from.y) * step / count };
+      const at = step === count ? point : { x: x + (point.x - x) * step / count, y: y + (point.y - y) * step / count };
       await this.call("input", held ? { kind: "drag", ...at, button: held } : { kind: "move", ...at });
       if (held) await this.seen();
     }
-    this.pointer = { ...this.pointer, ...point };
   }
 
   async clickAt(point: Point, count = 1, mods: string[] = [], button?: string) {
-    this.pointer = { ...this.pointer, ...point, held: null };
     const seq = this.wire.feed.seq;
     const press = { ...point, mods, button: mouseButton(button, "click") };
     const send = (kind: string, clicks: number) => () => this.call("input", { kind, ...press, clicks });
@@ -703,6 +717,7 @@ export class Page {
       // WebKit drops a mouse up that comes while it still asks for the page's menu, so the button lets go once the page saw contextmenu.
       for (let n = 1; n <= count; n++) {
         const before = await this.inputTarget("contextmenu", point);
+        this.pressIn(before.frame);
         await this.inputSettled(before, send("down", n));
         await this.inputSettled(await this.inputTargetIn(before.frame, "mouseup", point), send("up", n));
       }

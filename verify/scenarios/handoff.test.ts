@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ControlClient } from "../../agent/src/control";
 import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { Mcp } from "../lib/mcp";
@@ -1252,6 +1253,85 @@ test("a waiting call goes with its agent, and fails when another session takes t
   } finally {
     leaver.kill();
     taker.kill();
+  }
+});
+
+const connect = (count: number) => Promise.all(Array.from({ length: count }, () => ControlClient.connect(join(hush.dir, "control.sock"))));
+const claim = async (agent: ControlClient, name: string, take = false): Promise<string> =>
+  (await agent.call("task.start", { name, space: "general", allow, take })).targetIDs[0];
+const said = (call: Promise<unknown>) => call.then(value => `answered ${JSON.stringify(value)}`, e => `${e.code}: ${e.reason}`);
+
+test("a task's pages and events stay shut to an agent that lost it or never claimed it, and wait for the next one that does", async () => {
+  const [first, second, third] = await connect(3);
+  const name = "claim";
+  try {
+    const page = await claim(first!, name);
+    await first!.call("wk.load", { name, page, url: fixtures.url("/endless.dat") });
+    const log = () => readFileSync(join(hush.dir, `tasks/${name}/log.jsonl`), "utf8");
+    for (const end = performance.now() + 15_000; !log().includes('"download"') && performance.now() < end;) await Bun.sleep(20);
+    // The download never ends and the settle outlasts the test, so only the takeover can end this wait.
+    const waiting = said(first!.call("task.events", { name, settle_ms: 600_000 }));
+    // Hush runs a connection's requests in order, so once this one is back the call before it waits on the download.
+    await first!.call("task.pages", { name });
+    await claim(second!, name, true);
+    const waited = await waiting;
+
+    second!.close();
+    // Hush hears of the closed connection a moment later, and until then the second agent still holds the task.
+    let events = await said(hush.call("task.events", { name }));
+    for (const end = performance.now() + 15_000; events.includes("another agent") && performance.now() < end;) events = await said(hush.call("task.events", { name }));
+    const open = await said(hush.call("task.open", { name, url: fixtures.url("/second") }));
+    const js = await said(hush.call("wk.js", { name, page, body: "return 1" }));
+    await claim(third!, name);
+    const kept = (await third!.call("task.events", { name })).events.find((e: any) => e.type === "download")?.state;
+    const pages = (await third!.call("task.pages", { name })).targetIDs;
+    const unclaimed = "task_held: no agent session holds task claim, so call task.start first";
+    expect({ waited, events, open, js, kept, pages }).toEqual({ waited: "task_held: another agent session holds task claim",
+      events: unclaimed, open: unclaimed, js: unclaimed, kept: "started", pages: [page] });
+    await third!.call("task.end", { name });
+  } finally {
+    for (const agent of [first, second, third]) agent!.close();
+  }
+});
+
+test("a page script still waiting when its agent loses the task answers at once that it did, and never with what the page gets next", async () => {
+  const [first, second] = await connect(2);
+  // WebKit answers a call whose promise nothing can settle any more, so the page keeps hold of this one.
+  const never = "await new Promise(r => { globalThis.kept = r })";
+  const typed = `return await new Promise(r => addEventListener("input", e => r(e.target.value), true))`;
+  const open = async (name: string) => {
+    const page = await claim(first!, name);
+    await first!.call("wk.load", { name, page, url: fixtures.url("/compose") });
+    await hush.waitFor("the page", s => task(s, name)?.pages[0]?.title === "Compose");
+    return page;
+  };
+  try {
+    const page = await open("script");
+    const script = (body: string) => said(first!.call("wk.js", { name: "script", page, body }));
+    const calls = [script(typed), script(never)];
+    await first!.call("task.pages", { name: "script" });
+    await claim(second!, "script", true);
+    await second!.call("wk.js", { name: "script", page, world: "page", body: `const field = document.querySelector("textarea"); field.focus();
+      field.addEventListener("input", () => { document.title = field.value })` });
+    await second!.call("wk.input", { name: "script", page, kind: "insert", text: "for the new holder" });
+    await hush.waitFor("the typed words", s => task(s, "script").pages[0].title === "for the new holder");
+    const held = "task_held: another agent session holds task script";
+    expect(await Promise.all(calls)).toEqual([held, held]);
+    await second!.call("task.end", { name: "script" });
+
+    // A page the card shows stays with the user when its task ends, so what they do in it next is theirs alone.
+    const shown = await open("shown");
+    await panel("shown").open();
+    const left = said(first!.call("wk.js", { name: "shown", page: shown, body: typed }));
+    await first!.call("task.end", { name: "shown" });
+    const { frame } = task(await hush.state(), "shown").card;
+    await panel("shown").click(frame.x + frame.w / 2, frame.y + frame.h / 4);
+    await panel("shown").type("x");
+    expect(await left).toBe("unknown_task: no running task shown");
+    await press("shown");
+    await hush.waitFor("the page closed", s => !task(s, "shown"));
+  } finally {
+    for (const agent of [first, second]) agent!.close();
   }
 });
 

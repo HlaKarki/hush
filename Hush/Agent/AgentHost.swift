@@ -229,8 +229,7 @@ final class AgentHost {
             worked(task)
             task.inCall = false
             await task.inbox.settle(args["settle_ms"]?.number)
-            // The task can change hands during the wait, so its events stay for whoever holds it now.
-            try checkHolder(task, client)
+            try checkStillHolds(task, client)
             return ["events": .array(task.inbox.take())]
         case "task.handoff", "task.approve":
             let task = try liveTask(try args.required("name"))
@@ -355,7 +354,7 @@ final class AgentHost {
         save(task)
         onChange?()
         log(name, ["event": JSON(resumes ? "resumed" : "started"), "space": JSON(space.id), "pages": JSON(urls.count)])
-        return try await info(task, resumed: resumes)
+        return try await info(task, resumed: resumes, client: client)
     }
 
     private func rejoin(_ task: LiveTask, space: Space, allow: [String], client: Int, take: Bool, run: String?) async throws -> JSON {
@@ -371,6 +370,7 @@ final class AgentHost {
         }
         if task.holder != client {
             task.holder = client
+            endScripts(task)
             // A page keeps the last holder's scripts until others replace them, so a holder that sent none puts empty ones in.
             task.scripts = prepared[client] ?? task.scripts.map { _ in ("", "") }
             prepare(task)
@@ -393,7 +393,7 @@ final class AgentHost {
             save(task)
             log(task.record.name, ["event": "allow", "allow": .array(allow.map { JSON($0) })])
         }
-        return try await info(task, resumed: true)
+        return try await info(task, resumed: true, client: client)
     }
 
     func liveTasks(in space: String) -> [String] {
@@ -650,6 +650,12 @@ final class AgentHost {
         if task.ask != nil || task.toldWaiting { onAsk?(task.record.name, spaceName(task), nil) }
         task.ask = nil
         (task.inbox.takeWaiters() + task.inbox.takeHandBackWaiters()).finish(.failure(failure))
+        task.inbox.releaseSettleWaiters()
+        endScripts(task)
+    }
+
+    private func endScripts(_ task: LiveTask) {
+        for page in task.window.pages { driven(page).agentEndScripts() }
     }
 
     private func takeMissed(_ task: LiveTask, _ kind: Ask.Kind, _ text: String) -> JSON? {
@@ -922,6 +928,13 @@ final class AgentHost {
         if task.holder != client { throw held(task) }
     }
 
+    // While a call waits, its task can change hands, or end and leave its page to the user, and then the answer is no longer the caller's.
+    private func checkStillHolds(_ task: LiveTask, _ client: Int) throws {
+        let name = task.record.name
+        guard live[name] === task else { throw missing(name, "no running task \(name)") }
+        try checkHolder(task, client)
+    }
+
     private func held(_ task: LiveTask, hint: String = "") -> ControlFailure {
         ControlFailure("task_held", "another agent session holds task \(task.record.name)\(hint)")
     }
@@ -935,10 +948,12 @@ final class AgentHost {
         task.window.pages.compactMap { $0.url?.absoluteString }.filter { $0 != "about:blank" && !$0.isEmpty }
     }
 
-    private func info(_ task: LiveTask, resumed: Bool) async throws -> JSON {
-        ["task": JSON(task.record.name), "space": JSON(task.record.space),
-         "targetIDs": .array(targetIDs(task).map { JSON($0) }), "resumed": JSON(resumed), "paused": JSON(task.paused),
-         "owned": .array(ownedSites(task.record.allow, space: task.record.space)), "used": .array(await usedSites(task))]
+    private func info(_ task: LiveTask, resumed: Bool, client: Int) async throws -> JSON {
+        let used = await usedSites(task)
+        try checkStillHolds(task, client)
+        return ["task": JSON(task.record.name), "space": JSON(task.record.space),
+                "targetIDs": .array(targetIDs(task).map { JSON($0) }), "resumed": JSON(resumed), "paused": JSON(task.paused),
+                "owned": .array(ownedSites(task.record.allow, space: task.record.space)), "used": .array(used)]
     }
 
     // A site no Space owns has no owner to name, so the agent hears which Spaces the user used it in.
@@ -1084,10 +1099,13 @@ final class AgentHost {
         let shots = root.appending(path: "\(task.record.name)/shots")
         if verb == "close" { return try await driven(page).agent(verb, args, shots: shots) }
         do {
-            return try await task.window.during(awakeFor) { try await driven(page).agent(verb, args, shots: shots) }
-        } catch _ where task.record.closedByUser == true {
-            // The page went away under the step, and the agent needs to hear why.
-            throw Self.closedByUser(name)
+            let answer = try await task.window.during(awakeFor) { try await driven(page).agent(verb, args, shots: shots) }
+            try checkStillHolds(task, client)
+            return answer
+        } catch {
+            // A script can throw what the page got after the task changed hands, so a failed call is checked too.
+            try checkStillHolds(task, client)
+            throw error
         }
     }
 
@@ -1112,7 +1130,12 @@ final class AgentHost {
             if event["type"]?.string == "stage_lost" { return self.lends.lose(lend.name) }
             self.send(event, task: lend.name, to: lend.clients)
         }
-        return try await driven.agent(verb, args, shots: root.appending(path: "\(name)/shots"))
+        let result: Result<JSON, Error>
+        do { result = .success(try await driven.agent(verb, args, shots: root.appending(path: "\(name)/shots"))) } catch { result = .failure(error) }
+        guard lends.all[name] === lend else {
+            throw ControlFailure("unknown_task", "\(name)'s tab closed or went back to the user before this call ended")
+        }
+        return try result.get()
     }
 
     private func resize(_ task: LiveTask, _ page: HushPage, _ args: [String: JSON]) throws -> JSON {

@@ -6,6 +6,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 
 ### Fixed
 
+- Pages from your history come up in the command bar as fast as you type, even with a large history. With 67,000 pages, ranking them for a key in plain letters took 0.4 to 0.9 seconds, and now it takes about 20 ms.
 - What you type in a private window's command bar stays on your Mac until you press Return. It used to go to Google as you typed.
 - A site can no longer use its tab icon to tell that a private window, or another Space with its own sign-ins, is yours. A cookie it set with the icon came back from every one of them until Hush quit, and one connection could carry the icons for all of them.
 
@@ -25,7 +26,6 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 
 ### Fixed
 
-- Pages from your history come up in the command bar as fast as you type, even with a large history. With 67,000 pages each key took 0.4 to 0.9 seconds, and now it takes about 20 ms.
 - Claude typing in its page no longer moves your keyboard there, so what you type in the Ask panel beside it stays in the panel.
 - What you type into a page's prompt box stays there when you leave the tab and come back.
 - Claude no longer loses its place in a field when you click away from the page or its page comes into view.

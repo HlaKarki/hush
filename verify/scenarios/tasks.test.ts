@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Hush, expectQuit } from "../lib/hush";
+import { Hush, expectQuit, runDir } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { ControlClient } from "../../agent/src/control";
 
@@ -64,16 +64,32 @@ test("bad names, bad allow entries, unknown Spaces and a second Space for one ta
 });
 
 test("an agent that leaves while its task's Space still loads starts nothing there", async () => {
-  expect((await hush.call("spaces.list")).find((s: any) => s.id === "personal").loaded).toBe(false);
-  const agent = await ControlClient.connect(join(hush.dir, "control.sock"));
-  agent.call("task.start", { name: "left", space: "personal", allow: ["*"] }).catch(() => {});
-  await Bun.sleep(1);
-  agent.close();
-  // This start waits on the same load behind the first, so its answer says the first one is over too.
-  await hush.call("task.start", { name: "stayed", space: "personal", allow: ["*"] });
-  expect((await hush.call("task.list")).map((t: any) => t.name).sort()).toEqual(["grades", "stayed"]);
-  expect(existsSync(join(hush.dir, "tasks", "left"))).toBe(false);
-  await hush.call("task.end", { name: "stayed" });
+  // A held load would hold every Space of the shared instance, so this one has its own, and a failure here leaves the other tests alone.
+  const dir = join(runDir, `tasks-left-${Math.random().toString(36).slice(2, 6)}`);
+  mkdirSync(dir, { recursive: true });
+  // Only a Space with a saved profile reads its history off the main thread, where the load gap can hold it.
+  writeFileSync(join(dir, "spaces.json"), JSON.stringify({ version: 2, spaces: [
+    { id: "general", name: "General", sites: [], profile: "Default" }, { id: "personal", name: "Personal", sites: [], profile: "Personal" }] }));
+  // The gap is longer than any test runs, so only debug.endLoadGap or the quit ends the load.
+  const own = await Hush.launch("tasks-left", { dir, args: ["--hush-load-gap=600"] });
+  let quit;
+  try {
+    const agent = await ControlClient.connect(join(dir, "control.sock"));
+    agent.call("task.start", { name: "left", space: "personal", allow: ["*"] }).catch(() => {});
+    await own.waitFor("the held load", () => own.log().includes(" history of Personal holds its load "));
+    agent.close();
+    // Hush tells the tasks about a closed connection before it handles any request it reads after that, so the load's end comes second.
+    await own.waitFor("the agent gone", s => s.callers.length === 1);
+    await own.call("debug.endLoadGap");
+    // Both starts wait on one load, so this one's answer says the first is over too.
+    await own.call("task.start", { name: "stayed", space: "personal", allow: ["*"] });
+    expect((await own.call("task.list")).map((t: any) => t.name)).toEqual(["stayed"]);
+    expect(existsSync(join(dir, "tasks", "left"))).toBe(false);
+  } finally {
+    quit = await own.quit();
+  }
+  expectQuit(quit);
+  own.dropProfile();
 });
 
 test("a tab and a window.open popup from a task page stay in the task's hidden window", async () => {

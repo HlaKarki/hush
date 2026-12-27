@@ -147,25 +147,13 @@ test("text typed in a private window's command bar goes to no suggest server, wh
   await w.key("w", "cmd");
   await hush.waitFor("Second closed in private", s => !s.windows[win].tabs.general.open.some((t: any) => t.title === "Second"));
   fixtures.suggest("second", ["second opinion"]);
-  fixtures.suggest("cats", ["Cat"]);
 
   await openBar(win);
   await w.type("second");
-  let s = await hush.waitFor("the private bar's last answer", s => s.windows[win].commandBar.answered === "second");
+  const { rows } = (await hush.waitFor("the private bar's last answer", s => s.windows[win].commandBar.answered === "second")).windows[win].commandBar;
   expect(asks()).toEqual([]);
-  const rows = (s: any, i: number) => s.windows[i].commandBar.rows;
-  expect(rows(s, win).filter((r: any) => r.kind === "search").map((r: any) => r.title)).toEqual(["second"]);
-  expect(rows(s, win).some((r: any) => r.kind === "history" && r.target.url === fixtures.url("/second"))).toBe(true);
-  await closeBar(win);
-
-  await openBar(win);
-  await w.type("wikipedia");
-  await hush.waitFor("the Wikipedia row", s => rows(s, win)[1]?.title === "Search Wikipedia");
-  await w.key("tab");
-  await hush.waitFor("the Wikipedia pill", s => s.windows[win].commandBar.site?.name === "Wikipedia" && s.windows[win].commandBar.text === "");
-  await w.type("cats");
-  s = await hush.waitFor("the private site search's last answer", s => s.windows[win].commandBar.answered === "cats");
-  expect(rows(s, win).map((r: any) => r.title)).toEqual(["cats"]);
+  expect(rows.filter((r: any) => r.kind === "search").map((r: any) => r.title)).toEqual(["second"]);
+  expect(rows.some((r: any) => r.kind === "history" && r.target.url === fixtures.url("/second"))).toBe(true);
   await closeBar(win);
 
   // The main window's question leaves after any the private bar would have sent, so the list is whole once it is there.

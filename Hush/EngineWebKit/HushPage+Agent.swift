@@ -484,10 +484,12 @@ extension HushPage: AgentDriven {
     // WebKit's list and goBack skip an entry a page left by a script with no click, while CDP steps onto it, so the agent steps the page's own history.
     private func step(_ by: Int) async -> Bool {
         guard let web else { return false }
+        let rig = rig
         let list = web.backForwardList
         let near = by < 0 ? backHistory.first : forwardHistory.first
         let read = (try? await call("const n = globalThis.navigation, at = n?.currentEntry?.index ?? -1; return [history.length, at < 0 ? null : n.entries()[at + by]?.url ?? null]",
                                     ["by": by], frame: nil, world: AgentMessages.hushWorld, timeout: 1)) as? [Any]
+        guard stillDrives(rig) else { return false }
         let count = (read?.first as? NSNumber)?.intValue ?? 0
         // The Navigation API lists only the page's own origin, so a neighbor it can't see may be another site.
         let neighbor = (read?.last as? String).flatMap(URL.init(string:))
@@ -567,6 +569,10 @@ extension HushPage: AgentDriven {
     }
 
     private static let missing = "__hush_missing_9c41"
+    private static let wentAway = ControlFailure("js", "the page went to someone else before this call ended, so the rest of it didn't run")
+
+    // The user can take a lent tab back during an await, so whatever runs in the page after one asks this first.
+    private func stillDrives(_ rig: AgentRig) -> Bool { agentRig === rig && (lent || !rig.lent) }
 
     private func runScript(_ args: [String: JSON]) async throws -> JSON {
         let body: String = try args.required("body")
@@ -579,12 +585,14 @@ extension HushPage: AgentDriven {
     // Evaluating the 300 KB script costs more than a call, so a lent document gets it only when a call finds it missing.
     private func lentCall(_ body: String, _ arguments: [String: Any], frame: WKFrameInfo?, world: WKContentWorld,
                           timeout: TimeInterval?, gesture: Bool = false) async throws -> Any? {
-        guard let script = agentRig?.lentScript, world === AgentMessages.hushWorld else {
+        guard let rig = agentRig, let script = rig.lentScript, world === AgentMessages.hushWorld else {
             return try await call(body, arguments, frame: frame, world: world, timeout: timeout, gesture: gesture)
         }
         let value = try await call("if (globalThis.__hush?.mark !== \"\(script.mark)\") return \"\(Self.missing)\";\n" + body, arguments, frame: frame, world: world, timeout: timeout, gesture: gesture)
         guard value as? String == Self.missing else { return value }
+        guard stillDrives(rig) else { throw Self.wentAway }
         try await inject("globalThis.__hushOff?.();\n\(script.source)\nif (globalThis.__hush) globalThis.__hush.mark = \"\(script.mark)\";", frame: frame)
+        guard stillDrives(rig), rig.lentScript?.mark == script.mark else { throw Self.wentAway }
         return try await call(body, arguments, frame: frame, world: world, timeout: timeout, gesture: gesture)
     }
 
@@ -807,6 +815,7 @@ extension HushPage: AgentDriven {
     // A page script can't make a trusted click and a click never leaves its document, so the stage arms in the control's own frame.
     private func stage(_ args: [String: JSON]) async throws -> JSON {
         let world = AgentMessages.stageWorld
+        let rig = rig
         if args["check"]?.bool == true {
             guard let staged = rig.stage else { return ["armed": false] }
             let value = try? await call("return globalThis.hushStaged", [:], frame: staged.frame, world: world, timeout: 3)
@@ -825,6 +834,7 @@ extension HushPage: AgentDriven {
         }
         let hold = StageHold.inside ? StageHold.seconds * 1000 : 0
         if hold > 0 { Log.line("stage: a test holds the arm inside its call \(StageHold.seconds) s") }
+        guard stillDrives(rig) else { throw Self.wentAway }
         if left(args) { return ["armed": false, "lost": true] }
         let frame = try frame(args)
         // A frame that goes in the arm's own turn posts its loss before the arm answers, so the stage is held from the start to hear it.
@@ -1010,6 +1020,7 @@ extension HushPage: AgentDriven {
     private func input(_ args: [String: JSON]) async throws -> JSON {
         let kind = try args.required("kind")
         let web = try liveView
+        let rig = rig
         // A press's claim on the next menu ends when the agent moves on to its next input.
         if rig.buttons == 0 {
             rig.menuOwed = false
@@ -1026,7 +1037,10 @@ extension HushPage: AgentDriven {
                     press(try mouseEvent(types.up, args, clicks: n))
                 }
             } else {
-                if kind == "up", types.up == .leftMouseUp, rig.buttons & 1 != 0, rig.dragged { await WebKitSPI.mouseEventsDone(web) }
+                if kind == "up", types.up == .leftMouseUp, rig.buttons & 1 != 0, rig.dragged {
+                    await WebKitSPI.mouseEventsDone(web)
+                    guard stillDrives(rig) else { throw Self.wentAway }
+                }
                 press(try mouseEvent(kind == "down" ? types.down : types.up, args, clicks: count))
             }
             return ["sent": true]

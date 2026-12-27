@@ -620,9 +620,26 @@ test("a lend ends when Claude calls task_end or the user closes the tab", async 
 
   await hush.key("l", "cmd", "shift");
   await hush.waitFor("the third lend", s => s.lends.length === 1);
+  // The script's own requests hold the page while it goes in, so the user takes the tab back before the call's body can start.
+  const reader = await ControlClient.connect(join(hush.dir, "control.sock"));
+  const { script, hook } = markerScripts("held");
+  await reader.call("wk.prepare", { hook, script: `${script}; for (const path of ["/said?held-script", "/later"]) {
+    const ask = new XMLHttpRequest(); ask.open("GET", path, false); ask.send(); }` });
+  const [page] = (await reader.call("task.pages", { name: "lent-1" })).targetIDs;
+  const late = reader.call("wk.js", { name: "lent-1", page, body: `document.body.dataset.late = "ran"` }).catch(e => e.code);
+  await hush.waitFor("the script held on its way in", () => fixtures.said().includes("held-script"));
+  await hush.menu(...center(lendRow(await hush.state()).frame), "Stop Lending");
+  const back = await hush.waitFor("the third lend gone", s => s.lends.length === 0);
+  fixtures.letLater();
+  expect(await late).toBe("unknown_task");
+  expect(await hush.call("debug.eval", { tab: lendTab(back).id, js: `return document.body.dataset.late ?? "untouched"` })).toEqual({ value: "untouched" });
+  reader.close();
+
+  await hush.key("l", "cmd", "shift");
+  await hush.waitFor("the fourth lend", s => s.lends.length === 1);
   await hush.key("w", "cmd");
   await hush.waitFor("the lent tab closed", s => s.lends.length === 0 && !lendTab(s));
-  expect(logged()).toEqual(["lent", "actions", "unlent user", "lent", "unlent agent", "lent", "unlent closed"]);
+  expect(logged()).toEqual(["lent", "actions", "unlent user", "lent", "unlent agent", "lent", "unlent user", "lent", "unlent closed"]);
 });
 
 // WebKit's public script calls run as a click in the page, so Hush's own reads of a lent tab, the sweep that gives it back and

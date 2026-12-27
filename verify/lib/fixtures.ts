@@ -309,9 +309,7 @@ const pages: Record<string, string> = {
   "/popup": `<title>Popup</title><a id="open" href="/second" target="_blank">open</a><a id="third" href="/third" target="_blank">third</a><button id="window" onclick="window.open('/second', 'pop', 'width=480,height=360')">window</button><button id="pay" onclick="window.open('/pay?close')">pay</button>`,
 };
 
-// 2 MB over about 5 s, so a test can watch it run and cancel it. /endless.dat stalls after its first chunk and never ends.
-// Bun sends a streamed body chunked and drops its content-length, so this comes from node:http, which keeps it and lets the
-// download show a percent.
+// Bun drops a streamed body's content-length and a download needs one to show a percent, so this comes from node:http.
 function serveSlowDownload() {
   const chunk = Buffer.alloc(64 << 10);
   const server = createServer((req, res) => {

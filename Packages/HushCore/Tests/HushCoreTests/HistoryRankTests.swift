@@ -69,12 +69,6 @@ import HushCore
         #expect(found.map(\.url) == ["https://example.com/notes/a", "https://example.com/notes/b"])
     }
 
-    @Test func aMatchAtTheHostStartBeatsOneInThePath() {
-        let host = "https://notes.example/"
-        let path = "https://example.com/notes"
-        #expect(urls("notes", [page(path, "Home"), page(host, "Home")]) == [host, path])
-    }
-
     @Test func aWeakOldMatchSitsUnderSearchSuggestionsAndAStrongOneOverThem() {
         let weak = HistoryRank.matches("plan", in: [page(garden, "Garden plans", days: 90)], now: now)
         let strong = HistoryRank.matches("plan", in: [page("https://plants.example/", "Plants", visits: 3, typed: 3)], now: now)
@@ -112,6 +106,9 @@ import HushCore
         #expect(urls("menu", [page(second, "\u{D4E}-menu")]) == [])
         #expect(urls("menu", [page(second, "\u{111C2}-menu")]) == [])
         #expect(urls("-menu", [page(second, "\u{2013} x-menu")]) == [second])
+        #expect(urls("menu", [page(second, "\u{201C}Menu\u{201D}")]) == [second])
+        #expect(urls("menu", [page(second, "\u{600}1menu")]) == [second])
+        #expect(urls("\u{37E}b", [page("https://example.com/a;b")]) == ["https://example.com/a;b"])
     }
 
     @Test func aMatchCountsMostAtTheHostStartThenInTheHostThenInTheTitleThenInThePath() {

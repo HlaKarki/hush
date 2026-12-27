@@ -329,9 +329,17 @@ public struct PackedManifest: Equatable, Sendable {
     public let messageKey: String?
     public let locale: String?
 
+    // A real manifest nests about 4 levels, so this refuses only a file made to run the parser out of stack.
+    public static let maxDepth = 64
+
+    // Chrome reads a manifest with comments in it, so this does too.
+    private static func fields(_ json: Data) -> [String: Any]? {
+        guard JSONNesting.fits(json, within: maxDepth) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: json, options: .json5Allowed)) as? [String: Any]
+    }
+
     public init(json: Data) throws(PackedFailure) {
-        // Chrome reads a manifest with comments in it, so this does too.
-        guard let fields = (try? JSONSerialization.jsonObject(with: json, options: .json5Allowed)) as? [String: Any], let name = fields["name"] as? String,
+        guard let fields = Self.fields(json), let name = fields["name"] as? String,
               !name.isEmpty else { throw .badManifest }
         guard let version = fields["version"] as? String, Self.usable(version) else { throw .badVersion }
         self.name = name
@@ -361,7 +369,7 @@ public struct PackedManifest: Equatable, Sendable {
     }
 
     public func shownName(messages: Data?) -> String {
-        guard let messageKey, let messages, let all = (try? JSONSerialization.jsonObject(with: messages, options: .json5Allowed)) as? [String: Any],
+        guard let messageKey, let messages, let all = Self.fields(messages),
               let found = all.first(where: { $0.key.caseInsensitiveCompare(messageKey) == .orderedSame })?.value as? [String: Any],
               let message = found["message"] as? String, !message.isEmpty else { return name }
         return message

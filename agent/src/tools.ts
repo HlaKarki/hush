@@ -723,6 +723,7 @@ function eventLines(events: TaskEvent[]): string[] {
       case "closed": return `  ${event.page} closed`;
       case "console": return `  ${event.page} console error: ${event.text}${repeats}`;
       case "pageerror": return `  ${event.page} uncaught: ${event.text}${repeats}`;
+      case "missed": return `  ${event.page} didn't report the click at ${event.x}, ${event.y}, where the control was disabled, so read the page before the next step`;
       case "blocked": return `  blocked ${shownURL(event.url)}, which isn't on the allow list`;
       case "filled": return `  ${event.page} has a saved password for ${event.host} filled in, which stays hidden from you, so press the form's sign-in button rather than calling handoff`;
       case "owned": return `  ${event.host} belongs to the ${event.space} Space, so a sign-in it needs lives there: run the job in ${event.space} rather than asking the user to sign in`;

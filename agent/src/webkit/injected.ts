@@ -67,8 +67,10 @@ ${source}
   const input = globalThis.__hushInput = { mouseup: born, click: born, keyup: born, input: born, contextmenu: born };
   // Two presses can land in one millisecond and the clock can step back, so each one counts as later than the one before.
   const heard = event => { if (event.isTrusted) input[event.type] = Math.max(Date.now(), input[event.type] + 1); };
+  // A disabled control, or a page that prevents its pointerdown, gets no mouseup, so the pointer coming up counts as one.
+  const lifted = event => { if (event.isTrusted) input.mouseup = Math.max(Date.now(), input.mouseup + 1); };
   // The keydown listener runs before the page's own, so the driver reads later whether the page took the key.
-  const hears = [...Object.keys(input).map(type => [type, heard]), ["keydown", event => { if (event.isTrusted) input.keydown = event; }]];
+  const hears = [...Object.keys(input).map(type => [type, heard]), ["pointerup", lifted], ["keydown", event => { if (event.isTrusted) input.keydown = event; }]];
   for (const [type, listener] of hears) window.addEventListener(type, listener, true);
   // A page that writes its own frame takes every listener off it, so the driver puts these back before each press.
   globalThis.__hushListen = () => { for (const [type, listener] of hears) listen.call(window, type, listener, true); };

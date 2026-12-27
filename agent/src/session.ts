@@ -10,6 +10,7 @@ export type TaskEvent =
   | { type: "closed"; page: string }
   | { type: "console"; page: string; text: string }
   | { type: "pageerror"; page: string; text: string }
+  | { type: "missed"; page: string; x: number; y: number }
   | { type: "blocked"; url: string }
   | { type: "owned"; host: string; space: string }
   | { type: "filled"; page: string; host: string }

@@ -742,6 +742,52 @@ test("a click lands on its control in a frame the page scales or turns, in a fra
   expect(landed.text).toStartWith("value: plain BUTTON, scaled BUTTON, inner BUTTON, turned BUTTON, zoomed BUTTON, deep BUTTON, 1, 15x7.5\n");
 });
 
+test("a click on a disabled control says the page didn't report it, and a click a page took any other way doesn't", async () => {
+  const button = `<button id="b" style="width:200px;height:100px">go</button>`;
+  const frame = (more: string) => `<iframe id="f" style="width:300px;height:200px;border:0" ${more}></iframe>`;
+  const inFrame = (more: string) => frame(`srcdoc='${button.replace(">go", ` ${more}>go`)}'`);
+  const cases: [name: string, html: string, script?: string][] = [
+    ["a link that navigates", `<a href="/hello" style="display:block;width:200px;height:100px">go</a>`],
+    ["a button that navigates on the press", button, `b.onmousedown = () => { location.href = "/hello"; }`],
+    ["a button that removes itself on the press", button, "b.onmousedown = () => b.remove()"],
+    ["a button that removes itself on the click", button, "b.onclick = () => b.remove()"],
+    ["a button that takes the pointer itself", button, "b.onpointerdown = e => e.preventDefault()"],
+    ["a button the press disables", button, "b.onmousedown = () => { b.disabled = true; }"],
+    ["a button the pointer disables", button, "b.onpointerdown = () => { b.disabled = true; }"],
+    ["a page that writes itself anew on the press", button, `b.onmousedown = () => { document.open(); document.write("<p>new"); document.close(); }`],
+    ["a page that keeps every event to itself", button, `for (const type of ["pointerdown", "mousedown", "mouseup", "click"]) addEventListener(type, e => e.stopImmediatePropagation(), true)`],
+    ["a page busy for a second", button, "b.onmousedown = () => { const end = Date.now() + 1000; while (Date.now() < end); }"],
+    ["a frame's border", frame(`srcdoc="x"`), `f.style.border = "80px solid"`],
+    ["a frame's button", inFrame("")],
+    ["a frame its button removes", inFrame(`onmousedown="frameElement.remove()"`)],
+    ["a frame its button navigates", inFrame(`onmousedown="location.href = &quot;/hello&quot;"`)],
+    ["another site's frame", frame(`src="${fixtures.url("/pad").replace("127.0.0.1", "wrap.test")}"`)],
+    ["a frame that runs no scripts", inFrame("").replace("<iframe", "<iframe sandbox")],
+    ["a frame in a closed shadow root", `<div id="d" style="width:300px;height:200px"></div>`, `d.attachShadow({ mode: "closed" }).innerHTML = ${JSON.stringify(inFrame(""))}`],
+    ["a link among disabled controls", `<fieldset disabled style="margin:0;border:0;padding:0"><a href="#x" style="display:block;width:200px;height:100px">go</a></fieldset>`],
+    ["a disabled button the pointer enables", button, "b.disabled = true; b.onpointerdown = () => { b.disabled = false; }"],
+    ["a disabled button whose pointer opens a page", button, `b.disabled = true; b.onpointerdown = () => { location.href = "/hello"; }`],
+    ["an empty page", ""],
+  ];
+  const line = /p\d+ didn't report the click.*/g;
+  const click = (html: string, script = "") => mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/third"))});
+    await page.evaluate(async ([html, script]) => { document.body.style.margin = "0"; document.body.innerHTML = html; (0, eval)(script);
+      const frame = document.querySelector("iframe"); if (frame) await new Promise(done => { frame.onload = () => done(); }); }, ${JSON.stringify([html, script])});
+    await page.mouse.click(40, 40)` });
+  const wrong: string[] = [];
+  for (const [name, html, script] of cases) {
+    const { text, isError } = await click(html, script);
+    if (isError || text.match(line)) wrong.push(`${name}: ${text.match(line) ?? text}`);
+  }
+  expect(wrong).toEqual([]);
+  const off = button.replace("<button", "<button disabled").replace("go", "<b>go</b>");
+  for (const html of [off, frame(`srcdoc='${off}'`), `<fieldset disabled style="margin:0;border:0;padding:0">${button}</fieldset>`]) {
+    const missed = await click(html);
+    expect({ error: missed.isError, lines: missed.text.match(line) })
+      .toEqual({ error: false, lines: [expect.stringMatching(/^p\d+ didn't report the click at 40, 40, where the control was disabled, so read the page before the next step$/)] });
+  }
+});
+
 // S5 and S6: dialogs pause the code until the agent answers, prompts Hush refuses come back as events, uploads stay
 // inside the user's folders and Hush's task folders, and downloads land in the task's folder. "paperwork" lists after "form" while both run.
 test("a confirm and a prompt pause the code, and answering them returns the code's result", async () => {

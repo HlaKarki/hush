@@ -67,6 +67,7 @@ export interface Wire {
   nextPage(after: number, ms: number): Promise<Page>;
   dialogFor(page: Page): Promise<WkDialog>;
   log(entry: Record<string, unknown>): void;
+  missed(page: string, at: Point): void;
 }
 
 type Point = { x: number; y: number };
@@ -115,8 +116,9 @@ const framePoints = `const mapOf = el => { const zoom = el.currentCSSZoom ?? 1, 
     const x = at.x / map.zoom - map.x, y = at.y / map.zoom - map.y;
     return x >= 0 && y >= 0 && x < map.width && y < map.height ? { x, y } : null; };`;
 
-// The frame an input goes to, and when that frame last heard one of its kind, or -1 when it can't tell.
-type InputTarget = { type: string; spot: Point | null; frame: string | null; last: number };
+// The frame an input goes to, and when that frame last heard one of its kind, or -1 when it can't tell. disabledAt is set over a
+// disabled control and says when the frame last heard a click.
+type InputTarget = { type: string; spot: Point | null; frame: string | null; last: number; disabledAt?: number };
 
 // Names the method code asked for that WebKit has no way to serve, rather than letting it read as undefined.
 export function strict<T extends object>(target: T, what: string): T {
@@ -621,15 +623,15 @@ export class Page {
   // A click, a Tab or the page's own script can move the focus to another frame, so each press looks from the top for the frame it goes to.
   private async inputTarget(type: string, spot: Point | null, series = "at", frame: string | null = null, depth = 1): Promise<InputTarget> {
     const here = await this.hush(frame, `globalThis.__hushListen?.(); ${reached} ${framePoints}
-      const there = spot && el?.contentWindow ? into(el, spot) : null;
-      return { last: globalThis.__hushInput[type], there, inside: Boolean(el?.contentWindow && (there || !spot)) };`, { type, spot }).catch(() => null);
+      const there = spot && el?.contentWindow ? into(el, spot) : null, control = spot && el?.closest("button, input, select, textarea");
+      return { last: globalThis.__hushInput[type], disabledAt: control?.matches(":disabled") ? globalThis.__hushInput.click : null, there, inside: Boolean(el?.contentWindow && (there || !spot)) };`, { type, spot }).catch(() => null);
     // A press on an iframe's border or padding stays with the page around it.
     if (here?.inside) {
       const [inside] = await this.call("frames", { parent: frame ?? undefined, names: [series + depth], args: { spot },
         body: `${reached} return el?.contentWindow ? [window.webkit.createJSHandle(el.contentWindow)] : [];` }).catch(() => []);
       if (inside?.main === false) return { ...await this.inputTarget(type, here.there, series, inside.name, depth + 1), spot };
     }
-    return { type, spot, frame, last: here?.last ?? -1 };
+    return { type, spot, frame, last: here?.last ?? -1, disabledAt: here?.disabledAt ?? undefined };
   }
 
   private async inputTargetIn(frame: string | null, type: string, spot: Point | null): Promise<InputTarget> {
@@ -682,6 +684,7 @@ export class Page {
     const seq = this.wire.feed.seq;
     const press = { ...point, mods, button: mouseButton(button, "click") };
     const send = (kind: string, clicks: number) => () => this.call("input", { kind, ...press, clicks });
+    let disabled: InputTarget | undefined;
     if (press.button === "right" || mods.includes("ctrl")) {
       // WebKit drops a mouse up that comes while it still asks for the page's menu, so the button lets go once the page saw contextmenu.
       for (let n = 1; n <= count; n++) {
@@ -690,10 +693,15 @@ export class Page {
         await this.inputSettled(await this.inputTargetIn(before.frame, "mouseup", point), send("up", n));
       }
     } else {
-      await this.inputSettled(await this.inputTarget("mouseup", point), send("click", count));
+      const target = await this.inputTarget("mouseup", point);
+      await this.inputSettled(target, send("click", count));
+      disabled = target;
     }
     if (this.wire.feed.since(seq, this.id).some(event => event.type === "dialog")) return;
     await this.settleNavigation(seq);
+    // A disabled control still gets the pointer events, so a page can act on those and navigate or ask something.
+    if (disabled?.disabledAt === undefined || this.wire.feed.since(seq, this.id).some(event => event.type === "nav" || event.type === "dialog")) return;
+    if ((await this.inputTargetIn(disabled.frame, "click", point)).last === disabled.disabledAt) this.wire.missed(this.id, point);
   }
 
   // A click that starts a navigation waits for it to commit, like Playwright's click. A same-document move or a

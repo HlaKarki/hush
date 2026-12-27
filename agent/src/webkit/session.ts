@@ -948,6 +948,11 @@ export class WebKitSession implements Wire {
   log(entry: Record<string, unknown>) {
     this.control.call("task.log", { name: this.name, entry }).catch(() => {});
   }
+
+  missed(page: string, at: { x: number; y: number }) {
+    const entry = this.byAgent.get(page);
+    if (entry) this.push({ type: "missed", page: entry.id, x: Math.round(at.x), y: Math.round(at.y) });
+  }
 }
 
 // A stopped script waits here for good. A refusal would let a loop that catches it spin without a pause, which holds up every task's calls.

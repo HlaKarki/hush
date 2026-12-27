@@ -134,7 +134,6 @@ extension HushPage: WKUIDelegate {
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        if let files = takeArmedFiles() { return completionHandler(files) }
         // A page Claude has opens no panel, and a lent tab's click can be Claude's, so only the user's own opens one there.
         guard refuse == nil, !lent || ((web as? PageWebView)?.spendInput() ?? .infinity) < Self.activation else {
             Log.line("file chooser refused, since no press of the user's asked for it")

@@ -3,13 +3,12 @@ import HushCore
 import ObjectiveC
 import WebKit
 
-// What hush-agent keeps on one WebKit page: the frames it named and the files it armed for the next chooser.
+// What hush-agent keeps on one WebKit page, like the frames it named and the stage it armed.
 @MainActor
 final class AgentRig: NSObject {
     fileprivate weak var page: HushPage?
     fileprivate var frames: [String: WKFrameInfo] = [:]
     fileprivate var framedCalls: [UUID: () -> Void] = [:]
-    fileprivate var armedFiles: [URL]?
     fileprivate var onEvent: (([String: JSON]) -> Void)?
     fileprivate var shots = 0
     // A task page's scripts, kept so a view the page builds later gets them too.
@@ -411,12 +410,6 @@ extension HushPage: AgentDriven {
         rig.send(["type": "nav", "phase": "blocked", "url": JSON(url.absoluteString), "main": true])
     }
 
-    func takeArmedFiles() -> [URL]? {
-        guard let files = agentRig?.armedFiles else { return nil }
-        agentRig?.armedFiles = nil
-        return files
-    }
-
     func agent(_ verb: String, _ args: [String: JSON], shots: URL) async throws -> JSON {
         // WebKit runs no script, shot or input on a page whose dialog is open, so a new call would wait forever.
         if holdsDialog, ["js", "frames", "input", "shot", "fields"].contains(verb) {
@@ -439,9 +432,6 @@ extension HushPage: AgentDriven {
         case "input": return try await input(args)
         case "shot": return try await shot(args, folder: shots)
         case "fields": return try await fields()
-        case "files":
-            rig.armedFiles = args["paths"]?.array?.compactMap(\.string).map { URL(fileURLWithPath: $0) }
-            return ["armed": JSON(rig.armedFiles?.count ?? 0)]
         case "stage": return try await stage(args)
         case "state":
             return ["url": JSON(url?.absoluteString), "title": JSON(title), "loading": JSON(isLoading), "failed": network.report()]

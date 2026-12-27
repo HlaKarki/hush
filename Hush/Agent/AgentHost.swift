@@ -1033,7 +1033,7 @@ final class AgentHost {
         // Reads still work while the user has the page, but no step may move it. A script's own reads count as steps,
         // and a page just handed back takes none until the agent has heard of it.
         if task.paused != nil || task.handedBack,
-           args["script"]?.bool == true || ["input", "load", "go", "close", "files", "size"].contains(verb) {
+           args["script"]?.bool == true || ["input", "load", "go", "close", "size"].contains(verb) {
             throw pausedFailure(task)
         }
         if verb == "dialog" { return try answerDialog(task, page, args) }

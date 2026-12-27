@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { constants, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { Hush, expectQuit, macprobe } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
@@ -1607,18 +1607,28 @@ describe("who connects", () => {
     const hush = await Hush.launch("callers", { cdp: false });
     try {
       const [harness] = (await hush.call("debug.state")).callers;
-      expect(harness).toMatchObject({ client: 1, script: "file", storable: true });
-      expect(harness.driver).toBeOneOf(["program", "script"]);
+      // What started the tests can be a program whose file is gone, so nothing here depends on who drives them.
+      expect(harness).toMatchObject({ client: 1, script: "file" });
       // bun test runs many files as one process, so the first on its command line names it.
       expect(harness.path).toMatch(/\/verify\/scenarios\/[^/]+\.test\.ts$/);
       expect(harness.name).toStartWith(basename(harness.path));
 
-      const agent = await Mcp.start(join(hush.dir, "control.sock"));
+      const copy = join(hush.dir, "bun");
+      copyFileSync(process.execPath, copy, constants.COPYFILE_FICLONE);
+      expect(Bun.spawnSync(["codesign", "--force", "--sign", "-", copy]).exitCode).toBe(0);
+      const driver = join(hush.dir, "driver");
+      copyFileSync(copy, driver, constants.COPYFILE_FICLONE);
+      const start = join(hush.dir, "start.ts");
+      writeFileSync(start, `process.exit(await Bun.spawn([${JSON.stringify(process.execPath)}, ...process.argv.slice(2)], { stdio: ["inherit", "inherit", "inherit"] }).exited);`);
+      // Mcp.start runs whichever bun is first on PATH, so this one becomes the driver and starts the agent under it.
+      mkdirSync(join(hush.dir, "driven"));
+      writeFileSync(join(hush.dir, "driven/bun"), `#!/bin/sh\nexec "${driver}" "${start}" "$@"\n`, { mode: 0o755 });
+      const agent = await Mcp.start(join(hush.dir, "control.sock"), { PATH: `${join(hush.dir, "driven")}:${process.env.PATH}` });
       try {
         await agent.tool("spaces_list", {});
         const { callers } = await hush.call("debug.state");
         expect(callers).toHaveLength(2);
-        expect(callers[1]).toMatchObject({ client: 2, script: "agent", path: null, host: "bun", driver: harness.driver, storable: true });
+        expect(callers[1]).toMatchObject({ client: 2, name: "driver", script: "agent", path: null, host: "bun", driver: "program", storable: true });
         expect(await agent.close()).toBe(0);
       } finally {
         agent.kill();
@@ -1626,9 +1636,6 @@ describe("who connects", () => {
       await hush.waitFor("the closed connection gone", s => s.callers.length === 1);
 
       // Another signer's bun can run anything, so the agent's path in its arguments proves nothing.
-      const copy = join(hush.dir, "bun");
-      copyFileSync(process.execPath, copy, constants.COPYFILE_FICLONE);
-      expect(Bun.spawnSync(["codesign", "--force", "--sign", "-", copy]).exitCode).toBe(0);
       const impostor = await Mcp.start(join(hush.dir, "control.sock"), { PATH: `${hush.dir}:${process.env.PATH}` });
       try {
         await impostor.tool("spaces_list", {});

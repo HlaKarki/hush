@@ -61,9 +61,10 @@ public struct ScriptHost: Equatable, Sendable {
             let head = MemoryLayout<Int32>.size
             guard bytes.count > head else { return nil }
             let count = Int(bytes.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
-            var at = bytes[head...].firstIndex(of: 0) ?? bytes.count
-            path = String(decoding: bytes[head..<at], as: UTF8.self)
-            while at < bytes.count, bytes[at] == 0 { at += 1 }
+            let name = bytes[head...].prefix { $0 != 0 }
+            path = String(decoding: name, as: UTF8.self)
+            // The first argument can be empty, so count the kernel's zeros, which fill the path out to the next multiple of 8 bytes.
+            var at = head + (name.count / 8 + 1) * 8
             var found: [String] = []
             while found.count < count, at < bytes.count {
                 let end = bytes[at...].firstIndex(of: 0) ?? bytes.count

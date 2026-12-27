@@ -416,9 +416,8 @@ extension HushPage: AgentDriven {
         """
 
     func agentLeftovers() async -> JSON {
-        // Each script returns one flat object, so anything deeper is a page that replaced what the script calls.
-        func flat(_ value: Any?) -> JSON { (try? JSON(any: value, within: 1, upTo: ControlCodec.maxAnswer)) ?? .null }
-        let frames = await eachFrame(Self.leftBody).map { flat($0) }
+        func read(_ value: Any?) -> JSON { do { return try ControlCodec.answer(value) } catch { return JSON(error.code) } }
+        let frames = await eachFrame(Self.leftBody).map { read($0) }
         let stage = try? await call("return { unstage: typeof globalThis.hushUnstage, approved: typeof window.webkit?.messageHandlers?.approved }",
                                     [:], frame: nil, world: AgentMessages.stageWorld, timeout: 3)
         let page = try? await call("""
@@ -427,7 +426,7 @@ extension HushPage: AgentDriven {
                      marked: marks(document, "[data-hush-stage]").length }
             """, [:], frame: nil, world: .page, timeout: 3)
         return ["rig": JSON(agentRig != nil), "navigation": JSON(onNavigation != nil), "network": JSON(web.map(PageNetwork.watched) ?? false), "occlusion": web.flatMap(PageOcclusion.detects).map { JSON($0) } ?? .null, "frames": .array(frames),
-                "stage": flat(stage), "page": flat(page),
+                "stage": read(stage), "page": read(page),
                 "userScripts": web.map { JSON($0.configuration.userContentController.userScripts.count) } ?? .null,
                 "policy": web.map { JSON($0.configuration.preferences.inactiveSchedulingPolicy.rawValue) } ?? .null,
                 "fraudWarning": web.map { JSON($0.configuration.preferences.isFraudulentWebsiteWarningEnabled) } ?? .null]

@@ -1,4 +1,4 @@
-const folds = new Set(["console", "pageerror", "refused"]);
+const folds = new Set(["console", "pageerror", "refused", "missed"]);
 
 // A page can log one error in a loop or ask for one permission 20 times a second, which would bury the other events, so each shows once with its count.
 export function foldRepeats<E extends { type: string }>(events: E[]): { event: E; times: number }[] {

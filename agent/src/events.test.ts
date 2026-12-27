@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { foldRepeats } from "./events";
 
-test("a repeated console error, uncaught error or refusal shows once with its count, where it first showed", () => {
+test("a repeated console error, uncaught error, refusal or missed click shows once with its count, where it first showed", () => {
+  const missed = { type: "missed", page: "p1", x: 20, y: 30 };
+  expect(foldRepeats([missed, missed, { ...missed, y: 90 }])).toEqual([{ event: missed, times: 2 }, { event: { ...missed, y: 90 }, times: 1 }]);
   const tea = { type: "console", page: "p1", text: "no tea" };
   const went = { type: "navigated", page: "p2", url: "http://a.test/" };
   const where = { type: "refused", kind: "permission", detail: "location", origin: "http://a.test" };

@@ -20,7 +20,7 @@ public struct ScriptHost: Equatable, Sendable {
     let signers: [Signer]
 
     // Anyone can sign ad hoc, so an interpreter built that way, like Homebrew's node, is a program of its own.
-    public static let all: [ScriptHost] = [
+    static let all: [ScriptHost] = [
         ScriptHost(name: "bun", signers: [.team(identifier: "bun", team: "7FRXF46ZSN")]),
         ScriptHost(name: "node", signers: [.team(identifier: "node", team: "HX7739G8FX")]),
         ScriptHost(name: "deno", signers: [.team(identifier: "deno", team: "2H4KBF436B")]),

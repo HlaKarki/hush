@@ -107,7 +107,7 @@ const framePoints = `const mapOf = el => { const zoom = el.currentCSSZoom ?? 1, 
     const width = el.offsetWidth * zoom, height = el.offsetHeight * zoom;
     const corners = [[0, 0], [width, 0], [width, height], [0, height]].map(([x, y]) => webkitConvertPointFromNodeToPage(el, new WebKitPoint(x, y)));
     const xs = corners.map(p => p.x), left = Math.min(...xs), top = Math.min(...corners.map(p => p.y));
-    return { zoom, rect, left, top, scale: (Math.max(...xs) - left) / rect.width, x: px("borderLeftWidth") + px("paddingLeft"), y: px("borderTopWidth") + px("paddingTop"),
+    return { zoom, rect, left, top, scale: (Math.max(...xs) - left) / rect.width || 1, x: px("borderLeftWidth") + px("paddingLeft"), y: px("borderTopWidth") + px("paddingTop"),
       width: el.clientWidth - px("paddingLeft") - px("paddingRight"), height: el.clientHeight - px("paddingTop") - px("paddingBottom") }; };
   const outOf = (el, p) => { const map = mapOf(el), at = webkitConvertPointFromNodeToPage(el, new WebKitPoint((map.x + p.x) * map.zoom, (map.y + p.y) * map.zoom));
     return { x: map.rect.left + (at.x - map.left) / map.scale, y: map.rect.top + (at.y - map.top) / map.scale }; };
@@ -624,7 +624,8 @@ export class Page {
   private async inputTarget(type: string, spot: Point | null, series = "at", frame: string | null = null, depth = 1): Promise<InputTarget> {
     const here = await this.hush(frame, `globalThis.__hushListen?.(); ${reached} ${framePoints}
       const there = spot && el?.contentWindow ? into(el, spot) : null, control = spot && el?.closest("button, input, select, textarea");
-      return { last: globalThis.__hushInput[type], disabledAt: control?.matches(":disabled") ? globalThis.__hushInput.click : null, there, inside: Boolean(el?.contentWindow && (there || !spot)) };`, { type, spot }).catch(() => null);
+      return { last: globalThis.__hushInput[type], disabledAt: control?.matches(":disabled") ? globalThis.__hushInput.click : null,
+        there, inside: Boolean(el?.contentWindow && (there || !spot)) };`, { type, spot }).catch(() => null);
     // A press on an iframe's border or padding stays with the page around it.
     if (here?.inside) {
       const [inside] = await this.call("frames", { parent: frame ?? undefined, names: [series + depth], args: { spot },

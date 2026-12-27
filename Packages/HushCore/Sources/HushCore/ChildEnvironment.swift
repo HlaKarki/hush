@@ -17,6 +17,9 @@ public enum ChildEnvironment {
         return make(home: testHome ?? account.home, user: account.user, shell: account.shell, temp: NSTemporaryDirectory(), extra: extra)
     }
 
+    // macOS reads this name at every temp folder lookup and answers with a folder of its value, so Hush drops it once at launch.
+    public static func dropMovedTemp() { unsetenv("DIRHELPER_USER_DIR_SUFFIX") }
+
     // Two helpers can start at once on their own threads, so this is the lookup that shares no buffer.
     private static func account() -> (home: String, user: String, shell: String) {
         withUnsafeTemporaryAllocation(of: CChar.self, capacity: 4096) { text in

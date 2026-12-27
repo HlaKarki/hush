@@ -1,6 +1,8 @@
 import AppKit
 import HushCore
 
+// Removing a name while another thread reads the environment can crash, so this runs before Hush starts one.
+ChildEnvironment.dropMovedTemp()
 MainActor.assumeIsolated { StallWatch.start() }
 
 // macOS's AutoFill popup joins the window as a child and AppKit then moves a test instance's task windows onto a screen, so a test instance turns it off.

@@ -20,7 +20,7 @@ type Content = { type: "text"; text: string } | { type: "image"; data: string; m
 export type ToolResult = { content: Content[]; isError?: boolean };
 
 const task = { type: "string", description: "The task's name, or the lent- name of a tab the user lent." };
-const page = { type: "string", minLength: 1, examples: ["p2"], description: "A page id like p2.Defaults to the task's current page." };
+const page = { type: "string", minLength: 1, examples: ["p2"], description: "A page id like p2. Defaults to the task's current page." };
 const spaceArg = { type: "string", description: "A Space's id or name from spaces_list." };
 const colors = "Blue, Purple, Pink, Red, Orange, Yellow, Green, Teal or Gray";
 const siteList = { type: "array", items: { type: "string" }, examples: [["example.edu"]] };

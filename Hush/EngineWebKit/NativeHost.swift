@@ -64,8 +64,9 @@ final class NativeHosts {
             guard link.start() else { return DispatchQueue.main.async { reply(nil, Failure.broken) } }
             link.write(body)
             let answer = link.read()
-            link.end("answered")
             DispatchQueue.main.async { answer.map { reply($0, nil) } ?? reply(nil, Failure.broken) }
+            let refused = link.refused()
+            link.end(refused ?? (answer == nil ? "it gave no answer" : "answered"), always: refused != nil)
         }
     }
 
@@ -101,11 +102,11 @@ final class NativeHosts {
                 }
                 // end() stops a helper that still runs, and that would look like one killed before its first word, so the check comes first.
                 let refused = link.refused()
-                link.end(refused ? "macOS refused it or something killed it" : "it closed its output")
+                link.end(refused ?? "it closed its output", always: refused != nil)
                 DispatchQueue.main.async {
                     guard let port, !port.isDisconnected else { return }
                     // WebKit doesn't pass this error on to the extension yet, so its port closes with no reason.
-                    if refused { port.disconnect(throwing: Failure.broken) } else { port.disconnect() }
+                    if refused != nil { port.disconnect(throwing: Failure.broken) } else { port.disconnect() }
                 }
             }
         }
@@ -230,13 +231,14 @@ private final class Link: @unchecked Sendable {
     }
 
     // hush-disclaim exits with 71 when macOS won't run the helper. A helper's output can close just before it exits, so this waits for the exit.
-    func refused() -> Bool {
-        guard !heard, exited.wait(timeout: .now() + 1) == .success, !Self.lock.withLock({ ended }) else { return false }
-        return process.terminationReason == .uncaughtSignal || process.terminationStatus == 71
+    func refused() -> String? {
+        guard !heard, exited.wait(timeout: .now() + 1) == .success, !Self.lock.withLock({ ended }) else { return nil }
+        if process.terminationReason == .uncaughtSignal { return "signal \(process.terminationStatus) ended it before it spoke" }
+        return process.terminationStatus == 71 ? "macOS refused to run it" : nil
     }
 
     // The port's disconnect, its release and the read's end can each come first, so only the first one ends the helper.
-    func end(_ why: String) {
+    func end(_ why: String, always: Bool = false) {
         let running = Self.lock.withLock {
             guard !ended else { return false }
             ended = true
@@ -247,6 +249,6 @@ private final class Link: @unchecked Sendable {
         guard running else { return }
         try? input.fileHandleForWriting.close()
         if process.isRunning { process.terminate() }
-        if logged { Log.line("native messaging: helper \(process.processIdentifier) ended, since \(why), \(Self.running) running") }
+        if logged || always { Log.line("native messaging: helper \(process.processIdentifier) ended, since \(why), \(Self.running) running") }
     }
 }

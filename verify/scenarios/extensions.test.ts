@@ -609,7 +609,7 @@ test("a grants file whose unreadable record can't be copied aside keeps its byte
   }
 });
 
-const helper = join(runDir, "native-helper.sh"), helperLoop = join(runDir, "native-helper.pl"), helperEnv = join(runDir, "helper-env.txt"), unrunnable = join(runDir, "native-unrunnable.sh");
+const helper = join(runDir, "native-helper.sh"), helperLoop = join(runDir, "native-helper.pl"), helperEnv = join(runDir, "helper-env.txt");
 const helperPids = () => Bun.spawnSync(["pgrep", "-f", helperLoop]).stdout.toString().trim().split("\n").filter(Boolean).map(Number);
 const helpers = () => helperPids().length;
 // macOS checks file access against the app that answers for a process, so a helper that answers for itself can't use Hush's.
@@ -653,13 +653,27 @@ while (read(STDIN, my $size, 4) == 4) {
   const refused = (why: string) => `Invalid call to runtime.sendNativeMessage(). ${why}`;
   expect(await send("dev.hla.other")).toBe(refused("Access to the specified native messaging host is forbidden."));
   expect(await send("dev.hla.nothing")).toBe(refused("Specified native messaging host not found."));
-  // macOS can't run a text file that names no interpreter, so the message fails and a port to it closes.
-  writeFileSync(unrunnable, "echo no interpreter\n");
-  chmodSync(unrunnable, 0o755);
-  manifest("dev.hla.unrunnable", `chrome-extension://${id}/`, unrunnable);
-  expect(await send("dev.hla.unrunnable")).toBe(refused("Error when communicating with the native messaging host."));
-  await page.evaluate(() => new Promise<void>(done =>
-    (globalThis as any).chrome.runtime.connectNative("dev.hla.unrunnable").onDisconnect.addListener(() => done())));
+  // macOS can't run a text file that names no interpreter. The log tells it from a helper that was killed and one that just left.
+  for (const [kind, script] of [["unrunnable", "echo no interpreter\n"], ["killed", "#!/bin/sh\nkill -9 $$\n"], ["quiet", "#!/bin/sh\nexit 0\n"]] as const) {
+    const path = join(runDir, `native-${kind}.sh`);
+    writeFileSync(path, script);
+    chmodSync(path, 0o755);
+    manifest(`dev.hla.${kind}`, `chrome-extension://${id}/`, path);
+  }
+  // WebKit collects a page's port that only its listeners hold, so the page keeps it in a global.
+  const closed = (kind: string) => page.evaluate(name => new Promise<void>(done => {
+    const port = (globalThis as any).chrome.runtime.connectNative(name);
+    (globalThis as any).held = port;
+    port.onDisconnect.addListener(() => done());
+  }), `dev.hla.${kind}`);
+  await closed("quiet");
+  for (let i = 0; i < 3; i++) expect(await send("dev.hla.unrunnable")).toBe(refused("Error when communicating with the native messaging host."));
+  await closed("unrunnable");
+  await closed("killed");
+  // A send is answered before its helper is counted out and logged, so the count and the order of these lines can vary.
+  const failed = () => [...hush.log().matchAll(/native messaging: helper \d+ ended, since (macOS .*|signal .*), \d+ running/g)].map(line => line[1]).sort();
+  await until("the log to name each helper that never spoke", () => failed().length >= 5);
+  expect(failed()).toEqual([...Array(4).fill("macOS refused to run it"), "signal 9 ended it before it spoke"]);
   // A port's helper ends with the port: its disconnect, its page leaving, and (in the next test) its extension's removal.
   const open = () => page.evaluate(() => new Promise(done => {
     const port = (globalThis as any).chrome.runtime.connectNative("dev.hla.hushverify");

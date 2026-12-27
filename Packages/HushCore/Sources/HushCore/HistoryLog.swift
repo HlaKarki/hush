@@ -16,15 +16,15 @@ public enum HistoryLog {
         public var keep: Int
         public var torn = false
         public var unterminated = false
-        // A bad line before the last one, counted from 1, which means nothing in the log can be trusted.
-        public var badLine: Int?
+        // The lines before the last one that don't read, counted from 1. Each record stands alone, so the others still count.
+        public var skipped: [Int]
 
-        public init(changes: [HistoryChange], keep: Int, torn: Bool = false, unterminated: Bool = false, badLine: Int? = nil) {
+        public init(changes: [HistoryChange], keep: Int, torn: Bool = false, unterminated: Bool = false, skipped: [Int] = []) {
             self.changes = changes
             self.keep = keep
             self.torn = torn
             self.unterminated = unterminated
-            self.badLine = badLine
+            self.skipped = skipped
         }
     }
 
@@ -108,17 +108,21 @@ public enum HistoryLog {
             if changes.count == lines.count { return Read(changes: changes, keep: data.count, unterminated: unterminated) }
         }
         var changes: [HistoryChange] = []
+        var skipped: [Int] = []
         for (n, line) in lines.enumerated() {
             let bytes = data[data.startIndex + line.range.lowerBound..<data.startIndex + line.range.upperBound]
             if let change = (try? JSONDecoder().decode(Line.self, from: bytes))?.change {
                 changes.append(change)
                 continue
             }
-            guard n == lines.count - 1 else { return Read(changes: [], keep: 0, badLine: n + 1) }
+            guard n == lines.count - 1 else {
+                skipped.append(n + 1)
+                continue
+            }
             let keep = n == 0 ? 0 : lines[n - 1].range.upperBound + 1
-            return Read(changes: changes, keep: keep, torn: true)
+            return Read(changes: changes, keep: keep, torn: true, skipped: skipped)
         }
-        return Read(changes: changes, keep: data.count, unterminated: unterminated)
+        return Read(changes: changes, keep: data.count, unterminated: unterminated, skipped: skipped)
     }
 
     public static func apply(_ changes: [HistoryChange], to pages: inout [VisitedPage]) {
@@ -153,6 +157,32 @@ public enum HistoryLog {
     public static let quitFloor = 128 << 10
 
     public static func quitFolds(log: Int) -> Bool { log > quitFloor }
+}
+
+// The names a history's files take when they move aside. Both share one number, so a base and the log that went with it stay a pair.
+public struct HistoryAside: Equatable, Sendable {
+    public let base: String
+    public let log: String
+
+    public init(base: String, log: String) {
+        self.base = base
+        self.log = log
+    }
+
+    // An earlier copy can hold pages nothing else has, so a new one never takes its name.
+    public static func free(in names: Set<String>) -> HistoryAside {
+        var number = 1
+        while true {
+            let mark = number == 1 ? "" : ".\(number)"
+            let aside = HistoryAside(base: "profile.broken\(mark).json", log: "history.broken\(mark).jsonl")
+            if !names.contains(aside.base), !names.contains(aside.log) { return aside }
+            number += 1
+        }
+    }
+
+    public static func holds(_ name: String) -> Bool {
+        name.wholeMatch(of: /(profile\.broken(\.[0-9]+)?\.json|history\.broken(\.[0-9]+)?\.jsonl)/) != nil
+    }
 }
 
 // The changes waiting for the next append. A row touched again only moves its state forward, so it writes one record per

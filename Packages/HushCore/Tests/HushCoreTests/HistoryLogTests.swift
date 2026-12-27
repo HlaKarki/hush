@@ -52,17 +52,40 @@ import HushCore
         #expect(HistoryLog.read(Data(cut)) == HistoryLog.Read(changes: [.page(page("https://example.com/a")), .since(day)], keep: cut.count, unterminated: true))
     }
 
-    @Test func aBadLineBeforeTheLastBreaksTheWholeLog() {
+    @Test func aBadLineBeforeTheLastIsSkippedAndTheLinesAroundItAreKept() {
         let first = data([.page(page("https://example.com/a"))])
         let rest = data([.forget("https://example.com/b")])
-        #expect(HistoryLog.read(first + Data("not json\n".utf8) + rest).badLine == 2)
-        #expect(HistoryLog.read(first + Data("{\"page\":{\"url\":1}}\n".utf8) + rest).badLine == 2)
-        #expect(HistoryLog.read(first + Data("{}\n".utf8) + rest).badLine == 2)
-        #expect(HistoryLog.read(first + Data(#"{"forget":"x","since":1}"#.utf8) + Data("\n".utf8) + rest).badLine == 2)
-        #expect(HistoryLog.read(Data("[1,2]\n".utf8) + rest).badLine == 1)
         // Two records on one line read as one element each in a joined array, so a line counts as one record or none.
         let doubled = String(decoding: data([.forget("https://example.com/c")]), as: UTF8.self).dropLast() + "," + String(decoding: rest, as: UTF8.self)
-        #expect(HistoryLog.read(first + Data(doubled.utf8) + rest).badLine == 2)
+        for bad in ["not json\n", "{\"page\":{\"url\":1}}\n", "{}\n", "{\"forget\":\"x\",\"since\":1}\n", "[1,2]\n", doubled] {
+            let log = first + Data(bad.utf8) + rest
+            #expect(HistoryLog.read(log) == HistoryLog.Read(changes: [.page(page("https://example.com/a")), .forget("https://example.com/b")], keep: log.count, skipped: [2]), "\(bad)")
+        }
+        let log = Data("bad\n".utf8) + first + Data([0xff, 0xfe, 0x0a]) + Data("bad\n".utf8) + rest
+        #expect(HistoryLog.read(log) == HistoryLog.Read(changes: [.page(page("https://example.com/a")), .forget("https://example.com/b")], keep: log.count, skipped: [1, 3, 4]))
+    }
+
+    @Test func aLogWithABadLineAndATornTailLosesOnlyThoseTwo() {
+        let kept = data([.page(page("https://example.com/a"))]) + Data("bad\n".utf8) + data([.forget("https://example.com/b")])
+        let changes: [HistoryChange] = [.page(page("https://example.com/a")), .forget("https://example.com/b")]
+        #expect(HistoryLog.read(kept + Data(#"{"page":{"url":"https://exa"#.utf8)) == HistoryLog.Read(changes: changes, keep: kept.count, torn: true, skipped: [2]))
+        #expect(HistoryLog.read(kept.dropLast()) == HistoryLog.Read(changes: changes, keep: kept.count - 1, unterminated: true, skipped: [2]))
+        // The torn tail ends the log at the bad line before it, which stays for the copy to hold.
+        let bad = Data("bad\n".utf8)
+        #expect(HistoryLog.read(bad + Data("{".utf8)) == HistoryLog.Read(changes: [], keep: bad.count, torn: true, skipped: [1]))
+    }
+
+    @Test func aFileMovedAsideTakesTheFirstNumberNeitherKindHolds() {
+        #expect(HistoryAside.free(in: []) == HistoryAside(base: "profile.broken.json", log: "history.broken.jsonl"))
+        #expect(HistoryAside.free(in: ["profile.json", "history.broken.jsonl"]) == HistoryAside(base: "profile.broken.2.json", log: "history.broken.2.jsonl"))
+        #expect(HistoryAside.free(in: ["history.broken.jsonl", "profile.broken.2.json", "history.broken.4.jsonl"]).log == "history.broken.3.jsonl")
+    }
+
+    @Test func onlyTheHistorysOwnAsideFilesCountAsItsOwn() {
+        for name in ["profile.broken.json", "history.broken.jsonl", "profile.broken.2.json", "history.broken.17.jsonl"] { #expect(HistoryAside.holds(name), "\(name)") }
+        for name in ["profile.json", "history.jsonl", "permissions.broken.json", "profile.broken.x.json", "profile.broken..json", "history.broken.json", "profile.broken.2.jsonl"] {
+            #expect(!HistoryAside.holds(name), "\(name)")
+        }
     }
 
     @Test func aPageRecordSetsTheWholeRowAndADeleteRemovesIt() {

@@ -101,18 +101,20 @@ const reached = `const pick = root => spot ? root.elementFromPoint(spot.x, spot.
   let el = pick(document);
   for (let inner; el?.shadowRoot && (inner = pick(el.shadowRoot)) && inner !== el;) el = inner;`;
 
-// Points between a frame and the page around it. WebKit maps a point of the iframe's own box through every transform, but its page
-// points carry the scroll and any zoom, so the box's corners go through too and line them up with its client rect.
-const framePoints = `const mapOf = el => { const zoom = el.currentCSSZoom ?? 1, rect = el.getBoundingClientRect(), s = getComputedStyle(el), px = name => parseFloat(s[name]);
+// WebKit's page points carry the scroll and any zoom, so the iframe's corners go through the same map and line a point up with its client rect.
+const framePoints = `const flat = typeof webkitConvertPointFromNodeToPage !== "function" || typeof webkitConvertPointFromPageToNode !== "function";
+  const toPage = (el, x, y) => { if (!flat) return webkitConvertPointFromNodeToPage(el, new WebKitPoint(x, y)); const r = el.getBoundingClientRect(); return { x: r.left + x, y: r.top + y }; };
+  const toNode = (el, x, y) => { if (!flat) return webkitConvertPointFromPageToNode(el, new WebKitPoint(x, y)); const r = el.getBoundingClientRect(); return { x: x - r.left, y: y - r.top }; };
+  const mapOf = el => { const zoom = el.currentCSSZoom ?? 1, rect = el.getBoundingClientRect(), s = getComputedStyle(el), px = name => parseFloat(s[name]);
     const width = el.offsetWidth * zoom, height = el.offsetHeight * zoom;
-    const corners = [[0, 0], [width, 0], [width, height], [0, height]].map(([x, y]) => webkitConvertPointFromNodeToPage(el, new WebKitPoint(x, y)));
+    const corners = [[0, 0], [width, 0], [width, height], [0, height]].map(([x, y]) => toPage(el, x, y));
     const xs = corners.map(p => p.x), left = Math.min(...xs), top = Math.min(...corners.map(p => p.y));
     return { zoom, rect, left, top, scale: (Math.max(...xs) - left) / rect.width || 1, x: px("borderLeftWidth") + px("paddingLeft"), y: px("borderTopWidth") + px("paddingTop"),
       width: el.clientWidth - px("paddingLeft") - px("paddingRight"), height: el.clientHeight - px("paddingTop") - px("paddingBottom") }; };
-  const outOf = (el, p) => { const map = mapOf(el), at = webkitConvertPointFromNodeToPage(el, new WebKitPoint((map.x + p.x) * map.zoom, (map.y + p.y) * map.zoom));
+  const outOf = (el, p) => { const map = mapOf(el), at = toPage(el, (map.x + p.x) * map.zoom, (map.y + p.y) * map.zoom);
     return { x: map.rect.left + (at.x - map.left) / map.scale, y: map.rect.top + (at.y - map.top) / map.scale }; };
   const into = (el, p) => { const map = mapOf(el);
-    const at = webkitConvertPointFromPageToNode(el, new WebKitPoint(map.left + (p.x - map.rect.left) * map.scale, map.top + (p.y - map.rect.top) * map.scale));
+    const at = toNode(el, map.left + (p.x - map.rect.left) * map.scale, map.top + (p.y - map.rect.top) * map.scale);
     const x = at.x / map.zoom - map.x, y = at.y / map.zoom - map.y;
     return x >= 0 && y >= 0 && x < map.width && y < map.height ? { x, y } : null; };`;
 
@@ -200,6 +202,8 @@ export class Page {
   private readonly listeners = new Map<string, Map<(value: any) => void, (value: any) => void>>();
   private frameInfos = new Map<string, FrameInfo>();
   private frameSeq = 0;
+  private readonly views = new WeakMap<Wire, Page>();
+  private toldFlat = false;
   readonly proxy: Page;
   readonly network: Network;
 
@@ -595,10 +599,18 @@ export class Page {
     if (!frame) return points;
     const info = this.frameInfos.get(frame);
     if (!info) throw new Error(`frame ${frame} is gone, so take a new snapshot`);
-    return this.toView(info.parent, await this.hush(info.parent, `${framePoints}
+    const placed = await this.hush(info.parent, `${framePoints}
       const inj = __hush(), el = inj.querySelector(inj.parseSelector(selector), document, true);
       if (!el) throw new Error("no iframe matches " + selector);
-      return points.map(point => outOf(el, point));`, { selector: info.iframe, points }));
+      return { flat, points: points.map(point => outOf(el, point)) };`, { selector: info.iframe, points });
+    if (placed.flat) this.tellFlat();
+    return this.toView(info.parent, placed.points);
+  }
+
+  private tellFlat() {
+    if (this.toldFlat) return;
+    this.toldFlat = true;
+    this.wire.log({ event: "no_point_conversion", page: this.id, note: "WebKit's point conversion is missing, so a control in a frame is placed from the frame's own box" });
   }
 
   // A frame's own scroll leaves the page around it where it was, so each iframe above a control scrolls into view too.

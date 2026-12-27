@@ -77,8 +77,15 @@ final class HostMap: @unchecked Sendable {
     nonisolated(unsafe) private static var proxies: [ProxyConfiguration] = []
 
     // An icon comes through a session of its own, so it takes the map's proxy too and a mapped host's icon never goes to the network.
+    // A kept cookie or cache tag would tell an icon's server that two visits are one person's, so the session keeps none.
     static func iconSession() -> URLSession {
         let conf = URLSessionConfiguration.ephemeral
+        conf.httpCookieStorage = nil
+        conf.httpShouldSetCookies = false
+        conf.httpCookieAcceptPolicy = .never
+        conf.urlCredentialStorage = nil
+        conf.urlCache = nil
+        conf.requestCachePolicy = .reloadIgnoringLocalCacheData
         conf.proxyConfigurations = proxies
         return URLSession(configuration: conf)
     }

@@ -538,6 +538,42 @@ test("a pin the main window moves into a Space only a private window has open re
   await closeWindow(win);
 });
 
+test("a site's tab icon is asked for with no cookie or cache tag from another visit, so it can't tie a private visit or another Space's to the user", async () => {
+  const asks: { cookie: string | null; tag: string | null }[] = [];
+  // Its icon marks whoever fetches it first the two ways a site can: a cookie, and a cache tag a kept copy sends back.
+  const marker = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
+    if (new URL(req.url).pathname !== "/mark.svg") {
+      return new Response(`<!doctype html><title>Marked</title><link rel="icon" href="/mark.svg">`, { headers: { "content-type": "text/html" } });
+    }
+    asks.push({ cookie: req.headers.get("cookie"), tag: req.headers.get("if-none-match") });
+    return new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#ff0000"/></svg>`,
+      { headers: { "content-type": "image/svg+xml", "cache-control": "no-cache", etag: `"visitor"`, "set-cookie": "visitor=1; Path=/; Max-Age=3600" } });
+  } });
+  const url = `http://127.0.0.1:${marker.port}/`;
+  const red = (tab: any) => tab?.url === url && tab.iconColor?.[0] > 240 && tab.iconColor[1] < 15 && tab.iconColor[2] < 15;
+  const shown = (w: any) => w.tabs[w.space]?.open.some(red);
+  try {
+    await hush.newTab(url);
+    await hush.waitFor("the icon in the main window", s => shown(s.windows[0]));
+    const win = await newPrivate();
+    await load(win, url, "Marked");
+    await hush.waitFor("the icon in the private window", s => shown(s.windows[win]));
+    await closeWindow(win);
+    await hush.key("2", "ctrl");
+    await hush.waitFor("the second Space", s => s.space !== "general" && s.tabs[s.space]);
+    await hush.newTab(url);
+    await hush.waitFor("the icon in the second Space", s => s.space !== "general" && shown(s.windows[0]));
+  } finally {
+    marker.stop(true);
+  }
+  await hush.key("w", "cmd");
+  await hush.key("1", "ctrl");
+  await hush.waitFor("the first Space back", s => s.space === "general" && s.page?.url === url);
+  await hush.key("w", "cmd");
+  await hush.waitFor("the marked tabs closed", s => !s.windows[0].tabs.general.open.some((t: any) => t.url === url));
+  expect(asks).toEqual(Array(3).fill({ cookie: null, tag: null }));
+});
+
 test("a private window's Extensions page says it can't add an extension, and every verb that adds one is refused", async () => {
   const win = await newPrivate();
   await load(win, "hush://extensions", "Extensions");

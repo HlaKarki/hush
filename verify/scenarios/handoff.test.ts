@@ -634,8 +634,14 @@ test("the user's sign-in in a handoff goes through a host the allow list leaves 
   await hush.waitFor("the sign-in back", s => task(s, "away").pages[0].title === "In by tab");
   expect(refusals("away")).toBe(0);
   expect((await card.done()).text).toStartWith(`done: the user finished: ${signIn}\npage p1: In by tab`);
-  const refused = await mcp.tool("execute", { task: "away", code: `await page.goto("http://pay.test:${new URL(fixtures.url("/")).port}/consent")` });
+  const consent = `http://pay.test:${new URL(fixtures.url("/")).port}/consent`;
+  const refused = await mcp.tool("execute", { task: "away", code: `await page.goto("${consent}")` });
   expect(refused.text).toStartWith("blocked_origin: ");
+  // The user's own steps left the page in the history, and going back to it is refused as goto is.
+  const back = await mcp.tool("execute", { task: "away", code: `return await page.goBack({ timeout: 5000 }).then(() => "went", error => error.message) + ", at " + page.url()` });
+  expect(back.text).toStartWith(`value: page.goBack: net::ERR_BLOCKED_BY_CLIENT at ${consent}`);
+  expect(back.text.split("\n")[0]).toEndWith(`, at ${fixtures.url("/oidc-in")}`);
+  expect((await mcp.tool("execute", { task: "away", code: "await page.goBack()" })).text).toStartWith("blocked_origin: ");
   expect((await mcp.tool("task_end", { task: "away" })).isError).toBe(false);
 });
 

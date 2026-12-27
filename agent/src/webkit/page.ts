@@ -162,16 +162,37 @@ export function strict<T extends object>(target: T, what: string, own: Partial<T
   });
 }
 
-async function poll(test: () => Promise<boolean>, timeout: number, what: string) {
+async function poll(test: () => Promise<boolean>, timeout: number, what: string, said = timeout) {
   const until = Date.now() + timeout;
   while (!(await test())) {
-    if (Date.now() > until) throw new TimeoutError(`${what}: Timeout ${timeout}ms exceeded.`);
+    if (Date.now() > until) throw new TimeoutError(`${what}: Timeout ${said}ms exceeded.`);
     await Bun.sleep(50);
   }
 }
 
+type LoadState = "load" | "domcontentloaded" | "commit";
+
+const loadStates = ["load", "domcontentloaded", "networkidle", "commit"];
+
+// Hush's WebKit engine can't tell when the network goes idle, so networkidle waits for the full load.
+function loadState(method: string, name: string, asked: unknown = "load"): LoadState {
+  if (!loadStates.includes(asked as string)) throw new Error(`page.${method}: ${name}: expected one of (${loadStates.join("|")})`);
+  return asked === "networkidle" ? "load" : asked as LoadState;
+}
+
+// A stopped load goes complete with no DOMContentLoaded, so either one ends the wait.
+const parsedDocument = `if (document.readyState === "complete" || performance.getEntriesByType("navigation")[0]?.domContentLoadedEventStart > 0) return;
+  await new Promise(done => {
+    addEventListener("DOMContentLoaded", done, { once: true });
+    document.addEventListener("readystatechange", () => { if (document.readyState === "complete") done(); });
+  });`;
+
 function cancelled(event: WkEvent): boolean {
   return event.phase === "fail" && event.domain === "NSURLErrorDomain" && event.code === -999;
+}
+
+function began(event: WkEvent): boolean {
+  return event.type === "nav" && ["start", "blocked"].includes(event.phase);
 }
 
 // WebKit can tell of a new load before it ends the one it replaced, so a start counts until an end matches it.
@@ -349,9 +370,11 @@ export class Page {
     if (name === "dialog") return this.wire.dialogFor(this);
     if (name === "load" || name === "domcontentloaded" || name === "close") {
       const want = name === "close" ? (e: WkEvent) => e.type === "closed" : (e: WkEvent) => e.type === "nav" && e.phase === (name === "load" ? "finish" : "commit");
-      await this.wire.feed.wait(e => e.page === this.id && want(e), timeout, seq).catch(() => {
+      const deadline = Date.now() + timeout;
+      const end = await this.wire.feed.wait(e => e.page === this.id && want(e), timeout, seq).catch(() => {
         throw new TimeoutError(`page.waitForEvent: Timeout ${timeout}ms exceeded while waiting for event "${name}"`);
       });
+      if (name === "domcontentloaded") await this.parsed("waitForEvent", end.seq, ["finish"], deadline, timeout);
       return this.proxy;
     }
     throw new MissingError(`page.waitForEvent("${name}") isn't available in Hush's WebKit engine, which has no CDP, so read the events in each result instead`);
@@ -417,7 +440,8 @@ export class Page {
   async content(): Promise<string> { return this.hush(null, "return document.documentElement ? document.documentElement.outerHTML : ''"); }
 
   // A dialog during the load holds the load, so goto waits on through it as Playwright's does, and execute pauses.
-  async goto(url: string, options: { timeout?: number; waitUntil?: string } = {}): Promise<null> {
+  async goto(url: string, options: LoadWait = {}): Promise<null> {
+    const until = loadState("goto", "waitUntil", options.waitUntil);
     const timeout = options.timeout ?? this.navigationTimeout;
     const target = new URL(url, this.address === "about:blank" ? undefined : this.address).href;
     const seq = this.wire.feed.seq;
@@ -427,11 +451,13 @@ export class Page {
       await this.wire.feed.wait(e => e.page === this.id && e.type === "url" && e.url === target, 2000, seq).catch(() => {});
       return null;
     }
-    const ends = options.waitUntil === "commit" ? ["commit", "fail", "blocked"] : ["finish", "fail", "blocked"];
+    const ends = [until === "load" ? "finish" : "commit", "fail", "blocked"];
     const log = `\nCall log:\n  - navigating to "${target}", waiting until "${options.waitUntil ?? "load"}"`;
     const deadline = Date.now() + timeout;
-    const ended = (after: number) => this.settled("goto", e => e.type === "nav" && ends.includes(e.phase),
-      Math.max(1, deadline - Date.now()), after, log, timeout);
+    const ended = async (after: number) => {
+      const end = await this.settled("goto", e => e.type === "nav" && ends.includes(e.phase), Math.max(1, deadline - Date.now()), after, log, timeout);
+      return until === "domcontentloaded" && end.phase === "commit" ? this.parsed("goto", end.seq, ["finish", "fail", "blocked"], deadline, timeout, log) : end;
+    };
     let end = await ended(seq);
     // A site's own redirect cancels the load it replaces, so the wait goes on with the load that follows.
     while (cancelled(end) && await this.replaced(end.seq, deadline)) end = await ended(end.seq);
@@ -440,24 +466,73 @@ export class Page {
     return null;
   }
 
-  async reload(options: { timeout?: number } = {}) { return this.history("reload", options.timeout); }
-  async goBack(options: { timeout?: number } = {}) { return this.history("back", options.timeout); }
-  async goForward(options: { timeout?: number } = {}) { return this.history("forward", options.timeout); }
+  async reload(options: LoadWait = {}) { return this.history("reload", "reload", options); }
+  async goBack(options: LoadWait = {}) { return this.history("back", "goBack", options); }
+  async goForward(options: LoadWait = {}) { return this.history("forward", "goForward", options); }
 
-  // A page from the back-forward cache or a pushState entry reports no load, so the address change ends the wait too.
-  private async history(to: string, timeout = this.navigationTimeout): Promise<null> {
+  // A pushState entry reports no load, so the address change ends the wait when no load comes with it.
+  private async history(to: string, method: string, options: LoadWait): Promise<null> {
+    const until = loadState(method, "waitUntil", options.waitUntil);
+    const timeout = options.timeout ?? this.navigationTimeout;
     const seq = this.wire.feed.seq;
     const { moved } = await this.call("go", { to });
     if (!moved) return null;
-    await this.settled(to === "reload" ? "reload" : to === "back" ? "goBack" : "goForward",
-      e => (e.type === "nav" && ["finish", "fail"].includes(e.phase)) || (to !== "reload" && e.type === "url"), timeout, seq);
-    return null;
+    const deadline = Date.now() + timeout;
+    const ends = [until === "load" ? "finish" : "commit", "fail", "blocked"];
+    const first = await this.settled(method, e => began(e) || e.stayed === true || (to !== "reload" && e.type === "url"), timeout, seq);
+    const load = first.type === "url" ? await this.arrived(seq) : first;
+    if (!load || load.stayed) return null;
+    const ended = (after: number) => this.settled(method, e => e.type === "nav" && ends.includes(e.phase), Math.max(1, deadline - Date.now()), after, "", timeout);
+    let end = await ended(load.seq - 1);
+    // WebKit can tell of the end of the load this one replaced after this one began.
+    while (cancelled(end) && inFlight(this.wire.feed.since(-1, this.id).filter(e => e.seq <= end.seq))) end = await ended(end.seq);
+    if (until === "domcontentloaded" && end.phase === "commit") end = await this.parsed(method, end.seq, ["finish", "fail", "blocked"], deadline, timeout);
+    if (end.phase !== "blocked") return null;
+    // A step moves the address before Hush refuses it and WebKit puts it back after, so a read lets that reach the feed.
+    await this.hush(null, "return 0").catch(() => {});
+    throw new Error(`page.${method}: net::ERR_BLOCKED_BY_CLIENT at ${end.url}`);
+  }
+
+  private async parsed(method: string, after: number, ends: string[], deadline: number, said: number, log = ""): Promise<WkEvent> {
+    for (;;) {
+      const left = Math.max(1, deadline - Date.now());
+      // A read fails when its document goes, and then the feed tells what came next.
+      const read = this.call("js", { body: parsedDocument, args: {} }, left)
+        .then((): WkEvent => ({ type: "nav", phase: "parsed", seq: after }), error => { if (error instanceof ToolError) throw error; return never(); });
+      const end = await Promise.race([read, this.settled(method, e => e.type === "nav" && (e.phase === "commit" || ends.includes(e.phase)), left, after, log, said)]);
+      if (end.phase !== "commit") return end;
+      after = end.seq;
+    }
+  }
+
+  // A step in the history moves the address a few ms before its load begins, so only the page itself can tell that no load comes.
+  private async arrived(after: number): Promise<WkEvent | undefined> {
+    const here = () => this.hush(null, "return location.href === new URL(url).href", { url: this.address }).catch(() => true);
+    const answered = (ms: number) => this.wire.feed.wait(e => e.page === this.id && (began(e) || e.stayed === true), ms, after);
+    // WebKit can spell an address another way than Hush, so the reads stop after 500 ms and a load that starts later is missed.
+    const over = answered(500)
+      // A Leave this page? holds the load until it's answered, so the wait goes on while one was asked.
+      .catch(() => { if (this.wire.feed.since(after, this.id).some(e => e.type === "dialog" && e.kind === "beforeunload")) return answered(this.navigationTimeout); })
+      .then(() => true, () => true);
+    while (!(await settled(this.wire, Promise.race([over, here()]))));
+    return this.wire.feed.since(after, this.id).find(began);
+  }
+
+  // The address moves before its load commits, so until then the page can still show the old document under the new address.
+  private async landed(method: string, deadline: number, said: number) {
+    for (;;) {
+      const seen = this.wire.feed.since(-1, this.id).filter(e => e.type === "nav"), after = seen.at(-1)?.seq ?? 0;
+      const last = seen.findLast(e => ["start", "commit"].includes(e.phase));
+      if (last?.phase === "start" && inFlight(seen)) {
+        await this.settled(method, e => e.type === "nav" && ["commit", "fail", "blocked"].includes(e.phase), Math.max(1, deadline - Date.now()), after, "", said);
+        if (this.wire.feed.since(after, this.id).some(e => e.phase === "blocked")) return;
+      } else if (!(await this.arrived(after))) return;
+    }
   }
 
   private async replaced(failed: number, deadline: number): Promise<boolean> {
-    const own = (e: WkEvent) => e.page === this.id && e.type === "nav";
     if (inFlight(this.wire.feed.since(-1, this.id).filter(e => e.seq <= failed))) return true;
-    return this.wire.feed.wait(e => own(e) && ["start", "blocked"].includes(e.phase), Math.min(1000, Math.max(1, deadline - Date.now())), failed)
+    return this.wire.feed.wait(e => e.page === this.id && began(e), Math.min(1000, Math.max(1, deadline - Date.now())), failed)
       .then(() => true, () => false);
   }
 
@@ -619,13 +694,24 @@ export class Page {
     if (this.wire.stopped) await never();
   }
 
-  async waitForURL(match: string | RegExp | ((url: URL) => boolean), options: { timeout?: number } = {}) {
-    const test = (url: string) => urlMatches(match, url);
-    await settled(this.wire, poll(async () => test(this.address) && !(await this.call("state")).loading, options.timeout ?? this.navigationTimeout, "page.waitForURL"));
+  async waitForURL(match: string | RegExp | ((url: URL) => boolean), options: LoadWait = {}) {
+    const until = loadState("waitForURL", "waitUntil", options.waitUntil);
+    const timeout = options.timeout ?? this.navigationTimeout, deadline = Date.now() + timeout;
+    const there = async () => urlMatches(match, this.address) && (until !== "load" || !(await this.call("state")).loading);
+    await settled(this.wire, (async () => {
+      do {
+        await poll(there, Math.max(0, deadline - Date.now()), "page.waitForURL", timeout);
+        if (until !== "load") await this.landed("waitForURL", deadline, timeout);
+        if (until === "domcontentloaded") await this.parsed("waitForURL", this.wire.feed.seq, ["finish", "fail"], deadline, timeout);
+      } while (!urlMatches(match, this.address));
+    })());
   }
 
-  async waitForLoadState(_state?: string, options: { timeout?: number } = {}) {
-    await poll(async () => !(await this.call("state")).loading, options.timeout ?? this.navigationTimeout, "page.waitForLoadState");
+  async waitForLoadState(state?: string, options: { timeout?: number } = {}) {
+    const until = loadState("waitForLoadState", "state", state);
+    const timeout = options.timeout ?? this.navigationTimeout;
+    if (until === "load") return poll(async () => !(await this.call("state")).loading, timeout, "page.waitForLoadState");
+    await settled<unknown>(this.wire, until === "commit" ? Promise.resolve() : this.parsed("waitForLoadState", this.wire.feed.seq, ["finish", "fail"], Date.now() + timeout, timeout));
   }
 
   // The ai snapshot with each iframe's own snapshot under its line, the way Playwright stitches frames.
@@ -834,6 +920,7 @@ function mouseButton(button: string | undefined, what: string): string {
   throw new MissingError(`${what} with button "${button}" isn't available in Hush's WebKit engine, which sends the left and right buttons only`);
 }
 
+type LoadWait = { timeout?: number; waitUntil?: string };
 type EventWait = { timeout?: number; predicate?: (value: any) => unknown } | ((value: any) => unknown);
 type ClickOptions = { clickCount?: number; button?: string; modifiers?: string[]; position?: Point; timeout?: number; force?: boolean };
 type Files = string | string[] | FilePayload | FilePayload[];

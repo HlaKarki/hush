@@ -18,6 +18,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - Claude hears which argument it got wrong when it calls one of Hush's tools badly. Hush used to ignore the argument and carry on without it.
 - Claude's clicks land in a frame the page shrinks, zooms or turns, such as a scaled preview. They used to miss.
 - Claude hears when it clicked a disabled button, where before the click looked like it worked.
+- The README's command for adding Hush to Claude Code in a terminal now stops a project folder from loading its own code into Hush's agent. If you added Hush with the old command, remove it and add it again with the new one.
 
 ## 2026-12-26
 

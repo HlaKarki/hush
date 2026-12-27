@@ -73,8 +73,10 @@ Ask Claude inside Hush needs no setup. To let Claude Code in a terminal run task
 1. Add hush-agent as an MCP server.
 
    ```sh
-   claude mcp add --scope user hush bun "$PWD/agent/src/main.ts"
+   claude mcp add --scope user hush -- bun --no-env-file --config=/dev/null "$PWD/agent/src/main.ts"
    ```
+
+   Keep the two options. Claude Code starts hush-agent in the folder you opened it in, and without them bun loads that folder's `bunfig.toml` and `.env`, so a project you cloned could run its own code inside the agent. If you added hush-agent with an earlier form of this command, run `claude mcp remove --scope user hush` and add it again.
 
 2. Link the skill that tells Claude how to pick a Space, when to hand a step to you and when to ask for your approval.
 

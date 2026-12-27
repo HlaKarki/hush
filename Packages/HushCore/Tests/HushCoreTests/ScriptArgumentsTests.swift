@@ -56,12 +56,24 @@ import HushCore
     }
 
     @Test func theKernelsBytesReadAsArgumentsAndStopBeforeTheEnvironment() {
-        func bytes(_ count: Int32, _ text: String) -> [UInt8] { withUnsafeBytes(of: count) { Array($0) } + Array(text.utf8) }
-        let read = ScriptHost.Launch(bytes: bytes(3, "/x/bun\0\0\0\0bun\0\0a b\0HOME=/me\0"))
+        let read = ScriptHost.Launch(bytes: bytes(3, "/x/bun\0\0bun\0\0a b\0HOME=/me\0"))
         #expect(read?.path == "/x/bun")
         #expect(read?.arguments == ["bun", "", "a b"])
-        #expect(ScriptHost.Launch(bytes: bytes(2, "/x/bun\0bun\0sync.js"))?.arguments == ["bun", "sync.js"])
-        #expect(ScriptHost.Launch(bytes: bytes(0, "/x/bun\0"))?.arguments == [])
+        #expect(ScriptHost.Launch(bytes: bytes(2, "/x/node\0node\0sync.js"))?.arguments == ["node", "sync.js"])
+        #expect(ScriptHost.Launch(bytes: bytes(0, "/x/bun\0\0"))?.arguments == [])
+        #expect(ScriptHost.Launch(bytes: bytes(1, "/x/bun"))?.arguments == [])
         #expect(ScriptHost.Launch(bytes: [1, 0]) == nil)
+    }
+
+    @Test(arguments: ["/x/bun", "/x/node", "/x/node8", "/x/python", "/x/python3", "/x/python3.", "/x/python3.1", "/x/python3.14"])
+    func anEmptyFirstArgumentKeepsItsPlace(_ path: String) {
+        let padding = String(repeating: "\0", count: 8 - path.utf8.count % 8)
+        let read = ScriptHost.Launch(bytes: bytes(3, path + padding + "\0/a.js\0/b.js\0HOME=/me\0"))
+        #expect(read?.path == path)
+        #expect(read?.arguments == ["", "/a.js", "/b.js"])
+    }
+
+    private func bytes(_ count: Int32, _ text: String) -> [UInt8] {
+        withUnsafeBytes(of: count) { Array($0) } + Array(text.utf8)
     }
 }

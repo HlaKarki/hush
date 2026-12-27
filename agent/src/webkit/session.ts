@@ -440,6 +440,8 @@ export class WebKitSession implements Wire {
 
   private finishedLate(paused: Paused, outcome: Outcome) {
     if (paused.claimed) return;
+    // Code that pauses twice waits here twice, so the first one through reports it.
+    paused.claimed = true;
     if (this.paused === paused) this.paused = undefined;
     const { value } = outcome, failure = outcome.failure ?? paused.script.refused;
     this.push(failure ? { type: "finished", ok: false, error: describe(failure) } : { type: "finished", ok: true, value: render(value) });

@@ -17,6 +17,11 @@ test("a pattern matches a URL the way Playwright's own matcher does", () => {
   expect(urlMatches(url => url.searchParams.get("x") === "1", "http://a/api?x=1")).toBe(true);
 });
 
+test("a match runs Playwright's matcher and loads none of its other code", () => {
+  expect(urlMatches("**/{a,b}/*", "http://a/b/c")).toBe(true);
+  expect(Object.keys(require.cache).filter(path => path.includes("playwright-core"))).toEqual([]);
+});
+
 test("a redirect ends its first hop and links the next one, which takes the response", async () => {
   const events = heard([
     { type: "request", id: "7", url: "http://a/old", method: "GET", resourceType: "document" },

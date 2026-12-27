@@ -1,8 +1,7 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { pageSource } from "../edge/playwright";
 
-// Playwright keeps its injected script as one string literal in coreBundle.js, so a page with no CDP runs that same
-// script in Hush's own world and gets Playwright's selectors, actionability checks and ai snapshots.
+// WebKit has no CDP, so a page runs Playwright's own injected script in Hush's world and gets its selectors,
+// actionability checks and ai snapshots.
 let made: { script: string; hook: string } | undefined;
 
 export function pageScripts(): { script: string; hook: string } {
@@ -11,17 +10,7 @@ export function pageScripts(): { script: string; hook: string } {
 }
 
 function build(): { script: string; hook: string } {
-  const bundle = join(import.meta.dir, "../../node_modules/playwright-core/lib/coreBundle.js");
-  const text = readFileSync(bundle, "utf8");
-  const start = text.indexOf("source3 = '");
-  if (start < 0) throw new Error("playwright-core's coreBundle.js has no injected script source, so the WebKit driver can't load");
-  const open = start + "source3 = ".length;
-  let end = open + 1;
-  for (; end < text.length; end++) {
-    if (text[end] === "\\") { end++; continue; }
-    if (text[end] === "'") break;
-  }
-  let source: string = new Function(`return ${text.slice(open, end + 1)}`)();
+  let source = pageSource();
   // Chromium's UA sheet gives a link cursor: pointer while WebKit draws the hand without it, so links read as pointer here too.
   const cursorRead = "const cursor = style.cursor;";
   if (!source.includes(cursorRead)) throw new Error("the injected script no longer reads style.cursor the way the WebKit driver patches it");

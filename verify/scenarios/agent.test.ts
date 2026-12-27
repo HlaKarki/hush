@@ -284,6 +284,52 @@ test("a goto a site's own redirect cancels ends on the page that replaced it, an
   }
 });
 
+// Stall's document is there at once while its load never ends.
+test("a wait for domcontentloaded ends once the document is parsed, and a block, a redirect, a failure, a dialog and the limit end it as they end a full load", async () => {
+  expect((await mcp.tool("task_start", { name: "parsed", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
+  const run = (code: string) => mcp.tool("execute", { task: "parsed", code });
+  const go = (url: string, more = "") => run(`await page.goto(${JSON.stringify(url)}, { waitUntil: "domcontentloaded"${more} }); return await page.title()`);
+  try {
+    const waits = await run(`const parsed = { waitUntil: "domcontentloaded" }, seen = [];
+      const at = async () => seen.push(await page.evaluate(() => [document.title, document.readyState, performance.getEntriesByType("navigation")[0].domContentLoadedEventEnd > 0].join(" ")));
+      await page.goto(${JSON.stringify(fixtures.url("/stall"))}, parsed); await at();
+      await page.waitForLoadState("domcontentloaded"); await page.waitForURL("**/stall", parsed); await at();
+      await Promise.all([page.waitForEvent("domcontentloaded"), page.reload(parsed)]); await at();
+      await page.goto(${JSON.stringify(fixtures.url("/third"))}); await page.goBack(parsed); seen.push(await page.title());
+      await page.goForward(parsed); seen.push(await page.title());
+      await page.goto(${JSON.stringify(fixtures.url("/second"))}); await page.goBack(); await at();
+      await page.evaluate(() => history.pushState(null, "", "#pushed")); await page.waitForURL("**/third#pushed"); await page.goBack(); return [...seen, page.url()]`);
+    expect(waits.text).toStartWith(`value: ${JSON.stringify([...Array(3).fill("Stalled interactive true"), "Stalled", "Third", "Third complete true", fixtures.url("/third")])}\n`);
+
+    // The address moves when the load starts, so the held answer leaves the old page under the new address until the script asks for its release.
+    const asked = fixtures.held();
+    fixtures.holdPage("/second");
+    const moved = run(`await page.evaluate(() => { location.href = "/second" });
+      while (!page.url().endsWith("/second")) await page.waitForTimeout(10);
+      const ends = [], waits = ["commit", "domcontentloaded"].map(async waitUntil => { await page.waitForURL("**/second", { waitUntil }); ends.push(waitUntil + " " + await page.title()); });
+      for (let reads = 0; reads < 4; reads++) await page.title();
+      const early = [...ends]; await Promise.all([fetch(${JSON.stringify(fixtures.url("/held"))}), ...waits]); return { early, ends: ends.sort() }`);
+    await hush.waitFor("the script's ask for the page", () => fixtures.held() > asked);
+    fixtures.releasePages();
+    fixtures.release();
+    expect((await moved).text).toStartWith(`value: ${JSON.stringify({ early: [], ends: ["commit Second", "domcontentloaded Second"] })}\n`);
+
+    expect((await go(fixtures.url("/only-frames-held"), ", timeout: 600")).text).toStartWith("code_failed: TimeoutError: page.goto: Timeout 600ms exceeded.");
+    expect((await run(`for (const url of ${JSON.stringify([fixtures.url("/hop-late"), fixtures.url("/stalls")])}) await page.goto(url, { waitUntil: "domcontentloaded" }); return await page.title()`)).text).toStartWith("value: Second\n");
+    expect((await go(away("/second"))).text).toStartWith("blocked_origin: ");
+    expect((await go("http://127.0.0.1:1/")).text).toStartWith("code_failed: page.goto: ");
+    expect((await go(fixtures.url("/alert"))).text).toStartWith("paused: ");
+    expect((await mcp.tool("dialog", { task: "parsed", accept: true })).text).toStartWith("value: after alert\n");
+
+    for (const wrong of [`goto("/third", { waitUntil: "ready" })`, `reload({ waitUntil: "ready" })`, `goBack({ waitUntil: "ready" })`, `waitForURL("**", { waitUntil: "ready" })`, `waitForLoadState("ready")`]) {
+      expect((await run(`await page.${wrong}`)).text).toMatch(/^code_failed: page\.\w+: (waitUntil|state): expected one of \(load\|domcontentloaded\|networkidle\|commit\)/);
+    }
+  } finally {
+    fixtures.releasePages();
+    await mcp.tool("task_end", { task: "parsed" });
+  }
+});
+
 test("locator.evaluate runs on the page's own element, in a frame and in an open shadow root too, and leaves nothing in the page", async () => {
   expect((await mcp.tool("task_start", { name: "switch", space: "general", allow: ["127.0.0.1"] })).isError).toBe(false);
   const run = (code: string) => mcp.tool("execute", { task: "switch", code });
@@ -975,6 +1021,32 @@ test("a goto to another site from a page the agent clicked asks Leave this page?
   await mcp.tool("execute", { task: "crossing", code: leave });
   expect((await mcp.tool("dialog", { task: "crossing", accept: true })).text).toStartWith(`value: left\npage p1: Third\nurl: ${away}\n`);
   expect((await mcp.tool("task_end", { task: "crossing" })).isError).toBe(false);
+});
+
+test("a reload and a step back wait for the answer to a page's Leave this page?, and Stay leaves the page and its address", async () => {
+  await mcp.tool("task_start", { name: "steps", space: "general", allow: ["127.0.0.1", "pay.test"] });
+  const unload = fixtures.url("/beforeunload"), third = fixtures.url("/third"), other = third.replace("127.0.0.1", "pay.test");
+  const ask = async (from: string, step: string) => {
+    const asked = await mcp.tool("execute", { task: "steps", code: `await page.goto(${JSON.stringify(from)}); await page.goto(${JSON.stringify(unload)});
+      await page.waitForFunction(() => document.title === "Unload ready"); await page.click("p"); await page.${step}; return page.url() + " " + await page.title()` });
+    expect(asked.text).toStartWith("paused: ");
+    expect(asked.text).toContain(`  p1 beforeunload "", open`);
+  };
+  const answer = async (accept: boolean) => (await mcp.tool("dialog", { task: "steps", accept })).text.split("\n")[0];
+  try {
+    for (const [from, step] of [[third, "reload({ timeout: 5000 })"], [third, "goBack({ timeout: 5000 })"], [other, "goBack({ timeout: 5000 })"]] as const) {
+      await ask(from, step);
+      expect(`${step} to ${from}: ${await answer(false)}`).toBe(`${step} to ${from}: value: ${unload} Unload armed`);
+      await mcp.tool("execute", { task: "steps", code: `await page.goto(${JSON.stringify(third)})` });
+      expect(await answer(true)).toBe("page p1: Third");
+    }
+    for (const from of [third, other]) {
+      await ask(from, "goBack({ timeout: 5000 })");
+      expect(await answer(true)).toBe(`value: ${from} Third`);
+    }
+  } finally {
+    await mcp.tool("task_end", { task: "steps" });
+  }
 });
 
 test("a dialog nobody answers is dismissed by Hush, and the next execute runs", async () => {

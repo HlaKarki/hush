@@ -22,12 +22,14 @@ test("a clock rings once its time ran, and only once", () => {
 test("held time costs nothing, and a second run or hold changes nothing", () => {
   const limit = clock(100);
   jest.advanceTimersByTime(500);
-  limit.run();
-  jest.advanceTimersByTime(60);
-  limit.run();
-  limit.hold();
-  jest.advanceTimersByTime(5000);
-  limit.hold();
+  for (let turn = 0; turn < 2; turn++) {
+    limit.run();
+    jest.advanceTimersByTime(30);
+    limit.run();
+    limit.hold();
+    jest.advanceTimersByTime(5000);
+    limit.hold();
+  }
   expect(rings).toBe(0);
   limit.run();
   jest.advanceTimersByTime(39);

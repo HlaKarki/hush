@@ -190,6 +190,8 @@ extension ProfileExtensions {
         run.executableURL = URL(fileURLWithPath: "/bin/sh")
         // An archive's list can lie about its sizes, so the shell caps what the unpacker may write to one file.
         run.arguments = ["-c", "ulimit -f \(limits.bytes / 512); exec /usr/bin/unzip -q -o \"$1\" -d \"$2\"", "sh", archive.path, tree.path]
+        // A shell runs functions it finds in its environment, so it gets none of Hush's, where a ulimit could be anyone's code.
+        run.environment = ["PATH": "/usr/bin:/bin"]
         run.standardInput = FileHandle.nullDevice
         run.standardOutput = FileHandle.nullDevice
         run.standardError = FileHandle.nullDevice

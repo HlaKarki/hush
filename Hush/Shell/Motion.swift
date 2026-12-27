@@ -441,55 +441,6 @@ enum Motion {
         record(Entry(view: name, kind: "blend", duration: duration, scale: nil, reduced: reduced, count: views.reduce(0) { $0 + $1.subviews.count }))
     }
 
-    // A scroll moves content that stays on screen, so it eases in and out instead of using the entrance curve.
-    // The returned call stops the scroll where it is, and done never runs after it.
-    static func scroll(_ clip: NSClipView, to point: NSPoint, name: String, duration: CFTimeInterval,
-                       done: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
-        let reduced = reduced
-        record(Entry(view: name, kind: "scroll", duration: reduced ? nil : duration, scale: nil, reduced: reduced))
-        guard !reduced else {
-            clip.setBoundsOrigin(point)
-            (clip.superview as? NSScrollView)?.reflectScrolledClipView(clip)
-            done()
-            return {}
-        }
-        var over = false
-        func finish(_ kind: String) {
-            over = true
-            record(Entry(view: name, kind: kind, duration: nil, scale: nil, reduced: false))
-        }
-        func jump(to point: NSPoint) {
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0
-                clip.animator().setBoundsOrigin(point)
-            }
-        }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.645, 0.045, 0.355, 1)
-            clip.animator().setBoundsOrigin(point)
-        } completionHandler: {
-            MainActor.assumeIsolated {
-                guard !over else { return }
-                finish("land")
-                (clip.superview as? NSScrollView)?.reflectScrolledClipView(clip)
-                done()
-            }
-        }
-        // AppKit scrolls on the screen's frames and none come with the display asleep, so an instant scroll takes over once the time is up.
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.1) {
-            MainActor.assumeIsolated {
-                guard !over else { return }
-                jump(to: point)
-            }
-        }
-        return {
-            guard !over else { return }
-            finish("stop")
-            jump(to: clip.bounds.origin)
-        }
-    }
-
     static func halt(_ view: NSView) {
         view.layer?.removeAnimation(forKey: "hush.slide")
         view.layer?.setValue(nil, forKey: "hush.slide")
@@ -518,9 +469,12 @@ enum Motion {
 
 extension Motion {
     // A docked sidebar or panel resizes the page as it moves, so Dock steps real frames where the rest of Motion moves only layers.
+    // The answer card's jump to its end steps through one too, so nothing of AppKit's still runs once the user's scroll stops it.
     @MainActor
     final class Dock: NSObject {
         private let name: String
+        private let kind: String?
+        private let curve: DockMotion.Curve
         private weak var host: NSView?
         private(set) var shown: Double
         // How many frames the move in hand, or the last one, has stepped, for a test.
@@ -531,8 +485,10 @@ extension Motion {
         var onStep: (Double) -> Void = { _ in }
         var onEnd: () -> Void = {}
 
-        init(name: String, host: NSView, shown: Double) {
+        init(name: String, host: NSView, shown: Double, kind: String? = nil, curve: DockMotion.Curve = DockMotion.curve) {
             self.name = name
+            self.kind = kind
+            self.curve = curve
             self.host = host
             self.shown = shown
         }
@@ -545,8 +501,8 @@ extension Motion {
         // A move that starts mid-way goes on from the share that shows.
         func move(to target: Double, full: Double) {
             stop()
-            let run = DockMotion.Run(from: shown, to: target, start: now, full: full)
-            Motion.record(Entry(view: name, kind: target > shown ? "show" : "hide", duration: run.duration, scale: nil, reduced: false,
+            let run = DockMotion.Run(from: shown, to: target, start: now, full: full, curve: curve)
+            Motion.record(Entry(view: name, kind: kind ?? (target > shown ? "show" : "hide"), duration: run.duration, scale: nil, reduced: false,
                                 offset: shown))
             self.run = run
             steps = 0

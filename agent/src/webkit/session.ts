@@ -760,7 +760,7 @@ export class WebKitSession implements Wire {
     const events: TaskEvent[] = this.dropped ? [{ type: "dropped", count: this.dropped }, ...this.queue] : this.queue;
     this.queue = [];
     this.dropped = 0;
-    const holding = [...this.byId.values()].flatMap(({ id, page }): TaskEvent[] => page.holding ? [{ type: "holding", page: id, button: page.holding }] : []);
+    const holding = [...this.byId.values()].flatMap(({ id, page }) => page.holding.map((button): TaskEvent => ({ type: "holding", page: id, button })));
     return [...events, ...holding];
   }
 

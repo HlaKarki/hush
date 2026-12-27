@@ -1440,7 +1440,8 @@ test("a stopped script leaves the pointer, the held button and the current page 
       await Bun.sleep(700);
       agent.notify("notifications/cancelled", { requestId: run.id });
     };
-    const down = (button = "left") => `\n  p1 still has the ${button} mouse button down, so let go with page.mouse.up()`;
+    const lift = (button = "left", page = "p1") => `use("${page}").mouse.up({ button: "${button}" })`;
+    const down = (button = "left", page = "p1") => `\n  ${page} still has the ${button} mouse button down, so let go with ${lift(button, page)}`;
     const trail = `await page.evaluate(() => { window.trail = []; for (const type of ["mousedown", "mouseup"]) addEventListener(type, e => trail.push([type, e.button, e.clientX, e.clientY].join(" ")), true) });`;
     const letGo = "await page.mouse.up(); return await page.evaluate(() => trail.splice(0).join())";
 
@@ -1473,6 +1474,20 @@ test("a stopped script leaves the pointer, the held button and the current page 
     await hush.waitFor("the page the stopped script opened", s => onTask(s, "holding").pages.length === 2);
     const pages = await execute("return pages().map(page => page.id + ' ' + page.current).join()");
     expect(pages.text).toStartWith("value: p1 true,p2 false\npage p1: ");
+
+    const both = await execute(`await page.mouse.move(70, 70); await page.mouse.down(); await page.mouse.down({ button: "right" })`);
+    expect(both.text).toContain(down() + down("right"));
+    const one = await execute(`await page.mouse.click(70, 70, { button: "right" })`);
+    expect(one.text).toContain(down());
+    expect(one.text).not.toContain(down("right"));
+    const other = await execute(`await use("p2").mouse.down()`);
+    expect(other.text).toContain("\npage p2: ");
+    expect(other.text).toContain(down() + down("left", "p2"));
+    const lifted = await execute(`await ${lift()}; return await use("p1").evaluate(() => trail.splice(0).at(-1))`);
+    expect(lifted.text).toStartWith("value: mouseup 0 70 70\npage p1: ");
+    expect(lifted.text).not.toContain(down());
+    expect(lifted.text).toContain(down("left", "p2"));
+    expect((await execute(`await use("p2").close()`)).text).not.toContain("still has the");
     expect((await agent.tool("task_end", { task: "holding" })).isError).toBe(false);
     expect(await agent.close()).toBe(0);
     expect(agent.stderr).toBe("");

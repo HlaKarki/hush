@@ -314,10 +314,11 @@ test("Claude's shortcuts stay in the page: Cmd+A selects there, a copy or undo t
     popup: null, clipboard: "the user's" });
 });
 
-test("a lent tab Claude can act in opens no file for an agent", async () => {
+test("a lent tab Claude can act in opens no file for an agent, and passes no action on to the user's window", async () => {
   await hush.call("wk.prepare", pageScripts());
   const [page] = (await hush.call("task.pages", { name: "lent-1" })).targetIDs;
   await expect(hush.call("wk.load", { name: "lent-1", page, url: "file:///etc/hosts" })).rejects.toMatchObject({ code: "bad_url" });
+  await expect(hush.call("wk.input", { name: "lent-1", page, kind: "selector", selector: "performClose:" })).rejects.toMatchObject({ code: "bad_args" });
   expect(lendTab(await hush.state()).title).toStartWith("clicks:");
 });
 

@@ -988,6 +988,9 @@ extension HushPage: AgentDriven {
     private static let agentKeys = NSHashTable<NSEvent>.weakObjects()
     static func sentByAgent(_ key: NSEvent) -> Bool { agentKeys.contains(key) }
 
+    // AppKit passes a name the page doesn't take up to the window, and paste: reads the user's clipboard, so only these two run.
+    private static let agentSelectors = ["selectAll:", "deleteBackward:"]
+
     private func input(_ args: [String: JSON]) async throws -> JSON {
         let kind = try args.required("kind")
         let web = try liveView
@@ -1043,8 +1046,11 @@ extension HushPage: AgentDriven {
             client.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
             return ["sent": true]
         case "selector":
-            focusView()
             let selector = try args.required("selector")
+            guard Self.agentSelectors.contains(selector) else {
+                throw ControlFailure("bad_args", "args.selector must be \(Self.agentSelectors.joined(separator: " or "))")
+            }
+            focusView()
             return ["sent": JSON(web.tryToPerform(NSSelectorFromString(selector), with: nil))]
         default:
             throw ControlFailure("bad_args", "args.kind must be click, down, up, drag, move, key, shortcut, insert or selector")

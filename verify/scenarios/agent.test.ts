@@ -1271,6 +1271,27 @@ test("a page script reaches only the tasks of the connection that sent it, and a
   }
 });
 
+// AppKit runs any action name a page's view answers, and paste: would hand an agent the user's clipboard.
+test("an agent's input selects and deletes by name, and runs no other action of the page's view", async () => {
+  await hush.call("debug.clipboard", { text: "from the user" });
+  await hush.call("task.start", { name: "named", space: "general", allow: ["127.0.0.1"] });
+  const { targetID: page } = await hush.call("task.open", { name: "named", url: fixtures.url("/compose") });
+  const title = (s: any) => s.tasks.find((t: any) => t.name === "named")?.pages[1]?.title ?? "";
+  await hush.waitFor("the compose page", s => title(s) === "Compose");
+  const args = { name: "named", page };
+  const send = (selector: string) => hush.call("wk.input", { ...args, kind: "selector", selector }).then(() => "sent", e => e.code);
+  await hush.call("wk.js", { ...args, world: "page", body: `const field = document.querySelector("textarea"); field.focus();
+    field.addEventListener("input", () => { document.title = "[" + field.value + "]" })` });
+  const pasted = await send("paste:");
+  // The page takes input in the order it came, so once the dot shows a paste would show too.
+  await hush.call("wk.input", { ...args, kind: "insert", text: "." });
+  const field = title(await hush.waitFor("the typed dot", s => title(s).includes(".")));
+  expect({ pasted, field }).toEqual({ pasted: "bad_args", field: "[.]" });
+  expect([await send("selectAll:"), await send("deleteBackward:")]).toEqual(["sent", "sent"]);
+  await hush.waitFor("the emptied field", s => title(s) === "[]");
+  await hush.call("task.end", { name: "named" });
+});
+
 // WebKit's public script calls run as a click in the page, so every other call Hush makes in a task page goes without one.
 test("Hush's own scripts give a task page and its frame no activation, while the agent's own script call does", async () => {
   const quiet = (s: any) => s.tasks.find((t: any) => t.name === "quiet")?.pages.at(-1)?.title ?? "";

@@ -799,7 +799,7 @@ test("a click on a disabled control says the page didn't report it, and a click 
     ["a frame its disabled button navigates", inFrame('disabled onpointerdown="location.href = `/hello`"')],
     ["an empty page", ""],
   ];
-  const line = /p\d+ didn't report the click.*/g;
+  const line = /p\d+(?: didn't report the click|'s control at ).*/g;
   const click = (html: string, script = "") => mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/third"))});
     await page.evaluate(async ([html, script]) => { document.body.style.margin = "0"; document.body.innerHTML = html; (0, eval)(script);
       const frame = document.querySelector("iframe"); if (frame) await new Promise(done => { frame.onload = () => done(); }); }, ${JSON.stringify([html, script])});
@@ -812,18 +812,20 @@ test("a click on a disabled control says the page didn't report it, and a click 
   expect(wrong).toEqual([]);
   const off = button.replace("<button", "<button disabled").replace("go", "<b>go</b>");
   const through = button.replace("<button", "<button disabled").replace(`style="`, `style="pointer-events:none;`);
-  const loud = [
-    off,
-    frame(`srcdoc='${off}'`),
-    `<fieldset disabled style="margin:0;border:0;padding:0">${button}</fieldset>`,
-    frame(`srcdoc='${off}'`).replace(`style="`, `style="transform:scale(0.5);transform-origin:0 0;`),
-    through,
-    frame(`srcdoc='${through}'`),
+  const unreported = /^p\d+ didn't report the click at 40, 40, where the control was disabled, so read the page before the next step$/;
+  const passedOn = /^p\d+'s control at 40, 40 is disabled and lets clicks through, so the click went to what is behind it\. Read the page before the next step$/;
+  const loud: [html: string, says: RegExp][] = [
+    [off, unreported],
+    [frame(`srcdoc='${off}'`), unreported],
+    [`<fieldset disabled style="margin:0;border:0;padding:0">${button}</fieldset>`, unreported],
+    [frame(`srcdoc='${off}'`).replace(`style="`, `style="transform:scale(0.5);transform-origin:0 0;`), unreported],
+    [through, passedOn],
+    [frame(`srcdoc='${through}'`), passedOn],
+    [`<div onclick="document.title = 'heard'">${through}</div>`, passedOn],
   ];
-  for (const html of loud) {
+  for (const [html, says] of loud) {
     const missed = await click(html);
-    expect({ html, error: missed.isError, lines: missed.text.match(line) })
-      .toEqual({ html, error: false, lines: [expect.stringMatching(/^p\d+ didn't report the click at 40, 40, where the control was disabled, so read the page before the next step$/)] });
+    expect({ html, error: missed.isError, lines: missed.text.match(line) }).toEqual({ html, error: false, lines: [expect.stringMatching(says)] });
   }
 });
 

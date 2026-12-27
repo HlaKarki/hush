@@ -67,7 +67,7 @@ export interface Wire {
   nextPage(after: number, ms: number): Promise<Page>;
   dialogFor(page: Page): Promise<WkDialog>;
   log(entry: Record<string, unknown>): void;
-  missed(page: string, at: Point): void;
+  missed(page: string, at: Point, through: boolean): void;
 }
 
 type Point = { x: number; y: number };
@@ -766,7 +766,7 @@ export class Page {
     const { through, click, left, born } = target.disabled;
     const now = await this.hush(target.frame, "return { click: globalThis.__hushInput.click, left: globalThis.__hushInput.left, born: performance.timeOrigin }").catch(() => null);
     // Hush tells of no navigation in a frame, so its document says whether it is leaving, and a new one has another birth.
-    if (now?.born === born && now.left === left && (through || now.click === click)) this.wire.missed(this.id, point);
+    if (now?.born === born && now.left === left && (through || now.click === click)) this.wire.missed(this.id, point, through);
   }
 
   // A click that starts a navigation waits for it to commit, like Playwright's click. A same-document move or a

@@ -32,17 +32,20 @@ public struct ScriptHost: Equatable, Sendable {
     public let inlineFlags: Set<String>
     // Letters that take the rest of their own argument as a value, like perl's -MData::Dumper.
     public let attachedLetters: Set<Character>
+    // Words that come before the script, and words that run something other than a script file.
+    let commands: Set<String>
     let inlineWords: Set<String>
     let moduleFlag: String?
     let signers: [Signer]
 
     init(_ name: String, _ signers: [Signer], values: Set<String> = [], inline: Set<String> = [], attached: String = "",
-         inlineWords: Set<String> = [], module: String? = nil) {
+         commands: Set<String> = [], inlineWords: Set<String> = [], module: String? = nil) {
         self.name = name
         self.signers = signers
         valueFlags = values
         inlineFlags = inline
         attachedLetters = Set(attached)
+        self.commands = commands
         self.inlineWords = inlineWords
         moduleFlag = module
     }
@@ -50,19 +53,25 @@ public struct ScriptHost: Equatable, Sendable {
     // Anyone can sign ad hoc, so an interpreter built that way, like Homebrew's node, is a program of its own.
     public static let all: [ScriptHost] = [
         ScriptHost("bun", [.team(identifier: "bun", team: "7FRXF46ZSN")],
-                   values: ["-r", "--preload", "--require", "--import", "--cwd", "--env-file", "--port", "--tsconfig-override"],
-                   inline: ["-e", "--eval", "-p", "--print"]),
+                   values: ["-r", "--preload", "--require", "--import", "--cwd", "--env-file", "--port", "--tsconfig-override", "--timeout"],
+                   inline: ["-e", "--eval", "-p", "--print"], commands: ["run", "test"],
+                   inlineWords: ["x", "exec", "repl", "create", "c", "init", "install", "i", "ci", "add", "a", "update", "remove", "rm", "link", "publish",
+                                 "patch", "pm", "build"]),
         ScriptHost("node", [.team(identifier: "node", team: "HX7739G8FX")],
-                   values: ["-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "-C", "--conditions"],
-                   inline: ["-e", "--eval", "-p", "--print"]),
-        ScriptHost("deno", [.team(identifier: "deno", team: "2H4KBF436B")], values: ["-c", "--config", "--import-map"], inlineWords: ["eval"]),
+                   values: ["-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists", "-C", "--conditions"],
+                   inline: ["-e", "--eval", "-p", "--print"], inlineWords: ["inspect"]),
+        ScriptHost("deno", [.team(identifier: "deno", team: "2H4KBF436B")], values: ["-c", "--config", "--import-map"],
+                   commands: ["run", "watch", "serve", "test", "bench"],
+                   inlineWords: ["eval", "repl", "task", "x", "create", "init", "jupyter", "install", "i", "ci", "add", "remove", "update", "lint",
+                                 "bundle", "compile", "desktop", "publish", "deploy", "sandbox"]),
         ScriptHost("python", [.team(identifier: "python3", team: "BMM5U3QVKW"), .team(identifier: "org.python.python", team: "BMM5U3QVKW"),
                               .apple(identifier: "com.apple.python3")],
                    values: ["-W", "-X"], inline: ["-c"], module: "-m"),
         ScriptHost("ruby", [.apple(identifier: "com.apple.ruby")], values: ["-C", "-E", "-I", "-r"], inline: ["-e"], attached: "0FKTWix"),
         ScriptHost("perl", [.apple(identifier: "com.apple.perl"), .apple(identifier: "com.apple.perl5")],
                    values: ["-I"], inline: ["-e", "-E"], attached: "0CDFMVdilmx"),
-        ScriptHost("uv", [.team(identifier: "sh.astral.uv", team: "2DC432GLL2"), .team(identifier: "sh.astral.uvx", team: "2DC432GLL2")]),
+        ScriptHost("uv", [.team(identifier: "sh.astral.uv", team: "2DC432GLL2"), .team(identifier: "sh.astral.uvx", team: "2DC432GLL2")],
+                   commands: ["run"], inlineWords: ["tool", "sync", "pip", "add", "remove", "build", "init"]),
         ScriptHost("shell", ["sh", "bash", "zsh", "dash", "ksh", "csh"].map { .apple(identifier: "com.apple.\($0)") },
                    values: ["-o", "+o", "--rcfile", "--init-file"], inline: ["-c", "-s"]),
     ]
@@ -77,6 +86,10 @@ public struct ScriptHost: Equatable, Sendable {
     // Code with no file asks the user in every session, so a flag missing from the lists is skipped and never counts as inline.
     public func script(arguments: [String], folder: String, agent: String, resolve: (String) -> String?) -> Script {
         var rest = arguments.dropFirst()
+        // bun reads its command from the first word even when that word is a flag's value, so a command word counts only there.
+        let word = rest.firstIndex { !$0.hasPrefix("-") }
+        if let word, inlineWords.contains(rest[word]) { return .inline }
+        var command = false
         var flags = true
         while let argument = rest.popFirst() {
             if flags, argument == "--" { flags = false; continue }
@@ -92,9 +105,13 @@ public struct ScriptHost: Equatable, Sendable {
                 }
                 continue
             }
-            if inlineWords.contains(argument) { return .inline }
-            let path = argument.hasPrefix("/") ? argument : folder + "/" + argument
-            if let file = resolve(path) { return file == agent ? .agent : .file(file) }
+            if !command, commands.contains(argument) || inlineWords.contains(argument) {
+                guard flags, commands.contains(argument), rest.startIndex - 1 == word else { return .inline }
+                command = true
+                continue
+            }
+            guard let file = resolve(argument.hasPrefix("/") ? argument : folder + "/" + argument) else { return .inline }
+            return file == agent ? .agent : .file(file)
         }
         return .inline
     }

@@ -12,9 +12,12 @@ import HushCore
         let host = try #require(ScriptHost.all.first { $0.name == host })
         return host.script(arguments: [host.name] + arguments, folder: "/work", agent: "/hush/agent/src/main.ts") { path in
             let path = URL(fileURLWithPath: path).standardizedFileURL.path
-            return path == "/link/main.ts" ? "/hush/agent/src/main.ts" : Self.files.contains(path) ? path : nil
+            return Self.links.contains(path) ? "/hush/agent/src/main.ts" : Self.files.contains(path) ? path : nil
         }
     }
+
+    // Each is a link to the agent, so a line that names one for something else must not pass as the agent.
+    private static let links: Set<String> = ["/link/main.ts", "/work/run", "/work/repl", "/work/inspect"]
 
     @Test(arguments: ScriptHost.all)
     func eachListedFlagReadsAsItsKind(_ host: ScriptHost) throws {
@@ -42,10 +45,25 @@ import HushCore
         ("bun", ["--eval=1"], .inline),
         ("bun", ["/link/main.ts"], .agent),
         ("bun", ["../hush/agent/src/main.ts"], .agent),
+        ("bun", ["./evil", "/link/main.ts"], .inline),
+        ("bun", ["./evil", "data.json"], .inline),
+        ("bun", ["run", "evil2.ts"], .inline),
+        ("bun", ["run", "run"], .agent),
+        ("bun", ["--title=x", "run", "sync.js"], .file("/work/sync.js")),
+        ("bun", ["--cwd", "/work", "run", "sync.js"], .inline),
+        ("bun", ["--", "run", "sync.js"], .inline),
+        ("bun", ["repl"], .inline),
+        ("bun", ["--cwd", "repl", "sync.js"], .inline),
         ("node", ["-pe", "1", "sync.js"], .inline),
         ("node", ["--env-file", ".env", "sync.js"], .file("/work/sync.js")),
+        ("node", ["--env-file-if-exists", ".env", "sync.js"], .file("/work/sync.js")),
+        ("node", ["--env-file-if-exists", ".env", "data.json"], .file("/work/data.json")),
+        ("node", ["inspect", "sync.js"], .inline),
+        ("node", ["run", "sync.js"], .agent),
         ("deno", ["run", "-A", "sync.js"], .file("/work/sync.js")),
         ("deno", ["eval", "sync.js"], .inline),
+        ("uv", ["run", "sync.py"], .file("/work/sync.py")),
+        ("python", ["mod", "sync.py"], .inline),
         ("python", ["-um", "http.server", "sync.py"], .module("http.server", folder: "/work")),
         ("python", ["-mhttp.server"], .module("http.server", folder: "/work")),
         ("python", ["-m"], .inline),

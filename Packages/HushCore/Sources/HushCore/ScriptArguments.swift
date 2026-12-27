@@ -48,7 +48,9 @@ public struct ScriptHost: Equatable, Sendable {
 
     // An option can hide the script, a bare word can be a command and the caller can change folders, so only an absolute path given first names it.
     public static func script(arguments: [String], agent: String, resolve: (String) -> String?) -> Script {
-        guard arguments.count > 1, arguments[1].hasPrefix("/"), let file = resolve(arguments[1]) else { return .inline }
+        // `bash <(code)` passes /dev/fd/N, which Hush would look up in its own open files, so nothing under /dev names a script.
+        guard arguments.count > 1, arguments[1].hasPrefix("/"), !arguments[1].hasPrefix("/dev/"),
+              let file = resolve(arguments[1]), !file.hasPrefix("/dev/") else { return .inline }
         return file == agent ? .agent : .file(file)
     }
 

@@ -258,10 +258,10 @@ public enum HistoryRank {
         return 0xD8...0xDF ~= start || start == 0xE0 || start >= 0xF0
     }
 
-    // U+0130, U+037E, U+1FEF and U+212A lowercase or decompose to a plain character, so their first two bytes send a title to the search.
+    // U+037E, U+1FEF and U+212A count as a plain character, so a title that holds the last two bytes of one goes to the search.
     private static func foldsToPlain(_ field: UnsafeBufferPointer<UInt8>) -> Bool {
         zip(field, field.dropFirst()).contains { pair in
-            switch pair { case (0xC4, 0xB0), (0xCD, 0xBE), (0xE1, 0xBF), (0xE2, 0x84): true; default: false }
+            switch pair { case (0xCD, 0xBE), (0xBF, 0xAF), (0x84, 0xAA): true; default: false }
         }
     }
 

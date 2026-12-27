@@ -97,7 +97,13 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     var codeBars: [CodeBar] = []
     private(set) var jumpShown = false
     private var jumping = false
+    private var stopJump: (() -> Void)?
     private var jumpQueued = false
+    // atEnd forgives 4 pt, so a scroll up shorter than that has to say on its own that the user left the end.
+    private var leftEnd = false
+    private var follows: Bool { atEnd && !leftEnd }
+    private var clipTop: CGFloat = 0
+    private var movedUp = false
     var onSend: ((String) -> Void)?
     var onLink: ((URL) -> Void)?
     var onPickModel: ((String?) -> Void)?
@@ -203,6 +209,9 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(clipMoved), name: NSView.boundsDidChangeNotification,
                                                object: scroll.contentView)
+        // A scrollWheel override turns off AppKit's responsive scrolling, so the user's scrolls come from this notification.
+        NotificationCenter.default.addObserver(self, selector: #selector(userScrolled), name: NSScrollView.didLiveScrollNotification,
+                                               object: scroll)
         // A hidden app stops the clock, so coming back has to arm it again.
         NotificationCenter.default.addObserver(self, selector: #selector(appShown), name: NSApplication.didUnhideNotification,
                                                object: nil)
@@ -292,7 +301,7 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         let next = run.model.transcript
         // A repeat drops its oldest turns at the limit, so folds keyed by index would land on other turns.
         if !transcript.isEmpty, !next.isEmpty, transcript.first != next.first { clearThread() }
-        let follow = toEnd || atEnd || next.count != transcript.count
+        let follow = toEnd || follows || next.count != transcript.count
         self.account = account
         transcript = next
         let lastTurnChanged = need != needsYou || pageLink != self.pageLink
@@ -334,13 +343,33 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         showSend()
         needsLayout = true
         layoutSubtreeIfNeeded()
-        if follow { text.scrollToEndOfDocument(nil) }
+        if follow { showEnd() }
         showJump()
         armClock()
     }
 
+    private func showEnd() {
+        leftEnd = false
+        text.scrollToEndOfDocument(nil)
+    }
+
+    private var touchesEnd: Bool { scroll.documentVisibleRect.maxY > text.frame.height - 1 }
+
+    // The text bounces back up from past its end too, so only a move up that leaves the end counts.
+    @objc private func userScrolled() {
+        guard movedUp, !touchesEnd else { return }
+        leftEnd = true
+        guard jumping else { return }
+        jumping = false
+        stopJump?()
+    }
+
     // The clip view also moves while the card lays out, and the button's grow lays out its superview, so it waits a turn.
     @objc private func clipMoved() {
+        let top = scroll.contentView.bounds.minY
+        movedUp = top < clipTop
+        clipTop = top
+        if touchesEnd { leftEnd = false }
         placeFades()
         guard !jumpQueued else { return }
         jumpQueued = true
@@ -380,10 +409,10 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         jumping = true
         showJump()
         let end = NSPoint(x: 0, y: max(0, text.frame.height - scroll.contentView.bounds.height))
-        Motion.scroll(scroll.contentView, to: end, name: "answerCard.scroll", duration: 0.3) { [weak self] in
+        stopJump = Motion.scroll(scroll.contentView, to: end, name: "answerCard.scroll", duration: 0.3) { [weak self] in
             guard let self else { return }
             self.jumping = false
-            self.text.scrollToEndOfDocument(nil)
+            self.showEnd()
             self.showJump()
         }
     }
@@ -391,11 +420,11 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     // The ask takes its room from the transcript, so a chat read at its end keeps its end in view.
     func showAsk(_ shown: ClaudeAsk?, fades: Bool) {
         guard shown != ask.shown else { return }
-        let follow = atEnd
+        let follow = follows
         ask.show(shown)
         needsLayout = true
         layoutSubtreeIfNeeded()
-        if follow { text.scrollToEndOfDocument(nil) }
+        if follow { showEnd() }
         showJump()
         if fades, shown != nil { Motion.enter(ask, name: "answerCard.ask", scale: nil, duration: 0.15) }
     }
@@ -428,7 +457,7 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         let scroll: CGFloat?
     }
 
-    var kept: Kept { Kept(draft: field.stringValue, scroll: run == nil || atEnd ? nil : scroll.contentView.bounds.minY) }
+    var kept: Kept { Kept(draft: field.stringValue, scroll: run == nil || follows ? nil : scroll.contentView.bounds.minY) }
 
     // A tab switch brings the place back at once, so the jump button shows without its grow.
     func restore(_ kept: Kept) {
@@ -436,6 +465,7 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         if let top = kept.scroll {
             scroll.contentView.scroll(to: NSPoint(x: 0, y: min(top, max(0, text.frame.height - scroll.contentView.bounds.height))))
             scroll.reflectScrolledClipView(scroll.contentView)
+            leftEnd = !touchesEnd
         }
         showJump(grows: false)
     }
@@ -465,7 +495,7 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         let below = (ask.isHidden ? 0 : askHeight + ChatAsk.inset) + noteHeight + composerBlock
         let textHeight = max(0, bounds.height - top - below)
         // A line added to the field takes its height from the answer, so an answer read at its end stays at its end.
-        let follow = cardHeight != laidRow && atEnd
+        let follow = cardHeight != laidRow && follows
         laidRow = cardHeight
         header.frame = NSRect(x: 0, y: 0, width: width, height: AnswerHeader.height)
         scroll.frame = NSRect(x: 0, y: top, width: width, height: textHeight)
@@ -473,7 +503,7 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         text.frame.size.width = scroll.contentSize.width
         if let container = text.textContainer, container.size.width - 2 * container.lineFragmentPadding != renderedWidth { renderText() }
         if let manager = text.layoutManager, let container = text.textContainer { manager.ensureLayout(for: container) }
-        if follow { text.scrollToEndOfDocument(nil) }
+        if follow { showEnd() }
         placeCodeBars()
         placeNeedsYou()
         placeWorkIcon()

@@ -188,7 +188,10 @@ extension AppController {
                 }
                 let count = Int(request.args["count"]?.number ?? 1)
                 let dy = request.args["dy"]?.number ?? 0
-                result = try await input.wheel(at: NSPoint(x: x, y: y), dx: dx, dy: dy, count: count)
+                let press = request.args["press"]?.array?.compactMap(\.number)
+                guard press == nil || press?.count == 2 else { throw ControlFailure("bad_args", "args.press must be [x, y]") }
+                result = try await input.wheel(at: NSPoint(x: x, y: y), dx: dx, dy: dy, count: count, pixels: request.args["pixels"]?.bool == true,
+                                               press: press.map { NSPoint(x: $0[0], y: $0[1]) })
             case "debug.menu":
                 result = try input.chooseMenuItem(at: try request.args.point(), title: try request.args.required("title"),
                                             in: try debugOwnWindow(request.args))

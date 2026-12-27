@@ -12,7 +12,7 @@ import { historyFile, longQueries, madeUpHistory, shortKeys, visitedProfile } fr
 
 type Metrics = {
   b1IdleMB: number; b2TenTabsMB: number; b3SwitchP50Ms: number; b3SwitchP95Ms: number; b4ColdStartMs: number;
-  b5ExecuteMs: number; b5DiffChars: number; b6IdleCpuMs: number; b6IdleWakeups: number;
+  b5ExecuteMs: number; b5DiffChars: number; b5LongDiffMs: number; b6IdleCpuMs: number; b6IdleWakeups: number;
   b7StallMs: number; b7IconsMs: number; b7StepMs: number; b7SwitchMs: number;
   b8IdleMB: number; b8StartMs: number; b8SwitchP50Ms: number; b8SwitchP95Ms: number; b8TabMs: number; b8BarMs: number;
   b1BrowserMB: number; b1GpuMB: number; b1RendererMB: number; b1OtherMB: number;
@@ -51,7 +51,7 @@ const slack = 1.1;
 // B7's step mostly times AppKit flashing the menu, which moves with load too. Its stall read about 205 ms while the
 // import dialog's dim was a drawn fill, so its allowance still fails on a hold that long.
 const allowance: Partial<Metrics> = {
-  b6IdleCpuMs: 50, b6IdleWakeups: 40, b5ExecuteMs: 3, b3SwitchP50Ms: 5, b3SwitchP95Ms: 10, b7StallMs: 40, b7IconsMs: 1000, b7StepMs: 20, b7SwitchMs: 10,
+  b6IdleCpuMs: 50, b6IdleWakeups: 40, b5ExecuteMs: 3, b5LongDiffMs: 5, b3SwitchP50Ms: 5, b3SwitchP95Ms: 10, b7StallMs: 40, b7IconsMs: 1000, b7StepMs: 20, b7SwitchMs: 10,
   b8SwitchP50Ms: 5, b8SwitchP95Ms: 10, b8TabMs: 10, b8BarMs: 20,
   // The GPU process settles at one of a few sizes on the same code (B2 at 54 or 66.6 MB, B8 at 34 to 40, B9's strip at
   // 76 or 82), so each allowance covers the sizes seen and still fails on one more readback, which costs about 22 MB.
@@ -92,6 +92,7 @@ const server = Bun.serve({
     if (path === "/start") return html(startPage);
     if (path === "/space") return html(spacePage);
     if (path === "/act") return html(actPage);
+    if (path === "/long") return html(longPage);
     const link = path.match(/^\/link\/(\d+)$/);
     if (link) return html(`<title>Link ${link[1]}</title><h1>Link ${link[1]}</h1><a id="next" href="/link/${Number(link[1]) + 1}">Next</a>`);
     const slow = path.match(/^\/slow\/(\w+)$/);
@@ -142,6 +143,9 @@ function tabPage(n: number) {
 // B10's page: a button that counts its clicks and a field, on a page with as much content as B5's.
 const actPage = `<button id="add" onclick="count.textContent = Number(count.textContent) + 1">Add</button> <output id="count">0</output>
 <label>Note <input id="note"></label>${tabPage(1)}`;
+
+// A snapshot gives each link a line for its name and one for its address, so 1,000 links make 2,000 lines.
+const longPage = `<title>Long</title>${Array.from({ length: 1000 }, (_, i) => `<a href="/link/${i}">Row ${i}</a>`).join("<br>")}`;
 
 // A shaped profile's open tab: B2's page, which also reports its first paint and each frame it draws when shown.
 function shapedPage(n: number) {
@@ -250,8 +254,8 @@ async function firstPaint(name: string, dir?: string) {
 // B4: from spawn to the start page's first contentful paint, on a fresh profile.
 const coldStart = () => firstPaint("b4-cold");
 
-// B5: one agent step over MCP, the way Claude drives a task. An empty execute's round trip, and how much snapshot a
-// one-field change costs on a page with real content.
+// B5: one agent step over MCP, the way Claude drives a task. An empty execute's round trip, how much snapshot a
+// one-field change costs on a page with real content, and a step that changes the first and last line of a long page.
 const agentStep = () => withHush("b5-agent", { cdp: false }, async hush => {
   const mcp = await Mcp.start(join(hush.dir, "control.sock"));
   const step = async (code: string) => {
@@ -271,10 +275,25 @@ const agentStep = () => withHush("b5-agent", { cdp: false }, async hush => {
     }
     const diff = (await step(`await page.fill("#email", "sam@example.edu")`)).split("\nsnapshot changes:\n")[1];
     if (!diff) throw new Error("B5 expected a snapshot diff after one fill");
+    await step(`await page.goto(${JSON.stringify(server.url + "long")})`);
+    const longs: number[] = [];
+    for (let i = 1; i <= 7; i++) {
+      const t0 = performance.now();
+      const text = await step(`await page.evaluate(n => {
+        const links = document.links;
+        links[0].textContent = "First " + n;
+        links[links.length - 1].textContent = "Last " + n;
+      }, ${i})`);
+      longs.push(performance.now() - t0);
+      const changes = text.split("\nsnapshot changes:\n")[1];
+      if (!changes?.includes(`"First ${i}"`) || !changes.includes(`"Last ${i}"`)) throw new Error(`B5 expected a diff with both changed links, got ${text.slice(0, 300)}`);
+    }
     await mcp.tool("task_end", { task: "b5" });
     rounds.sort((a, b) => a - b);
-    const ms = (n: number) => Math.round(n * 10) / 10;
-    return { executeMs: ms(rounds[0]!), medianMs: ms(rounds[10]!), diffChars: diff.length, fullChars };
+    return {
+      executeMs: round(rounds[0]!), medianMs: round(rounds[10]!), diffChars: diff.length, fullChars,
+      longDiffMs: middle(longs), longDiffsMs: longs.map(round),
+    };
   } finally {
     mcp.kill();
   }
@@ -833,6 +852,7 @@ try {
     // Same reason as B4, so the fastest of 20 round trips.
     b5ExecuteMs: b5?.executeMs,
     b5DiffChars: b5?.diffChars,
+    b5LongDiffMs: b5?.longDiffMs,
     b6IdleCpuMs: b6?.cpuMs,
     b6IdleWakeups: b6?.wakeups,
     b7StallMs: b7?.stallMs,

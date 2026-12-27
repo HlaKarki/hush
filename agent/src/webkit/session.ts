@@ -606,7 +606,7 @@ export class WebKitSession implements Wire {
     if (call) this.unwait(call.id);
   }
 
-  // An older Hush has no task.unwait and never waits, so a refusal here means nothing.
+  // An older Hush has no task.unwait and ends an ask's wait at its wait_s, so a refusal here means nothing.
   private unwait(id: string) {
     this.control.call("task.unwait", { call: id }).catch(() => {});
   }
@@ -650,7 +650,11 @@ export class WebKitSession implements Wire {
         }
       }
     };
-    return call ? call.wait(asks(), () => this.unwait(id)) : asks();
+    return (call ? call.wait(asks(), () => {}) : asks()).catch(error => {
+      // Hush can still hold a call that ended here and would give the user's answer to nobody, so tell it to drop the call.
+      this.unwait(id);
+      throw error;
+    });
   }
 
   async handoff(message: string, waitS?: number, call?: Call): Promise<{ answer: "done" | "cancelled"; proof: Proof; events: TaskEvent[] }> {
@@ -691,8 +695,8 @@ export class WebKitSession implements Wire {
     try {
       reply = await this.ask("task.approve", withRun({ name: this.name, summary }), waitS, call);
     } catch (error) {
-      // An ask stays on the user's screen after a cancel, a wait that ran out or a newer ask, so the outline stays too.
-      if (!(error instanceof Cancelled || (error instanceof ControlError && ["approval_pending", "ask_replaced"].includes(error.code)))) await this.unstage();
+      // Hush can still ask the user after this call ends and drops the ask with its outline, so the outline goes only once Hush asks nothing.
+      if (!(error instanceof Cancelled) && !(await this.listed().then(task => !!task?.approval, () => true))) await this.unstage();
       // The user can take the page between the act and the ask, so this waits for the hand back like the act would.
       if (error instanceof ControlError && error.code === "paused") await this.act(call, entry);
       if (error instanceof ControlError && (error.code === "paused" || error.code === "approval_lost")) {
@@ -710,10 +714,13 @@ export class WebKitSession implements Wire {
 
   // Hush keeps an answer no call heard until Claude reads it, and a repeat of the ask takes it.
   private async asking(summary: string): Promise<"waiting" | "answered" | undefined> {
-    const tasks: { name: string; approval?: string | null; answered?: string | null }[] = await this.control.call("task.list");
-    const task = tasks.find(task => task.name === this.name);
+    const task = await this.listed();
     if (task?.approval === summary.trim()) return "waiting";
     if (task?.answered === summary.trim()) return "answered";
+  }
+
+  private async listed(): Promise<{ name: string; approval?: string | null; answered?: string | null } | undefined> {
+    return (await this.control.call("task.list")).find((task: { name: string }) => task.name === this.name);
   }
 
   private async armed(entry: Entry, ref: string): Promise<boolean> {

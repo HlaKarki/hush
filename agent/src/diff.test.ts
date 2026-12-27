@@ -110,6 +110,70 @@ test("a long page whose every line changed comes back in full", () => {
   expect(compareSnapshots(`- generic [ref=e1]:\n${rows(10, 10_000)}`, after)).toEqual({ kind: "full", text: after });
 });
 
+const plain = (count: number) => Array.from({ length: count }, () => `    - listitem: Free`);
+
+test("a changed first and last row among 20,000 equal ones come back as those rows alone", () => {
+  const page = (first: string, last: string) =>
+    [`- list [ref=e1]:`, `    - listitem: ${first}`, ...plain(19_998), `    - listitem: ${last}`].join("\n");
+  expect(compareSnapshots(page("Mon", "Sun"), page("Tue", "Sat"))).toEqual({
+    kind: "diff",
+    text: [
+      `  - list [ref=e1]:`,
+      `-     - listitem: Mon`,
+      `+     - listitem: Tue`,
+      `-     - listitem: Sun`,
+      `+     - listitem: Sat`,
+    ].join("\n"),
+  });
+});
+
+test("five long runs of equal rows come back as the first and last row that changed in each", () => {
+  const parts = [2, 3, 4, 5, 6];
+  const page = (state: string) => [
+    `- main [ref=e1]:`,
+    ...parts.flatMap(part => [`  - list [ref=e${part}]:`, `    - listitem: ${state} first`, ...plain(1_898), `    - listitem: ${state} last`]),
+  ].join("\n");
+  expect(compareSnapshots(page("old"), page("new"))).toEqual({
+    kind: "diff",
+    text: [
+      `  - main [ref=e1]:`,
+      ...parts.flatMap(part => [
+        `    - list [ref=e${part}]:`,
+        `-     - listitem: old first`,
+        `+     - listitem: new first`,
+        `-     - listitem: old last`,
+        `+     - listitem: new last`,
+      ]),
+    ].join("\n"),
+  });
+});
+
+test("1,200 rows replaced on a long page and one line changed far above them leave the kept rows out", () => {
+  const page = (title: string, from: number) => `- heading "${title}" [ref=e1]\n${rows(10, 10_000)}\n${rows(from, 1_200)}\n- text: End`;
+  const marked = (mark: string, from: number) => rows(from, 1_200).replace(/^/gm, `${mark} `);
+  expect(compareSnapshots(page("Inbox (1)", 20_000), page("Inbox (2)", 30_000))).toEqual({
+    kind: "diff",
+    text: [
+      `- - heading "Inbox (1)" [ref=e1]`,
+      `+ - heading "Inbox (2)" [ref=e1]`,
+      marked("-", 20_000),
+      marked("+", 30_000),
+    ].join("\n"),
+  });
+});
+
+test("where two shortest answers exist, the removed lines come before the added ones", () => {
+  const page = (lines: string[]) => [`- list [ref=e1]:`, ...lines.map(name => `  - text: ${name}`), rows(10, 50)].join("\n");
+  expect(textOf(compareSnapshots(page(["a", "b", "c", "a", "b", "b", "a"]), page(["c", "b", "a", "b", "a", "c"])))).toBe([
+    `  - list [ref=e1]:`,
+    `-   - text: a`,
+    `-   - text: b`,
+    `-   - text: a`,
+    `+   - text: a`,
+    `+   - text: c`,
+  ].join("\n"));
+});
+
 const menus = Array.from({ length: 40 }, (_, i) => `    - link "Menu ${i}" [ref=e${i + 10}]`).join("\n");
 const dashboard = `- generic [ref=e1]:
   - navigation [ref=e2]:

@@ -2,8 +2,10 @@ export type SnapshotChange = { kind: "none" } | { kind: "diff"; text: string } |
 
 type Op = { mark: "-" | "+"; index: number };
 
+// Two pages with little in common would keep the search going for seconds, so past this many steps the stretch is split instead.
+const maxSteps = 500_000;
 // Past this many line pairs the table gets too big to be worth it, so a longer stretch first splits at the lines it kept.
-const maxCells = 4_000_000;
+const maxCells = 250_000;
 
 // Diffs two aria snapshots line by line. Each changed line comes after the ancestor lines not already printed above it,
 // so the reader knows where on the page it is without the whole tree.
@@ -46,6 +48,7 @@ function diffRange(old: string[], now: string[], oldStart: number, oldEnd: numbe
     oldEnd--;
     nowEnd--;
   }
+  if (diffSearch(old, now, oldStart, oldEnd, nowStart, nowEnd, ops)) return;
   if ((oldEnd - oldStart) * (nowEnd - nowStart) <= maxCells) return diffTable(old, now, oldStart, oldEnd, nowStart, nowEnd, ops);
   const kept = anchors(old, now, oldStart, oldEnd, nowStart, nowEnd);
   if (!kept.length) {
@@ -59,6 +62,52 @@ function diffRange(old: string[], now: string[], oldStart: number, oldEnd: numbe
     nowStart = j + 1;
   }
   diffRange(old, now, oldStart, oldEnd, nowStart, nowEnd, ops);
+}
+
+// Myers' O(ND) search for a shortest edit script, so its cost grows with the lines that changed. False means it gave up.
+// It runs from the end, so the walk from the start knows at each line whether a removal still leads to a shortest script.
+function diffSearch(old: string[], now: string[], oldStart: number, oldEnd: number, nowStart: number, nowEnd: number, ops: Op[]): boolean {
+  const n = oldEnd - oldStart;
+  const m = nowEnd - nowStart;
+  // reach[d][x] is how many old lines, counted from the end, d edits get through when x of them are removals.
+  const reach: Int32Array[] = [];
+  // The table answers in one step for each pair of lines, so a search that needs more than that is no gain.
+  const most = Math.min(maxSteps, n * m);
+  let steps = 0;
+  for (let d = 0, done = false; !done; d++) {
+    const last = reach[d - 1];
+    const row = new Int32Array(d + 1);
+    for (let x = 0; x <= d && !done; x++) {
+      let a = Math.max(x > 0 ? last![x - 1]! + 1 : 0, x < d ? last![x]! : 0);
+      let b = a - (2 * x - d);
+      const from = a;
+      while (a < n && b < m && old[oldEnd - 1 - a] === now[nowEnd - 1 - b]) {
+        a++;
+        b++;
+      }
+      row[x] = a;
+      steps += a - from + 1;
+      if (steps > most) return false;
+      done = a >= n && b >= m;
+    }
+    reach.push(row);
+  }
+  let i = 0;
+  let j = 0;
+  let left = reach.length - 1;
+  while (i < n || j < m) {
+    if (i < n && j < m && old[oldStart + i] === now[nowStart + j]) {
+      i++;
+      j++;
+      continue;
+    }
+    left--;
+    const a = n - i - 1;
+    const removals = (a - (m - j) + left) / 2;
+    if (i < n && a <= reach[left]![removals]!) ops.push({ mark: "-", index: oldStart + i++ });
+    else ops.push({ mark: "+", index: nowStart + j++ });
+  }
+  return true;
 }
 
 // The longest run, in order, of lines that each stretch holds exactly once.

@@ -7,7 +7,7 @@ import { center, row } from "../lib/sidebar";
 // S29 back to the opener: a link's tab remembers the tab that opened it. Back at the start of its history, from a
 // trackpad swipe, the toolbar's button or Cmd+[, closes it and shows the opener, and with the opener gone Back is off.
 // Right-clicking Back or Forward lists where each goes, the opener included. Cmd+Y opens Hush's own History page in a new tab
-// of the Space, and Cmd+Shift+Delete asks what to delete from the Space's profile. While a page loads,
+// of the Space, and Cmd+Shift+Delete asks what to delete from the Space's profile and ends even while a hidden tab hangs. While a page loads,
 // Reload turns into Stop and a glow flows across the address pill, and Stop or Cmd+. ends the load.
 const fixtures = serveFixtures();
 let hush: Hush;
@@ -188,6 +188,19 @@ test("Cmd+Shift+Delete asks what to delete from the Space's profile, Return back
   expect(await titles()).toEqual(["Old"]);
   await jar("the cookie still there", "Jar crumb=1");
 
+  // WebKit asks every tab's process to empty its memory cache and a hung one never answers, so the delete has to end without it.
+  const hangs = fixtures.cacheControl("/hang-started").length;
+  await hush.newTab(fixtures.url("/hang"));
+  const hanging = await hush.waitFor("the page that hangs", s => s.page?.title === "Hang" && !s.page.loading);
+  const hung = hanging.tabs.general.active;
+  const hungProcess = async () => (await hush.state()).pages.find((p: any) => p.tab === hung)?.process;
+  const pid = await hungProcess();
+  expect(pid).toBeGreaterThan(0);
+  await hush.key("h");
+  await hush.waitFor("the page hung", () => fixtures.cacheControl("/hang-started").length > hangs);
+  await hush.click(...center(row(hanging, open(hanging).find(t => t.url === "hush://history").id).frame));
+  await hush.waitFor("the hung tab hidden", s => s.page?.url === "hush://history");
+
   // A new ask starts from the same choices, and All Time with the cookies switch on takes the rest.
   await hush.key("delete", "cmd", "shift");
   asked = await ask("a third dialog", d => d.range === "Last Hour" && d.history && !d.cookies && d.cache);
@@ -197,6 +210,12 @@ test("Cmd+Shift+Delete asks what to delete from the Space's profile, Return back
   await hush.key("delete", "cmd");
   await hush.waitFor("everything gone", s => s.ask === null && s.toast.shown &&
     s.toast.text === "Deleted all history, cookies, site data and cached files");
+  // The page's loop has no end, so the same process still running means the page still hangs.
+  expect(await hungProcess()).toBe(pid);
+  await hush.hover(...center(row(await hush.state(), hung).frame));
+  const lit = await hush.waitFor("the hung row's X", s => row(s, hung).closeShown);
+  await hush.click(...center(row(lit, hung).close));
+  await hush.waitFor("the hung tab closed", s => open(s).length === before);
   expect(await rows()).toEqual([]);
   await history.waitForFunction(() => document.querySelectorAll(".row").length === 0 && document.querySelector(".note")?.textContent?.startsWith("No pages yet"));
   await jar("the cookie gone", "Jar empty");

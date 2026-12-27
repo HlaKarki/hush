@@ -1607,7 +1607,7 @@ describe("who connects", () => {
     const hush = await Hush.launch("callers", { cdp: false });
     try {
       const [harness] = (await hush.call("debug.state")).callers;
-      // bun test runs many files as one process, so none of them names it.
+      // This process runs as `bun test`, so its first argument is a word and names no script.
       expect(harness).toMatchObject({ client: 1, script: "inline", path: null, host: "bun", storable: false });
 
       writeFileSync(join(hush.dir, "caller.ts"), `require("node:net").connect(${JSON.stringify(join(hush.dir, "control.sock"))});`);

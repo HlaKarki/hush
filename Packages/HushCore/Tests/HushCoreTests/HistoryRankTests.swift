@@ -91,6 +91,34 @@ import HushCore
         #expect(urls("", pages) == [])
     }
 
+    @Test func caseInTheQueryTheAddressOrTheTitleChangesNothing() {
+        let shouted = "HTTPS://WWW.Example.COM/Garden/PLANS"
+        #expect(urls("exam", [page(shouted)]) == [shouted])
+        #expect(urls("https://www.EXAMPLE.com/gar", [page(shouted)]) == [shouted])
+        #expect(urls("sHEd pLAns", [page(shouted, "The SHED")]) == [shouted])
+    }
+
+    @Test func textOutsideASCIIMatchesByWholeCharacters() {
+        let cafe = "https://example.com/caf\u{E9}/menu"
+        #expect(urls("CAF\u{C9}", [page(cafe)]) == [cafe])
+        #expect(urls("cafe\u{301}", [page(second, "Caf\u{E9} menu")]) == [second])
+        #expect(urls("cafe", [page(second, "Cafe\u{301} menu")]) == [])
+        #expect(urls("menu", [page(second, "\u{6771}\u{4EAC} \u{2013} Menu")]) == [second])
+        #expect(urls("menu", [page(second, "\u{6771}menu")]) == [])
+        #expect(urls("kelvin", [page(second, "\u{212A}elvin")]) == [second])
+    }
+
+    @Test func aWordStartsAfterPunctuationAndNeverInsideLettersOrDigits() {
+        let pages = [page(second, "Swift6 beta (preview) v2.1_final")]
+        for start in ["swift6", "beta", "preview", "v2", "1", "final", "(pre", "_fin", ".1"] { #expect(urls(start, pages) == [second]) }
+        for inside in ["6", "2", "wift6", "review"] { #expect(urls(inside, pages) == []) }
+    }
+
+    @Test func equalRelevancePutsTheLatestVisitFirstAndThenTheAddressInOrder() {
+        let pages = ["d", "b", "c", "a"].map { page("https://example.com/notes/\($0)", days: $0 == "c" ? 1 : 2) }
+        #expect(urls("notes", pages) == ["c", "a", "b", "d"].map { "https://example.com/notes/\($0)" })
+    }
+
     @Test func aBareHostFillsAfterOneTypedVisitAndAPathOnlyAfterTwo() {
         let pages = [page("https://www.github.com/", "GitHub", typed: 1), page("http://127.0.0.1:8080/second", "Second", visits: 2, typed: 1)]
         #expect(HistoryRank.fill("git", in: pages) == HistoryRank.Fill(url: "https://www.github.com/", title: "GitHub", rest: "hub.com"))
@@ -107,5 +135,12 @@ import HushCore
         #expect(HistoryRank.fill("git hub", in: pages) == nil)
         #expect(HistoryRank.fill("exa", in: pages) == nil)
         #expect(HistoryRank.fill("github.com", in: pages) == nil)
+    }
+
+    @Test func aFillKeepsTheAddressesOwnCaseAndTheFirstOfEquals() {
+        let pages = [page("https://www.Caf\u{E9}.example/A", "First", visits: 3, typed: 2), page("https://caf\u{E9}.example/B", "Second", visits: 3, typed: 2)]
+        #expect(HistoryRank.fill("CAF\u{C9}.ex", in: pages) == HistoryRank.Fill(url: "https://www.Caf\u{E9}.example/A", title: "First", rest: "ample/A"))
+        let plain = [page("https://www.Notes.example/A", "First", visits: 3, typed: 2), page("https://notes.example/B", "Second", visits: 3, typed: 2)]
+        #expect(HistoryRank.fill("NOTES.ex", in: plain) == HistoryRank.Fill(url: "https://www.Notes.example/A", title: "First", rest: "ample/A"))
     }
 }

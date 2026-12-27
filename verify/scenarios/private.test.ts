@@ -543,9 +543,13 @@ test("a site's tab icon is asked for with no cookie or cache tag from another vi
   const url = `http://127.0.0.1:${marker.port}/`;
   const red = (tab: any) => tab?.url === url && tab.iconColor?.[0] > 240 && tab.iconColor[1] < 15 && tab.iconColor[2] < 15;
   const shown = (w: any) => w.tabs[w.space]?.open.some(red);
+  const opened = privates(await hush.state()).length;
   try {
     await hush.newTab(url);
     await hush.waitFor("the icon in the main window", s => shown(s.windows[0]));
+    // Visits in different profiles never share a session, so only a second one in the same Space shows that the session itself keeps nothing.
+    await hush.newTab(url);
+    await hush.waitFor("the icon asked for again in the main window", s => asks.length === 2 && s.windows[0].tabs.general.open.filter(red).length === 2);
     const win = await newPrivate();
     await load(win, url, "Marked");
     await hush.waitFor("the icon in the private window", s => shown(s.windows[win]));
@@ -554,16 +558,24 @@ test("a site's tab icon is asked for with no cookie or cache tag from another vi
     await hush.waitFor("the second Space", s => s.space !== "general" && s.tabs[s.space]);
     await hush.newTab(url);
     await hush.waitFor("the icon in the second Space", s => s.space !== "general" && shown(s.windows[0]));
+    await hush.key("w", "cmd");
+    await hush.waitFor("its tab closed", s => !shown(s.windows[0]));
   } finally {
     marker.stop(true);
+    for (let s = await hush.state(); privates(s).length > opened; s = await hush.state()) await closeWindow(lastPrivate(s).i);
+    await hush.key("1", "ctrl");
+    await hush.waitFor("the first Space back", s => s.space === "general");
   }
-  await hush.key("w", "cmd");
-  await hush.key("1", "ctrl");
-  await hush.waitFor("the first Space back", s => s.space === "general" && s.page?.url === url);
-  await hush.key("w", "cmd");
-  await hush.waitFor("the marked tabs closed", s => !s.windows[0].tabs.general.open.some((t: any) => t.url === url));
-  expect(asks).toEqual(Array(3).fill({ cookie: null, tag: null }));
-  expect(new Set(connections).size).toBe(3);
+  const marked = (s: any) => s.windows[0].tabs.general.open.filter((t: any) => t.url === url);
+  for (let left = marked(await hush.state()).length; left > 0; left--) {
+    await hush.click(...center((await hush.state()).sidebar.rows.find((r: any) => r.title === "Marked").frame));
+    await hush.waitFor("a marked tab shown", s => s.page?.url === url);
+    await hush.key("w", "cmd");
+    await hush.waitFor("the marked tab closed", s => marked(s).length === left - 1);
+  }
+  expect(asks).toEqual(Array(4).fill({ cookie: null, tag: null }));
+  // The first Space's two visits may share a connection, so only its second one counts here.
+  expect(new Set(connections.slice(1)).size).toBe(3);
 });
 
 test("a private window's Extensions page says it can't add an extension, and every verb that adds one is refused", async () => {

@@ -935,6 +935,12 @@ test("a permission request, a file chooser and a blocked pop-up come back as ref
   expect(blocked.isError).toBe(true);
   expect(blocked.text).toContain(`path_not_allowed: ${outside} is outside ~/Downloads, ~/Desktop, ~/Documents and Hush's task folders`);
   expect(blocked.text).toStartWith("path_not_allowed: ");
+
+  // hush-agent hands a page the bytes of a file it checked, so Hush itself takes no path to a file from any connection.
+  await hush.call("task.start", { name: "paths", space: "general", allow: ["127.0.0.1"] });
+  const [page] = (await hush.call("task.pages", { name: "paths" })).targetIDs;
+  await expect(hush.call("wk.files", { name: "paths", page, paths: [outside] })).rejects.toMatchObject({ code: "bad_verb", reason: "no wk verb files" });
+  await hush.call("task.end", { name: "paths" });
 });
 
 // A frame from another site opens its pop-up through the page that holds it, so the task hears of a blocked one under that page's site.

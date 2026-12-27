@@ -298,7 +298,7 @@ final class Lends {
         // Reads still work while the user has the tab. A script's own reads count as steps, so a running one stops here, and
         // after a hand back nothing moves the page until the chat has heard of it.
         if let driver = lend.driver, run == driver, lend.drive.isUsers || lend.handedBack,
-           args["script"]?.bool == true || ["input", "load", "go", "close", "files"].contains(verb) {
+           args["script"]?.bool == true || ["input", "load", "go", "close"].contains(verb) {
             throw heldFailure(lend)
         }
         switch verb {
@@ -306,7 +306,7 @@ final class Lends {
             throw ControlFailure("lent_tab", "\(name) is the user's own tab, so its dialogs are the user's to answer")
         case "size":
             throw ControlFailure("lent_tab", "\(name) is the user's own tab, so its size is the user's to set")
-        case "input", "load", "go", "close", "files":
+        case "input", "load", "go", "close":
             switch TabDrive.act(lend.drive, allowed: lend.mode == .actions, driver: lend.driver, caller: run) {
             case .success(let drive):
                 if verb == "close" { throw ControlFailure("lent_tab", "\(name) is the user's own tab, so it stays open") }

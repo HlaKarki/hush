@@ -58,15 +58,17 @@ struct CallerReader {
 
     private func role(of pid: Int32, token: audit_token_t, stored: [Signer]) -> Hop.Role {
         let launch = Self.launch(of: pid)
-        // macOS has no path for a program whose file is gone, like a bun that updated itself, so the path it launched with stands in.
-        let path = Self.path(of: pid) ?? launch?.path ?? ""
-        if let host = ScriptHost(file: path) {
-            guard let launch else { return .host(.inline) }
-            return .host(host.script(arguments: launch.arguments, folder: Self.folder(of: pid) ?? "/", agent: agent, resolve: Self.realFile))
+        let identifier = SecTaskCreateWithAuditToken(nil, token).flatMap { SecTaskCopySigningIdentifier($0, nil) as String? }
+        if let signer = ScriptHost.signers.first(where: { $0.identifier == identifier && Self.passes($0, token) }), let host = ScriptHost(signer: signer) {
+            guard let launch else { return .host(.inline, signer: signer) }
+            return .host(host.script(arguments: launch.arguments, folder: Self.folder(of: pid) ?? "/", agent: agent, resolve: Self.realFile), signer: signer)
         }
+        // macOS has no path for a program whose file is gone, like an app that updated itself, so the path it launched with stands in.
+        let path = Self.path(of: pid) ?? launch?.path ?? ""
         let file = (path as NSString).lastPathComponent
         let read = Signing(token: token)
-        if let signer = read?.signer, Self.passes(signer, token) {
+        // The files of Apple's developer tools name a team while the kernel runs them as Apple's own, so both get a try.
+        if let signer = [read?.signer, identifier.map(Signer.apple)].compactMap({ $0 }).first(where: { Self.passes($0, token) }) {
             if case .apple = signer, !path.contains(".app/Contents/") { return .tool }
             return .program(signer: signer, name: read?.name ?? file, maker: read?.maker)
         }

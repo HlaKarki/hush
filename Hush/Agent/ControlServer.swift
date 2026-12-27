@@ -15,6 +15,7 @@ final class ControlServer: @unchecked Sendable {
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
     private var connections: [Int32: Connection] = [:]
+    private var unknown = 0
     private let reader: CallerReader
     // Reading a program's signature opens its file, so one slow disk never holds the other connections.
     private let reading = DispatchQueue(label: "dev.hla.hush.callers", qos: .userInitiated, attributes: .concurrent)
@@ -35,6 +36,8 @@ final class ControlServer: @unchecked Sendable {
     var callers: [(client: Int, caller: Caller?, readMs: Double)] {
         queue.sync { connections.values.compactMap { c in c.readMs.map { (c.client, c.caller, $0) } }.sorted { $0.client < $1.client } }
     }
+
+    var unknownCallers: Int { queue.sync { unknown } }
 
     init(path: String, agent: URL, napAfter: TimeInterval, beforeReply: @escaping () -> Void, handler: @escaping Handler, clientClosed: @escaping Closed) {
         self.path = path
@@ -88,6 +91,11 @@ final class ControlServer: @unchecked Sendable {
         activity = nil
     }
 
+    private func noteUnknown(_ client: Int) {
+        unknown += 1
+        Log.line("control client \(client) ended or changed before Hush could read which program it is")
+    }
+
     private func acceptOne() {
         guard let fd = UnixListener.accept(listenFD) else { return }
         let began = DispatchTime.now().uptimeNanoseconds
@@ -102,10 +110,13 @@ final class ControlServer: @unchecked Sendable {
         }
         connections[fd] = connection
         // Its first request waits in the socket until Hush knows who sent it.
-        reading.async { [reader, queue] in
+        reading.async { [weak self, reader, queue] in
             let caller = peer.flatMap { reader.read($0) }
             let ms = Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000
-            queue.async { connection.start(caller: caller, readMs: ms) }
+            queue.async {
+                if caller == nil { self?.noteUnknown(client) }
+                connection.start(caller: caller, readMs: ms)
+            }
         }
     }
 }

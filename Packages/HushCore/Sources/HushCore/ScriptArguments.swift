@@ -34,9 +34,12 @@ public struct ScriptHost: Equatable, Sendable {
     public let attachedLetters: Set<Character>
     let inlineWords: Set<String>
     let moduleFlag: String?
+    let signers: [Signer]
 
-    init(_ name: String, values: Set<String> = [], inline: Set<String> = [], attached: String = "", inlineWords: Set<String> = [], module: String? = nil) {
+    init(_ name: String, _ signers: [Signer], values: Set<String> = [], inline: Set<String> = [], attached: String = "",
+         inlineWords: Set<String> = [], module: String? = nil) {
         self.name = name
+        self.signers = signers
         valueFlags = values
         inlineFlags = inline
         attachedLetters = Set(attached)
@@ -44,27 +47,30 @@ public struct ScriptHost: Equatable, Sendable {
         moduleFlag = module
     }
 
+    // Anyone can sign ad hoc, so an interpreter built that way, like Homebrew's node, is a program of its own.
     public static let all: [ScriptHost] = [
-        ScriptHost("bun", values: ["-r", "--preload", "--require", "--import", "--cwd", "--env-file", "--port", "--tsconfig-override"],
+        ScriptHost("bun", [.team(identifier: "bun", team: "7FRXF46ZSN")],
+                   values: ["-r", "--preload", "--require", "--import", "--cwd", "--env-file", "--port", "--tsconfig-override"],
                    inline: ["-e", "--eval", "-p", "--print"]),
-        ScriptHost("node", values: ["-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "-C", "--conditions"],
+        ScriptHost("node", [.team(identifier: "node", team: "HX7739G8FX")],
+                   values: ["-r", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "-C", "--conditions"],
                    inline: ["-e", "--eval", "-p", "--print"]),
-        ScriptHost("deno", values: ["-c", "--config", "--import-map"], inlineWords: ["eval"]),
-        ScriptHost("python", values: ["-W", "-X"], inline: ["-c"], module: "-m"),
-        ScriptHost("ruby", values: ["-C", "-E", "-I", "-r"], inline: ["-e"], attached: "0FKTWix"),
-        ScriptHost("perl", values: ["-I"], inline: ["-e", "-E"], attached: "0CDFMVdilmx"),
-        ScriptHost("uv"),
-        ScriptHost("shell", values: ["-o", "+o", "--rcfile", "--init-file"], inline: ["-c", "-s"]),
+        ScriptHost("deno", [.team(identifier: "deno", team: "2H4KBF436B")], values: ["-c", "--config", "--import-map"], inlineWords: ["eval"]),
+        ScriptHost("python", [.team(identifier: "python3", team: "BMM5U3QVKW"), .team(identifier: "org.python.python", team: "BMM5U3QVKW"),
+                              .apple(identifier: "com.apple.python3")],
+                   values: ["-W", "-X"], inline: ["-c"], module: "-m"),
+        ScriptHost("ruby", [.apple(identifier: "com.apple.ruby")], values: ["-C", "-E", "-I", "-r"], inline: ["-e"], attached: "0FKTWix"),
+        ScriptHost("perl", [.apple(identifier: "com.apple.perl"), .apple(identifier: "com.apple.perl5")],
+                   values: ["-I"], inline: ["-e", "-E"], attached: "0CDFMVdilmx"),
+        ScriptHost("uv", [.team(identifier: "sh.astral.uv", team: "2DC432GLL2"), .team(identifier: "sh.astral.uvx", team: "2DC432GLL2")]),
+        ScriptHost("shell", ["sh", "bash", "zsh", "dash", "ksh", "csh"].map { .apple(identifier: "com.apple.\($0)") },
+                   values: ["-o", "+o", "--rcfile", "--init-file"], inline: ["-c", "-s"]),
     ]
 
-    private static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish"]
+    public static let signers = all.flatMap(\.signers)
 
-    // python3.12 and perl5.34 carry their version in the file name.
-    public init?(file path: String) {
-        var file = (path as NSString).lastPathComponent.lowercased()
-        while let last = file.last, last.isNumber || last == "." || last == "-" { file.removeLast() }
-        let name = Self.shells.contains(file) ? "shell" : file
-        guard let host = Self.all.first(where: { $0.name == name }) else { return nil }
+    public init?(signer: Signer) {
+        guard let host = Self.all.first(where: { $0.signers.contains(signer) }) else { return nil }
         self = host
     }
 

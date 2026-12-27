@@ -9,7 +9,7 @@ import HushCore
     ]
 
     private func read(_ host: String, _ arguments: [String]) throws -> Script {
-        let host = try #require(ScriptHost(file: "/usr/local/bin/\(host)"))
+        let host = try #require(ScriptHost.all.first { $0.name == host })
         return host.script(arguments: [host.name] + arguments, folder: "/work", agent: "/hush/agent/src/main.ts") { path in
             let path = URL(fileURLWithPath: path).standardizedFileURL.path
             return path == "/link/main.ts" ? "/hush/agent/src/main.ts" : Self.files.contains(path) ? path : nil
@@ -46,15 +46,15 @@ import HushCore
         ("node", ["--env-file", ".env", "sync.js"], .file("/work/sync.js")),
         ("deno", ["run", "-A", "sync.js"], .file("/work/sync.js")),
         ("deno", ["eval", "sync.js"], .inline),
-        ("python3.12", ["-um", "http.server", "sync.py"], .module("http.server", folder: "/work")),
+        ("python", ["-um", "http.server", "sync.py"], .module("http.server", folder: "/work")),
         ("python", ["-mhttp.server"], .module("http.server", folder: "/work")),
         ("python", ["-m"], .inline),
         ("python", ["-uWignore", "sync.py"], .file("/work/sync.py")),
         ("python", ["-uc", "print()", "sync.py"], .inline),
-        ("zsh", ["-lc", "bun sync.js", "sync.sh"], .inline),
-        ("bash", ["-eo", "pipefail", "sync.sh"], .file("/work/sync.sh")),
-        ("bash", ["+o", "sync.js", "sync.sh"], .file("/work/sync.sh")),
-        ("bash", ["sync.sh", "-c"], .file("/work/sync.sh")),
+        ("shell", ["-lc", "bun sync.js", "sync.sh"], .inline),
+        ("shell", ["-eo", "pipefail", "sync.sh"], .file("/work/sync.sh")),
+        ("shell", ["+o", "sync.js", "sync.sh"], .file("/work/sync.sh")),
+        ("shell", ["sync.sh", "-c"], .file("/work/sync.sh")),
         ("perl", ["-MData::Dumper", "-w", "sync.pl"], .file("/work/sync.pl")),
         ("perl", ["-ne", "print", "sync.pl"], .inline),
         ("ruby", ["-I", "lib", "-rjson", "sync.rb"], .file("/work/sync.rb")),
@@ -64,11 +64,18 @@ import HushCore
     }
 
     @Test(arguments: [
-        ("/opt/homebrew/Python.app/Contents/MacOS/Python", "python"), ("/usr/bin/perl5.34", "perl"), ("/bin/zsh", "shell"),
-        ("/x/uv", "uv"), ("/x/claude", nil), ("/x/bundle", nil), ("/x/2.1.354", nil),
-    ])
-    func aHostIsKnownByItsFileName(_ path: String, _ name: String?) {
-        #expect(ScriptHost(file: path)?.name == name)
+        (.team(identifier: "bun", team: "7FRXF46ZSN"), "bun"), (.team(identifier: "org.python.python", team: "BMM5U3QVKW"), "python"),
+        (.apple(identifier: "com.apple.python3"), "python"), (.apple(identifier: "com.apple.perl5"), "perl"), (.apple(identifier: "com.apple.zsh"), "shell"),
+        (.team(identifier: "bun", team: "AAAAAAAAAA"), nil), (.team(identifier: "other", team: "7FRXF46ZSN"), nil), (.apple(identifier: "bun"), nil),
+        (.team(identifier: "com.apple.zsh", team: "AAAAAAAAAA"), nil), (.adHoc(hash: Data(repeating: 1, count: 20)), nil),
+    ] as [(Signer, String?)])
+    func aHostIsKnownByItsSignerOnly(_ signer: Signer, _ name: String?) {
+        #expect(ScriptHost(signer: signer)?.name == name)
+    }
+
+    @Test func everyKnownSignerCanBeCheckedAndNamesOneHost() {
+        #expect(ScriptHost.signers.filter { !$0.checkable } == [])
+        #expect(Set(ScriptHost.signers).count == ScriptHost.signers.count)
     }
 
     @Test func theKernelsBytesReadAsArgumentsAndStopBeforeTheEnvironment() {

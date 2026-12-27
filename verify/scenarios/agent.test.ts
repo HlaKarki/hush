@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { Hush, expectQuit, macprobe } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
@@ -1618,12 +1618,37 @@ describe("who connects", () => {
         await agent.tool("spaces_list", {});
         const { callers } = await hush.call("debug.state");
         expect(callers).toHaveLength(2);
-        expect(callers[1]).toMatchObject({ client: 2, script: "agent", path: null, driver: harness.driver, storable: true });
+        expect(callers[1]).toMatchObject({ client: 2, script: "agent", path: null, host: "bun", driver: harness.driver, storable: true });
         expect(await agent.close()).toBe(0);
       } finally {
         agent.kill();
       }
       await hush.waitFor("the closed connection gone", s => s.callers.length === 1);
+
+      // Another signer's bun can run anything, so the agent's path in its arguments proves nothing.
+      const copy = join(hush.dir, "bun");
+      copyFileSync(process.execPath, copy, constants.COPYFILE_FICLONE);
+      expect(Bun.spawnSync(["codesign", "--force", "--sign", "-", copy]).exitCode).toBe(0);
+      const impostor = await Mcp.start(join(hush.dir, "control.sock"), { PATH: `${hush.dir}:${process.env.PATH}` });
+      try {
+        await impostor.tool("spaces_list", {});
+        expect((await hush.call("debug.state")).callers[1]).toMatchObject({ client: 3, name: "bun", script: null, host: null, driver: "program" });
+      } finally {
+        impostor.kill();
+      }
+
+      const { unknownCallers } = await hush.call("debug.state");
+      expect(unknownCallers).toBe(0);
+      // A stopped Hush accepts the connection only after the program that made it has ended.
+      process.kill(hush.pid, "SIGSTOP");
+      try {
+        const gone = `require("node:net").connect(${JSON.stringify(join(hush.dir, "control.sock"))}, () => process.exit(7))`;
+        expect(Bun.spawnSync([process.execPath, "-e", gone]).exitCode).toBe(7);
+      } finally {
+        process.kill(hush.pid, "SIGCONT");
+      }
+      await hush.waitFor("the program that ended counted", s => s.unknownCallers === 1);
+      expect(hush.log()).toContain("control client 4 ended or changed before Hush could read which program it is");
       expectQuit(await hush.quit());
     } finally {
       if (hush.alive()) await hush.quit();

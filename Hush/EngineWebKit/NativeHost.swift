@@ -1,4 +1,5 @@
 import Foundation
+import HushCore
 import WebKit
 
 // Apps write their helper's manifest for Chrome only, so Hush reads Chrome's folder.
@@ -24,10 +25,12 @@ final class NativeHosts {
     }
 
     private let folder: URL?
+    private let testHome: String?
 
     // A test instance reads only a home folder its test made, so it never finds a helper the user's own apps installed.
     init(testing: Bool) {
         let fixed = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]
+        testHome = testing ? fixed : nil
         let home = fixed ?? (testing ? nil : NSHomeDirectory())
         folder = home.map { URL(fileURLWithPath: $0).appending(path: "Library/Application Support/Google/Chrome/NativeMessagingHosts") }
     }
@@ -56,8 +59,8 @@ final class NativeHosts {
         guard let body = Link.frame(message) else { return reply(nil, Failure.broken) }
         // A helper that never answers holds its read forever, so each read gets a thread of its own outside the shared pool.
         // A launch can take 600 ms on a busy Mac, so the helper starts on that thread too.
-        Thread.detachNewThread {
-            let link = Link(path, origin: origin)
+        Thread.detachNewThread { [testHome] in
+            let link = Link(path, origin: origin, testHome: testHome)
             guard link.start() else { return DispatchQueue.main.async { reply(nil, Failure.broken) } }
             link.write(body)
             let answer = link.read()
@@ -72,7 +75,7 @@ final class NativeHosts {
             if case .failure(let failure) = found { return failure }
             return Failure.broken
         }
-        let link = Link(path, origin: origin)
+        let link = Link(path, origin: origin, testHome: testHome)
         // WebKit frees a port with no disconnect call when its extension unloads, so the port's own end ends the helper.
         objc_setAssociatedObject(port, &Self.portEnd, PortEnd(link), .OBJC_ASSOCIATION_RETAIN)
         port.messageHandler = { message, _ in
@@ -142,9 +145,10 @@ private final class Link: @unchecked Sendable {
     nonisolated(unsafe) private static var starts = 0
     private var logged = false
 
-    init(_ path: URL, origin: String) {
+    init(_ path: URL, origin: String, testHome: String?) {
         process.executableURL = path
         process.arguments = [origin]
+        process.environment = ChildEnvironment.own(testHome: testHome)
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

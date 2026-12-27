@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { Hush, expectQuit, macprobe, repo } from "../lib/hush";
+import { Hush, expectQuit, macprobe, repo, runDir } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { Mcp } from "../lib/mcp";
 import { center, row } from "../lib/sidebar";
@@ -22,13 +22,21 @@ import { center, row } from "../lib/sidebar";
 const fixtures = serveFixtures();
 const fake = join(repo, "verify/.build/fake-claude");
 mkdirSync(join(repo, "verify/.build"), { recursive: true });
-// Hush runs claude by path, so a wrapper hands the fake to this bun.
-writeFileSync(fake, `#!/bin/sh\nexec "${process.execPath}" "${join(repo, "verify/lib/fake-claude.ts")}" "$@"\n`);
+// Hush runs claude by path, so a wrapper hands the fake to this bun and leaves the environment Hush gave it in the chat's folder.
+writeFileSync(fake, `#!/bin/sh\n/usr/bin/env > env.txt\nexec "${process.execPath}" "${join(repo, "verify/lib/fake-claude.ts")}" "$@"\n`);
 chmodSync(fake, 0o755);
+// Bun runs the file BUN_OPTIONS names before its script, so the marker shows up if Hush hands its own environment to a run.
+const preload = join(runDir, "preload.js"), preloadMarker = join(runDir, "preload-ran");
+const planted = { BUN_OPTIONS: `--preload ${preload}` };
 let hush: Hush;
 
 beforeAll(async () => {
-  hush = await Hush.launch("ask", { cdp: false, args: ["--hush-claude", fake, "--hush-url", fixtures.url("/hello"), "--host-resolver-rules=MAP wrap.test 127.0.0.1, MAP pay.test 127.0.0.1"] });
+  writeFileSync(preload, `require("node:fs").writeFileSync(${JSON.stringify(preloadMarker)}, "");\n`);
+  // A bun that stops reading the variable would pass the marker check for nothing, so this proves the trick still works.
+  Bun.spawnSync([process.execPath, "-e", "0"], { env: planted });
+  expect(existsSync(preloadMarker)).toBe(true);
+  rmSync(preloadMarker);
+  hush = await Hush.launch("ask", { cdp: false, env: planted, args: ["--hush-claude", fake, "--hush-url", fixtures.url("/hello"), "--host-resolver-rules=MAP wrap.test 127.0.0.1, MAP pay.test 127.0.0.1"] });
   await hush.waitFor("the start tab", s => s.page?.title === "Hello");
   writeFileSync(join(hush.dir, "claude-settings.json"), JSON.stringify({ model: "claude-test-model" }));
 });
@@ -92,7 +100,7 @@ async function remove(name: string) {
   return hush.waitFor("the chat gone", s => !run(s, name));
 }
 
-test("Cmd+E opens a panel beside the page whose field asks Claude about the shown tab with only the hush tools, the answer shows in the run's row and the panel, a follow-up resumes it on the model picked in the panel and shows as Claude writes it, the panel follows the shown tab's chat, and Copy Answer and Remove work", async () => {
+test("Cmd+E opens a panel beside the page whose field asks Claude about the shown tab with only the hush tools and none of Hush's own environment, the answer shows in the run's row and the panel, a follow-up resumes it on the model picked in the panel and shows as Claude writes it, the panel follows the shown tab's chat, and Copy Answer and Remove work", async () => {
   const job = "say The page says hello";
   let s = await ask(job);
   const hello = s.tabs.general.open.find((t: any) => t.title === "Hello").id;
@@ -180,6 +188,13 @@ test("Cmd+E opens a panel beside the page whose field asks Claude about the show
 
   const { argv, env, pid, responsible } = launched(1);
   expect(responsible).toBe(pid);
+  // The run's bun ran nothing planted in Hush, and Hush named every variable it got. The wrapper's shell adds PWD, SHLVL and _.
+  expect(existsSync(preloadMarker)).toBe(false);
+  const given = new Map(readFileSync(join(hush.dir, "ask/1/env.txt"), "utf8").trim().split("\n")
+    .map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)] as const));
+  expect([...given.keys()].filter(name => !["PWD", "SHLVL", "_"].includes(name)).sort()).toEqual(["HOME", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER"]);
+  const [user, , , , , , , , home, shell] = Bun.spawnSync(["id", "-P"]).stdout.toString().trim().split(":");
+  expect(["USER", "LOGNAME", "HOME", "SHELL", "PATH"].map(name => given.get(name))).toEqual([user, user, home, shell, "/usr/bin:/bin:/usr/sbin:/sbin"]);
   const after = (flag: string) => argv[argv.indexOf(flag) + 1];
   expect(argv.slice(0, 4)).toEqual(["-p", "--output-format", "stream-json", "--verbose"]);
   for (const flag of ["--restricted", "--disable-slash-commands", "--strict-mcp-config", "--include-partial-messages"]) {

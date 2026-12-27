@@ -237,6 +237,15 @@ import HushCore
         #expect(throws: PackedFailure.badVersion) { try manifest(#""name": "A", "version": 2"#) }
     }
 
+    @Test func aManifestNestedPastTheLimitIsRefusedLikeOneThatCantBeRead() throws {
+        func nested(_ depth: Int) -> String { String(repeating: "[", count: depth) + String(repeating: "]", count: depth) }
+        let most = PackedManifest.maxDepth
+        #expect(try manifest(#""name": "A", "version": "1", "x": \#(nested(most - 1))"#).name == "A")
+        #expect(throws: PackedFailure.badManifest) { try manifest(#""name": "A", "version": "1", "x": \#(nested(most))"#) }
+        // A comment or a string full of brackets is no nesting.
+        #expect(try manifest("/* \(nested(most).dropLast(most)) */ 'name': '\(nested(most))', \"version\": \"1\"").name == nested(most))
+    }
+
     @Test func versionsThatDifferOnlyInTrailingZerosAreTheSame() {
         #expect(PackedManifest.same("1.0", "1"))
         #expect(PackedManifest.same("1.0.0.0", "1.0"))
@@ -272,6 +281,8 @@ import HushCore
         #expect(read.id(crx: nil, messages: messages) == ExtensionID.of(Data("zip:Dark Reader".utf8)))
         #expect(read.shownName(messages: nil) == "__MSG_extName__")
         #expect(read.shownName(messages: Data("{}".utf8)) == "__MSG_extName__")
+        let deep = String(repeating: "[", count: PackedManifest.maxDepth) + String(repeating: "]", count: PackedManifest.maxDepth)
+        #expect(read.shownName(messages: Data(#"{"extName": {"message": "Dark Reader"}, "x": \#(deep)}"#.utf8)) == "__MSG_extName__")
         // The locale names a folder, so one with a slash or dots is dropped.
         #expect(try manifest(#""name": "__MSG_a__", "version": "1", "default_locale": "../x""#).locale == nil)
         #expect(try manifest(#""name": "A", "version": "1", "default_locale": "en""#).messageKey == nil)

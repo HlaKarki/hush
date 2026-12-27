@@ -1092,6 +1092,8 @@ test("a cut file, an old CRX2, a link and a missing manifest each fail with thei
   await refused(zipFolder(folder, work, "bare", { change: copy => rmSync(join(copy, "manifest.json")) }), "noManifest", "That file has no manifest.json");
   await refused(zipFolder(folder, work, "unversioned", { manifest: m => { m.version = "../1"; } }),
     "badVersion", "That file's manifest names no version Chrome would take");
+  await refused(zipFolder(folder, work, "nested", { manifest: m => { m.nested = JSON.parse('{"a":'.repeat(500) + "1" + "}".repeat(500)); } }),
+    "badManifest", "That file's manifest.json can't be read");
   await refused(file("notes.zip", Buffer.from("not an archive")), "unknownKind", "That file isn't a CRX or a ZIP");
   await refused(join(work, "missing.crx"), "unreadable", "That file can't be read");
   const still = (await hush.call("debug.extensions", { space: "general" })).list.map((e: any) => e.id).sort();

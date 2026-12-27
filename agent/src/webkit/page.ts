@@ -977,9 +977,13 @@ export class Locator {
         result = await this.run(body, args);
       } catch (error: any) {
         // Hush's refusal on a lent tab won't lift while the action waits, so it ends the action at once.
-        if (error instanceof ToolError) throw error;
+        if (error instanceof ToolError || error instanceof MissingError) throw error;
+        // The session puts Hush's code before its words, and an error the page's own script threw has none.
+        const code = /^([a-z][a-z0-9_]*): /.exec(error.message)?.[1];
+        // A busy page frees up, and a frameLocator looks its frame up again on each try. No other refusal lifts by waiting.
+        const lifts = !code || code === "timeout" || (code === "no_frame" && this.scope !== null);
         // A strict mode violation or a bad selector won't fix itself, so it ends the action at once.
-        if (/strict mode violation|Unexpected token|Unknown engine|cannot be filled|is not an <input>|dialog_open/.test(error.message)) {
+        if (!lifts || /strict mode violation|Unexpected token|Unknown engine|cannot be filled|is not an <input>/.test(error.message)) {
           throw new Error(`locator.${action}: ${error.message}`);
         }
         result = { wait: error.message };

@@ -95,6 +95,22 @@
       getPrototypeOf: () => Reflect.getPrototypeOf(real),
       setPrototypeOf: (_, proto) => Reflect.setPrototypeOf(real, proto),
     });
+    // WebKit collects an open port that only its listeners hold, which ends the helper with no word to the build, so the face holds each one until it closes.
+    const openPorts = new Set();
+    const holdOpen = port => {
+      const { disconnect } = port;
+      openPorts.add(port);
+      port.onDisconnect.addListener(() => openPorts.delete(port));
+      // A port hears nothing of its own disconnect, so that call lets it go too.
+      Object.defineProperty(port, 'disconnect', {
+        value: () => {
+          openPorts.delete(port);
+          disconnect.call(port);
+        },
+        configurable: true, writable: true, enumerable: true,
+      });
+      return port;
+    };
     // Hush's wake is a command of the face's own, so a build never sees it in its list or its listeners.
     const wakeHidden = commands => {
       const real = commands.onCommand;
@@ -282,7 +298,7 @@
       // WebKit's own members ignore a define and its lookups need the global's chrome, so a worker's build reads the stand-in through scope.js.
       if (first && worker && cfg.scoped) {
         // WebKit never says which page opened a native port, so a worker's is marked and its helper ends with the worker.
-        const connectMarked = (name, ...rest) => reach.connect(typeof name === 'string' ? cfg.workerMark + name : name, ...rest);
+        const connectMarked = (name, ...rest) => holdOpen(reach.connect(typeof name === 'string' ? cfg.workerMark + name : name, ...rest));
         const swap = { runtime: without(runtime, nativeHidden, reach.connect ? { connectNative: connectMarked } : {}) };
         if (cfg.wake && chrome.commands) swap.commands = withoutWake(chrome.commands);
         if (chrome.declarativeNetRequest) swap.declarativeNetRequest = without(chrome.declarativeNetRequest, new Set(), fitRules(chrome.declarativeNetRequest));

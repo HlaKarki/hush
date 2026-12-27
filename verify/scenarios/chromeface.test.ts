@@ -882,6 +882,15 @@ while (read(STDIN, my $size, 4) == 4) {
   expect(await native.evaluate(() => typeof (globalThis as any).chrome.runtime.sendNativeMessage)).toBe("function");
   expect(await send("dev.hla.hushverify", { text: "hi" })).toEqual({ echo: { text: "hi" } });
   expect(await send("dev.hla.hush.face", { op: "perm.all" })).toEqual(["idle", "nativeMessaging", "notifications", "storage"]);
+  // Chrome keeps an open port that only its listeners hold, so each helper outlives the worker's garbage collections and the worker hears one leave.
+  const inWorker = (command: string, arg: unknown) => native.evaluate(([command, arg]) => (globalThis as any).ask(command, arg), [command, arg] as const);
+  expect(await inWorker("portsOpen", "dev.hla.hushverify")).toBe(6);
+  // A loaded Mac can hold back a worker's timers and one answer has 10 s, so the 60 rounds go out in six calls.
+  for (let i = 0; i < 6; i++) await inWorker("fillMemory", 10);
+  const helpers = Bun.spawnSync(["pgrep", "-f", helper]).stdout.toString().trim().split("\n").filter(Boolean).map(Number);
+  expect(helpers.length).toBe(6);
+  process.kill(helpers[0]!);
+  await until("the worker to hear its helper leave", () => native.evaluate(async () => (await (globalThis as any).chrome.storage.local.get("portLeft")).portLeft === true));
   await hush.call("task.end", { name: "native" });
 });
 

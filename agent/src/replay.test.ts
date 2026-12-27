@@ -26,6 +26,26 @@ test("a step saved with an argument its tool lacks or a value of the wrong type 
     ["execute", { task, code: "return 1" }]]);
 });
 
+test("a task_start's url loads once in a replay, never for the leftover task it ends, and a load that lands elsewhere stops it", async () => {
+  const url = "https://mail.example/inbox";
+  const script: Script = { id: "s", title: "t", space: "general", created: "2026-11-23T00:00:00Z", steps: [
+    { tool: "task_start", args: { name: "mail", space: "general", allow: ["*"], url }, refs: {}, from: null, to: url },
+  ] };
+  const task = "mail-replay3";
+  const link = { call: async (verb: string) => verb === "task.list" ? [{ name: task, state: "running" }] : null } as unknown as HushLink;
+  const run = async (here: string) => {
+    const loads: unknown[] = [];
+    const tools = {
+      call: async (name: string, args: { url?: string }) => { if (name === "task_start") loads.push(args.url); return text(`${name}: fine`); },
+      where: () => here,
+      frame: async () => null,
+    } as unknown as Tools;
+    return { outcome: await replay(script, tools, link, "ask:3", async () => {}), loads };
+  };
+  expect(await run(url)).toEqual({ outcome: { answer: "Replayed 1 steps" }, loads: [undefined, url] });
+  expect((await run("https://mail.example/login")).outcome).toMatchObject({ error: "Step 1 of 1 landed on mail.example/login instead of mail.example/inbox", at: 0 });
+});
+
 // The site still remembers the sign-in, so the page sits past the handoff's page and the user is never asked.
 test("a handoff the page already sits past ends its call with a result, so Hush never shows it waiting on the user", async () => {
   const script: Script = { id: "s", title: "t", space: "general", created: "2026-11-23T00:00:00Z", steps: [

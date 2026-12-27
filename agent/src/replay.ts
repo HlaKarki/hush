@@ -53,7 +53,7 @@ export async function replay(script: Script, tools: Tools, link: HushLink, run: 
     if (result.isError) return broke(`${at}: ${first.replace(/^[a-z_]+: /, "")}`);
     if (/^(rejected|cancelled):/.test(first)) return { error: `${at}: the user said no, so the replay stopped there` };
     const here = tools.where(task);
-    if (lands.has(step.tool) && step.to && !samePlace(here, step.to)) {
+    if ((lands.has(step.tool) || args.url !== undefined) && step.to && !samePlace(here, step.to)) {
       return broke(`${at} landed on ${place(here)} instead of ${place(step.to)}`);
     }
     if (step.tool === "execute") answer = value(result) ?? answer;
@@ -74,7 +74,8 @@ async function fresh(steps: Step[], names: Map<string, string>, tools: Tools, li
   for (const [old, name] of names) {
     if (!listed.some(task => task.name === name && task.state !== "ended")) continue;
     const start = steps.find(step => step.tool === "task_start" && step.args.name === old);
-    await tools.call("task_start", { ...fit("task_start", start?.args ?? {}), name, take: true });
+    const { url: _, ...args } = fit("task_start", start?.args ?? {});
+    await tools.call("task_start", { ...args, name, take: true });
     await tools.call("task_end", { task: name });
   }
 }

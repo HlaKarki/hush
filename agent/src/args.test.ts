@@ -15,7 +15,7 @@ const right: Record<string, Record<string, unknown>> = {
   sidebar_add: { space: "general", url: "https://example.org", title: "Example", folder_name: "Work", where: "pinned", folder: "3fa2c1", index: 0 },
   sidebar_update: { space: "general", item: "3fa2c1", name: "", where: "open", folder: "3fa2c1", index: 2 },
   sidebar_remove: { space: "general", items: ["3fa2c1"], wait_s: 600 },
-  task_start: { name: "form", space: "general", allow: ["*"], take: true },
+  task_start: { name: "form", space: "general", allow: ["*"], url: "https://example.edu/", take: true },
   task_list: {},
   task_end: { task: "form" },
   execute: { task: "form", code: "return 1", doing: "Counting", timeout_ms: 5000 },

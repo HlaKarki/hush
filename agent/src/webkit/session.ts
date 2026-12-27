@@ -24,6 +24,7 @@ type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; sna
 type Held = { dialog: WkDialog; kind: string; message: string };
 type Outcome = { value?: unknown; failure?: unknown };
 type Script = { from: number; refused?: ControlError; stopped?: true; bound: WeakSet<object>; wire: WebKitSession; context: Context };
+type Work = (page: Page | undefined, context: Context) => Promise<unknown>;
 type HandBack = { page?: string; did?: string };
 // Hush says what the user did with an ask. An older one says nothing.
 const hadIt = (back: HandBack | undefined) => back?.did ?? "the user had this page and handed it back";
@@ -274,7 +275,17 @@ export class WebKitSession implements Wire {
     return new Promise(resolve => page.once("dialog", resolve));
   }
 
-  async execute(code: string, timeoutMs = 30_000, call?: Call): Promise<Executed> {
+  // task_start's url runs as a script does, so its block, failed load and dialog read as they do from execute.
+  async open(url: string, call?: Call): Promise<Executed> {
+    const first = this.current;
+    // A new task's blank page can still be loading, and its end would pass for the end of this load.
+    if (first?.page.url() === "about:blank") {
+      await this.feed.wait(e => e.page === first.agent && e.type === "nav" && e.phase === "finish", 2000, 0).catch(() => {});
+    }
+    return this.execute(async (page, context) => { await (page ?? await context.newPage()).goto(url); }, undefined, call);
+  }
+
+  async execute(code: string | Work, timeoutMs = 30_000, call?: Call): Promise<Executed> {
     await this.act(call);
     await this.collect();
     const open = this.openDialog();
@@ -285,7 +296,7 @@ export class WebKitSession implements Wire {
     const script = this.script();
     if (call?.cancelled) throw new Cancelled();
     const run = this.owners.run(script, () => this.scripts.run(script, () => this.run(code, timeoutMs, script)));
-    const paused: Paused = { run, script, code, from: this.current?.page.url() ?? null, started: performance.now(), claimed: true };
+    const paused: Paused = { run, script, code: String(code), from: this.current?.page.url() ?? null, started: performance.now(), claimed: true };
     return this.follow(paused, call);
   }
 
@@ -366,7 +377,7 @@ export class WebKitSession implements Wire {
     this.log({ event: "execute", code: sha12(paused.code), from: paused.from, ms: Math.round(performance.now() - paused.started), ok: false, cancelled: true });
   }
 
-  private async run(code: string, timeoutMs: number, script: Script): Promise<Outcome> {
+  private async run(code: string | Work, timeoutMs: number, script: Script): Promise<Outcome> {
     let late = (_: ToolError) => {};
     const ranOut = new Promise<never>((_, reject) => { late = reject; });
     const clock = new Clock(timeoutMs, () => {
@@ -376,7 +387,7 @@ export class WebKitSession implements Wire {
     this.clocks.add(clock);
     this.pace();
     try {
-      const run = new AsyncFunction(...helperNames, code);
+      const run = typeof code === "string" ? new AsyncFunction(...helperNames, code) : code as InstanceType<typeof AsyncFunction>;
       const { wire, context } = script;
       return { value: await Promise.race([ranOut, run(
         this.current && this.view(this.current),

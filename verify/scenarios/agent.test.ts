@@ -57,6 +57,42 @@ test("hush-agent lists its tools and starts a task with its first page", async (
   expect(started.text).toStartWith("task form in general, started\npages:\n  p1 about:blank (current)\npage p1:");
 });
 
+test("task_start's url loads before its snapshot, and a block, a failed load and a dialog read as they do from execute", async () => {
+  const start = (url: string) => mcp.tool("task_start", { name: "opens", space: "general", allow: ["127.0.0.1"], url });
+  const at = (how: string, url: string, title: string) => `task opens in general, ${how}\npages:\n  p1 ${url} (current)\npage p1: ${title}\nurl: ${url}\n`;
+  const third = fixtures.url("/third");
+  try {
+    const fresh = await start(fixtures.url("/form"));
+    expect(fresh.text).toStartWith(`${at("started", fixtures.url("/form"), "Form")}snapshot:\n`);
+    expect(fresh.isError).toBe(false);
+    const again = await start(third);
+    expect(again.text).toStartWith(`${at("resumed", third, "Third")}snapshot:\n`);
+    expect(again.isError).toBe(false);
+
+    const blocked = await start(away("/second"));
+    expect(blocked.text).toStartWith(`blocked_origin: ${away("/second")} isn't on task opens's allow list (127.0.0.1), so Hush stopped the navigation\n${at("resumed", third, "Third")}`);
+    expect(blocked.isError).toBe(true);
+    for (const [url, says] of [["http://127.0.0.1:1/", "code_failed: page.goto: "], ["http://", "code_failed: TypeError: "]] as const) {
+      const failed = await start(url);
+      expect(failed.text).toStartWith(says);
+      expect(failed.text).toContain("\ntask opens in general, resumed\n");
+      expect(failed.text).not.toMatch(/^\s*at /m);
+      expect(failed.isError).toBe(true);
+    }
+
+    const asked = await start(fixtures.url("/alert"));
+    expect(asked.text).toStartWith("paused: a dialog is open, so answer it with the dialog tool, which returns this code's result\ntask opens in general, resumed\n");
+    expect((await mcp.tool("dialog", { task: "opens", accept: true })).text).toStartWith("page p1: after alert\n");
+
+    expect((await mcp.tool("handoff", { task: "opens", message: "Sign in.", wait_s: 1 })).text).toStartWith("handoff_pending: ");
+    const held = await start(third);
+    expect(held.text).toContain(`\npaused: the task waits on the user's handoff, so call handoff with the same message to wait for the answer\nnote: ${third} wasn't loaded`);
+    expect(held.text).toContain("\npage p1: after alert\n");
+  } finally {
+    await mcp.tool("task_end", { task: "opens" });
+  }
+});
+
 test("execute returns the value with the page, URL and full snapshot after a navigation", async () => {
   const result = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/form"))}); return 42` });
   expect(result.isError).toBe(false);

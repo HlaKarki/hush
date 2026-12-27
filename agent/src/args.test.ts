@@ -85,6 +85,15 @@ test("a saved step's arguments fit the schema: the unknown and the wrong typed g
   expect(fit("handoff", { task: "form", message: "Sign in", wait_s: 0 })).toEqual({ task: "form", message: "Sign in", wait_s: 1 });
   expect(fit("task_start", { name: "form", space: "general", allow: ["*"], take: "false" })).toEqual({ name: "form", space: "general", allow: ["*"] });
   expect(fit("sidebar_add", { space: "general", where: "top" })).toEqual({ space: "general", where: "top" });
+  // Hush cut an index down to a whole number and read an empty page as the current one, so a replay still does.
+  expect(fit("sidebar_add", { space: "general", index: 1.5 })).toEqual({ space: "general", index: 1 });
+  expect(fit("snapshot", { task: "form", page: "" })).toEqual({ task: "form" });
+});
+
+test("an empty page is refused by name, since it used to read as the current page", () => {
+  for (const tool of ["dialog", "snapshot", "screenshot"]) {
+    expect(wrong(tool, { ...right[tool], page: "" })).toBe(`${tool}'s page must be a string like "p2", and it got ""`);
+  }
 });
 
 test("a number outside the range its schema states is named with the range", () => {
@@ -98,6 +107,8 @@ test("a number outside the range its schema states is named with the range", () 
   const bound = (limits: object) => wrongArguments("dig", { type: "object", properties: { depth: { type: "number", ...limits } } }, { depth: 5 });
   expect(bound({ minimum: 6 })).toBe("dig's depth must be 6 or more, and it got 5");
   expect(bound({ maximum: 4 })).toBe("dig's depth must be 4 or less, and it got 5");
+  expect(wrong("sidebar_add", { space: "general", index: 0.5 })).toBe("sidebar_add's index must be a whole number, and it got 0.5");
+  expect(wrong("sidebar_add", { space: "general", index: "2" })).toBe(`sidebar_add's index must be a whole number, and it got "2", so send a whole number without quotes`);
   // A timer set past 2^31 ms fires at once, so a limit that long would stop the code as it starts.
   expect(wrong("execute", { task: "form", code: "", timeout_ms: 2 ** 31 })).toBe("execute's timeout_ms must be 1 to 2147483647, and it got 2147483648");
 });

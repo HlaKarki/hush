@@ -4,6 +4,7 @@ export type Schema = {
   enum?: string[];
   minimum?: number;
   maximum?: number;
+  minLength?: number;
   items?: Schema;
   examples?: unknown[];
   properties?: Record<string, Schema>;
@@ -38,23 +39,28 @@ export function wrongArguments(tool: string, schema: Schema, args: unknown): str
 export function fitted(schema: Schema, args: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(args).flatMap(([name, value]) => {
     const want = argument(schema, name);
-    if (kindOf(value) !== want?.type) return [];
-    return [[name, want.type === "number" ? Math.min(want.maximum ?? Infinity, Math.max(want.minimum ?? -Infinity, value as number)) : value]];
+    if (!want || kindOf(value) !== jsType(want) || tooShort(want, value)) return [];
+    if (jsType(want) !== "number") return [[name, value]];
+    const inside = Math.min(want.maximum ?? Infinity, Math.max(want.minimum ?? -Infinity, value as number));
+    return [[name, want.type === "integer" ? Math.trunc(inside) : inside]];
   }));
 }
+
+const jsType = ({ type }: Schema) => type === "integer" ? "number" : type;
+const tooShort = ({ minLength = 0 }: Schema, value: unknown) => typeof value === "string" && value.length < minLength;
 
 function argument({ properties = {} }: Schema, name: string): Schema | undefined {
   return Object.hasOwn(properties, name) ? properties[name] : undefined;
 }
 
-const kinds: Record<string, string> = { string: "a string", number: "a number", boolean: "true or false", array: "a list", object: "an object" };
+const kinds: Record<string, string> = { string: "a string", number: "a number", integer: "a whole number", boolean: "true or false", array: "a list", object: "an object" };
 const kind = ({ type, examples }: Schema) => kinds[type] + (examples ? ` like ${JSON.stringify(examples[0])}` : "");
 
 function mismatch(want: Schema, value: unknown): string | null {
   const got = kindOf(value);
-  if (got !== want.type) {
+  if (got !== jsType(want) || tooShort(want, value) || (want.type === "integer" && !Number.isInteger(value))) {
     // Models often quote a number, a boolean or a list, and the fix is only to drop the quotes.
-    const quoted = got === "string" && (want.type === "number" || want.type === "boolean" || (want.type === "array" && (value as string).trim().startsWith("[")));
+    const quoted = got === "string" && (jsType(want) === "number" || want.type === "boolean" || (want.type === "array" && (value as string).trim().startsWith("[")));
     return `${kind(want)}, and it got ${shown(value)}${quoted ? `, so send ${kinds[want.type]} without quotes` : ""}`;
   }
   if (want.enum && !want.enum.includes(value as string)) return `one of ${want.enum.join(", ")}, and it got ${shown(value)}`;

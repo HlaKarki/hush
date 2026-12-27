@@ -20,7 +20,7 @@ type Content = { type: "text"; text: string } | { type: "image"; data: string; m
 export type ToolResult = { content: Content[]; isError?: boolean };
 
 const task = { type: "string", description: "The task's name, or the lent- name of a tab the user lent." };
-const page = { type: "string", description: "A page id like p2. Defaults to the task's current page." };
+const page = { type: "string", minLength: 1, examples: ["p2"], description: "A page id like p2.Defaults to the task's current page." };
 const spaceArg = { type: "string", description: "A Space's id or name from spaces_list." };
 const colors = "Blue, Purple, Pink, Red, Orange, Yellow, Green, Teal or Gray";
 const siteList = { type: "array", items: { type: "string" }, examples: [["example.edu"]] };
@@ -33,7 +33,7 @@ const askWait = { type: "number", minimum: 1, maximum: 600, description: "How lo
 const placeArgs = (whereDefault: string) => ({
   where: { type: "string", enum: ["favorites", "pinned", "open"], description: whereDefault },
   folder: { type: "string", description: "A folder's id from tabs_list, to put a pinned tab or folder inside it." },
-  index: { type: "number", minimum: 0, maximum: 10_000, description: "The place within that section or folder, 0 first. Defaults to the end." },
+  index: { type: "integer", minimum: 0, maximum: 10_000, description: "The place within that section or folder, 0 first. Defaults to the end." },
 });
 
 type Definition = { name: string; description: string; inputSchema: Schema };

@@ -1788,7 +1788,7 @@ describe("who connects", () => {
       const loop = await agent.tool("execute", { task: "deep", code: "return await page.evaluate(() => { const a = {}; a.self = a; return a; })" });
       expect(loop.text).toStartWith(tooDeep);
       const shared = await agent.tool("execute", { task: "deep", code: "return await page.evaluate(() => { let v = {}; for (let i = 0; i < 26; i++) v = { a: v, b: v }; return v; })" });
-      expect(shared.text).toStartWith("code_failed: too_large: the page's answer holds more than 200000 values or 51 million characters");
+      expect(shared.text).toStartWith("code_failed: too_large: the page's answer holds more than 100000 values or 12 million characters");
       const endless = await agent.tool("execute", { task: "deep", code: `const read = [];
         for (const n of ["NaN", "Infinity", "-Infinity", "({ a: NaN, b: [Infinity, -Infinity, 1] })"]) read.push(await page.evaluate(n));
         return read` });

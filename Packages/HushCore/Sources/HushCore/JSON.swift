@@ -73,12 +73,15 @@ extension JSON {
     public struct TooLarge: Error {}
 
     // Text costs far less to carry than values do, so this many characters count as one value more.
-    static let textPerValue = 256
+    static let textPerValue = 128
+
+    // A key is also hashed and sorted, and hashing one made of accents takes the square of its length, so long keys cost the most.
+    static func cost(ofKey length: Int) -> Int { length * (4 + length / 32) }
 
     // What a script's answer holds once WebKit has turned it into Foundation values. A kind it can't read goes to `other`, then to its description.
     public init(any value: Any?, within levels: Int, upTo size: Int, other: (Any) -> JSON? = { _ in nil }) throws {
         guard size > 0 else { throw TooLarge() }
-        var left = size - 1
+        var left = min(size - 1, .max / Self.textPerValue) * Self.textPerValue
         try self.init(any: value, within: levels, left: &left, other: other)
     }
 
@@ -92,23 +95,34 @@ extension JSON {
         case let number as NSNumber:
             // JSON has no NaN or infinity and one of them fails the whole reply, so it reads as null the way JSON.stringify writes it.
             self = CFGetTypeID(number) == CFBooleanGetTypeID() ? .bool(number.boolValue) : number.doubleValue.isFinite ? .number(number.doubleValue) : .null
-        case let string as String:
-            try spend(string.utf16.count / Self.textPerValue)
-            self = .string(string)
+        case let string as NSString:
+            try spend(string.length)
+            self = .string(Self.copied(string))
         case let date as Date: self = .string(Self.dates.string(from: date))
-        // Casting to a Swift container copies it whole, so match the Foundation one and spend its count first.
+        // A cast to a Swift container copies it whole and hashes its keys, so spend the size of the Foundation one before reading any of it.
         case let array as NSArray:
             guard levels > 0 else { throw TooDeep() }
-            try spend(array.count)
+            try spend(array.count * Self.textPerValue)
             self = .array(try array.map { try JSON(any: $0, within: levels - 1, left: &left, other: other) })
         case let object as NSDictionary:
             guard levels > 0 else { throw TooDeep() }
-            try spend(object.count)
-            guard let object = object as? [String: Any] else { fallthrough }
-            for key in object.keys { try spend(key.utf16.count / Self.textPerValue) }
-            self = .object(try object.mapValues { try JSON(any: $0, within: levels - 1, left: &left, other: other) })
+            try spend(object.count * Self.textPerValue)
+            guard let keys = object.allKeys as? [NSString] else { fallthrough }
+            for key in keys { try spend(Self.cost(ofKey: key.length)) }
+            var fields = [String: JSON](minimumCapacity: keys.count)
+            for key in keys { fields[Self.copied(key)] = try JSON(any: object.object(forKey: key), within: levels - 1, left: &left, other: other) }
+            self = .object(fields)
         default: self = other(value!) ?? .string(String(describing: value!))
         }
+    }
+
+    // A bridged string transcodes a character at a time each time it is hashed, compared or written, so take the text over once.
+    private static func copied(_ string: NSString) -> String {
+        let units = [unichar](unsafeUninitializedCapacity: string.length) { buffer, count in
+            count = buffer.count
+            if let start = buffer.baseAddress { string.getCharacters(start, range: NSRange(location: 0, length: count)) }
+        }
+        return String(decoding: units, as: UTF16.self)
     }
 
     public var foundation: Any {

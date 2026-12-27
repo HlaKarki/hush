@@ -92,7 +92,8 @@ extension HushBrowser {
         ranking = Task { [weak self] in
             let found = await Task.detached { Self.history(text, in: pages, preventInline: preventInline) }.value
             guard !Task.isCancelled, let self else { return }
-            let asked = self.suggestions.ask(text, site: site) { onUpdate(found + $0, true) }
+            // A question carries the typed text to the search engine before Return, so a private window asks none.
+            let asked = !self.profile.isPrivate && self.suggestions.ask(text, site: site) { onUpdate(found + $0, true) }
             onUpdate(found, !asked)
         }
     }

@@ -14,6 +14,7 @@ import { center } from "../lib/sidebar";
 // favorites, pins and folders and loads none until clicked, then at each one's home, signed out. Browsing in it leaves tabs.json
 // byte-identical, and only an explicit edit (pin, rename, unpin) changes the shared list in both windows. Its loads, pop-ups,
 // dialogs, downloads and self-closes log with "a private page" where a tab's lines name the host and the file.
+// Text typed in its command bar goes to no suggest server before Return.
 const fixtures = serveFixtures();
 const port = new URL(fixtures.url("/")).port;
 const host = `127.0.0.1:${port}`;
@@ -29,7 +30,8 @@ const store = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
   const page = itemHtml.replace("<title>Stand-in store item</title>", `<title>${name} ${id}</title>`).replace("Stand-in Extension", name);
   return new Response(page, { headers: { "content-type": "text/html" } });
 } });
-const launchArgs = ["--host-resolver-rules=MAP privmark.test 127.0.0.1,MAP tabmark.test 127.0.0.1,MAP extmark.test 127.0.0.1", "--hush-store", `http://127.0.0.1:${store.port}/store/`];
+const launchArgs = ["--host-resolver-rules=MAP privmark.test 127.0.0.1,MAP tabmark.test 127.0.0.1,MAP extmark.test 127.0.0.1", "--hush-store", `http://127.0.0.1:${store.port}/store/`,
+  `--hush-suggest=${fixtures.url("")}`];
 let hush: Hush;
 let mcp: Mcp;
 
@@ -126,6 +128,52 @@ test("the command bar opens in the private window, and a new tab link becomes a 
   expect(s.windows).toHaveLength(2);
   expect(s.windows[win].tabs.general.open).toHaveLength(3);
   expect(open(s)).toHaveLength(1);
+});
+
+test("text typed in a private window's command bar goes to no suggest server, while its own history still answers and the main window still asks", async () => {
+  const win = lastPrivate(await hush.state()).i;
+  const w = hush.window(win);
+  const asks = () => fixtures.suggestAsks().map(a => a.query);
+  const openBar = async (i: number) => {
+    await hush.window(i).key("t", "cmd");
+    await hush.waitFor(`the command bar of window ${i}`, s => s.windows[i].commandBar.shown && s.windows[i].commandBar.inField);
+  };
+  const closeBar = async (i: number) => {
+    await hush.window(i).key("escape");
+    await hush.waitFor(`the bar of window ${i} gone`, s => !s.windows[i].commandBar.shown);
+  };
+  // An open page answers as a tab, so the page closes to leave only its history row.
+  await load(win, fixtures.url("/second"), "Second");
+  await w.key("w", "cmd");
+  await hush.waitFor("Second closed in private", s => !s.windows[win].tabs.general.open.some((t: any) => t.title === "Second"));
+  fixtures.suggest("second", ["second opinion"]);
+  fixtures.suggest("cats", ["Cat"]);
+
+  await openBar(win);
+  await w.type("second");
+  let s = await hush.waitFor("the private bar's last answer", s => s.windows[win].commandBar.answered === "second");
+  expect(asks()).toEqual([]);
+  const rows = (s: any, i: number) => s.windows[i].commandBar.rows;
+  expect(rows(s, win).filter((r: any) => r.kind === "search").map((r: any) => r.title)).toEqual(["second"]);
+  expect(rows(s, win).some((r: any) => r.kind === "history" && r.target.url === fixtures.url("/second"))).toBe(true);
+  await closeBar(win);
+
+  await openBar(win);
+  await w.type("wikipedia");
+  await hush.waitFor("the Wikipedia row", s => rows(s, win)[1]?.title === "Search Wikipedia");
+  await w.key("tab");
+  await hush.waitFor("the Wikipedia pill", s => s.windows[win].commandBar.site?.name === "Wikipedia" && s.windows[win].commandBar.text === "");
+  await w.type("cats");
+  s = await hush.waitFor("the private site search's last answer", s => s.windows[win].commandBar.answered === "cats");
+  expect(rows(s, win).map((r: any) => r.title)).toEqual(["cats"]);
+  await closeBar(win);
+
+  // The main window's question leaves after any the private bar would have sent, so the list is whole once it is there.
+  await openBar(0);
+  await hush.type("forecast");
+  await hush.waitFor("the main bar's last answer", s => s.commandBar.answered === "forecast");
+  await closeBar(0);
+  expect(asks()).toEqual(["forecast"]);
 });
 
 test("a private window lists the Space's pins, favorites and folders without loading them, and an explicit edit in either window changes the shared list", async () => {

@@ -66,6 +66,10 @@ private final class WatchedObject: NSDictionary, @unchecked Sendable {
         #expect(try JSON(any: ["a": Double.nan], within: 1, upTo: 100) == ["a": nil])
     }
 
+    @Test func aDateWithNoTimeBecomesNull() throws {
+        #expect(try JSON(any: Date(timeIntervalSince1970: .nan), within: 0, upTo: 100) == .null)
+    }
+
     @Test func anUnknownKindGoesToTheCallerOrItsDescription() throws {
         struct Odd: CustomStringConvertible { var description: String { "odd" } }
         #expect(try JSON(any: Odd(), within: 0, upTo: 100) == .string("odd"))

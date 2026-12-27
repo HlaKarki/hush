@@ -98,7 +98,7 @@ extension JSON {
         case let string as NSString:
             try spend(string.length)
             self = .string(Self.copied(string))
-        case let date as Date: self = .string(Self.dates.string(from: date))
+        case let date as Date: self = date.timeIntervalSince1970.isFinite ? .string(Self.dates.string(from: date)) : .null
         // A cast to a Swift container copies it whole and hashes its keys, so spend the size of the Foundation one before reading any of it.
         case let array as NSArray:
             guard levels > 0 else { throw TooDeep() }

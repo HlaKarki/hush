@@ -813,12 +813,16 @@ test("Hand back with no call waiting says so, and the next step hears once that 
   expect((await run("form", title)).text).toStartWith("value: Compose");
 
   // An agent that never asks to wait has its steps refused until its next act, which gives them back.
-  await take("form");
-  await press("form");
-  const open = { name: "form", url: "about:blank" };
+  await hush.call("task.start", { name: "older", space: "general", allow });
+  await take("older");
+  await press("older");
+  const open = { name: "older", url: "about:blank" };
   await expect(hush.call("task.open", open)).rejects.toMatchObject({ code: "paused" });
-  expect(await hush.call("task.act", { name: "form" })).toEqual({});
-  expect((await run("form", title)).text).toStartWith("value: Compose");
+  expect(await hush.call("task.act", { name: "older" })).toEqual({});
+  expect(await hush.call("task.open", open)).toEqual({ targetID: expect.any(String) });
+  // A task the card shows stays with the user when it ends, so the card goes first.
+  await leave("older");
+  await hush.call("task.end", { name: "older" });
 
   // A handoff's answer brings a fresh read, so it tells of the hand back too.
   await take("form");

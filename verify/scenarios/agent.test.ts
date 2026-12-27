@@ -102,7 +102,7 @@ test("an acting call wakes the task's pages, so their timers run on time and the
     expect(leased.frames).toBeGreaterThan(5);
     // A new acting call's lease takes the long one's place, so the page goes hidden once its 2 s run out.
     await hush.call("debug.awakeFor", { seconds: 2 });
-    await hush.call("task.act", { name: "form" });
+    expect((await mcp.tool("execute", { task: "form", code: "return 1" })).isError).toBe(false);
     const rested = await hush.waitFor("the page hidden after the lease", s => s.tasks[0].pages.every((p: any) => p.visibility === "hidden"), 6000);
     expect(rested.tasks[0].claims).toBe(false);
     await settled(hush, form, "hidden");
@@ -155,7 +155,7 @@ test("a task page draws nothing in its hidden window once its lease ends, and ke
   expect(peeked.visibility).toBe("visible");
   expect(peeked.frames).toBeGreaterThan(5);
   // An acting call during the card leaves no lease claim on the hidden panel, so the panel's claim has to stay off there.
-  await hush.call("task.act", { name: "drawn" });
+  expect((await mcp.tool("execute", { task: "drawn", code: "return 1" })).isError).toBe(false);
   expect(task(await hush.state()).claims).toBe(false);
   // Leaving gives the agent's next read a lease, so the hidden page must still draw through it.
   await hush.call("debug.awakeFor", { seconds: 60 });
@@ -1101,6 +1101,12 @@ test("a second agent can't take a held task, and a task whose agent died suspend
     expect(held.isError).toBe(true);
     expect(held.text).toStartWith("task_held:");
     expect((await other.tool("task_list")).text).toContain("form (general) running\n");
+    // The harness holds no claim on the task either, so it opens no page there, ends no wait and takes no event.
+    const pages = async () => onTask(await hush.state(), "form").pages.length;
+    const had = await pages();
+    const refused = [];
+    for (const verb of ["task.open", "task.act", "task.events"]) refused.push(await hush.call(verb, { name: "form" }).then(() => "answered", e => e.code));
+    expect({ refused, opened: await pages() - had }).toEqual({ refused: ["task_held", "task_held", "task_held"], opened: 0 });
 
     // A client that starts a hush-agent for each call ends the session after every call, so the next one finds the task with no holder.
     const first = await Mcp.start(join(hush.dir, "control.sock"));
@@ -1681,7 +1687,7 @@ ${mark}` });
     await hush.panel("quit").click(...center(onTask(await hush.state(), "quit").card.bar.done));
     await hush.waitFor("the handoff done", s => onTask(s, "quit").reason === null);
     // No call took the answer, so it waits for the agent as an event.
-    expect((await hush.call("task.events", { name: "quit" })).events).toContainEqual({ type: "handoff_done" });
+    expect((await agent.tool("events", { task: "quit" })).text).toContain("the user finished the handoff, so the task runs again");
     expect(await agent.close()).toBe(0);
     expect(agent.stderr).toBe("");
   } finally {

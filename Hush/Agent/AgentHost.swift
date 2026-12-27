@@ -161,7 +161,6 @@ final class AgentHost {
            let reply = try await lends.handle(request.verb, name: name, args: args, client: client) {
             return reply
         }
-        if request.verb == "task.act" || request.verb == "task.events", let task = args["name"]?.string.flatMap({ live[$0] }) { worked(task) }
         switch request.verb {
         case "spaces.list":
             return .array(spaces.list.map { space in
@@ -194,6 +193,8 @@ final class AgentHost {
             if args["wait"]?.bool == true { return try await act(task, client: client, call: try args.required("call")) }
             // An agent that asks without wait expects to hear at once.
             if task.paused != nil { throw pausedFailure(task) }
+            try checkHolder(task, client)
+            worked(task)
             // This is all the word an older agent gets of a hand back, so its later steps run.
             task.handedBack = false
             task.inCall = true
@@ -215,6 +216,7 @@ final class AgentHost {
             return ["targetIDs": .array(targetIDs(task).map { JSON($0) })]
         case "task.open":
             let task = try liveTask(try args.required("name"))
+            try checkHolder(task, client)
             if task.paused != nil || task.handedBack { throw pausedFailure(task) }
             let url = args["url"]?.string.flatMap(URL.init(string:)) ?? URL(string: "about:blank")!
             try AllowList.refuseFile(url)
@@ -223,6 +225,8 @@ final class AgentHost {
             return ["targetID": JSON(driven(page).agentID)]
         case "task.events":
             let task = try liveTask(try args.required("name"))
+            try checkHolder(task, client)
+            worked(task)
             task.inCall = false
             return ["events": .array(await task.inbox.take(settle: args["settle_ms"]?.number))]
         case "task.handoff", "task.approve":
@@ -567,6 +571,7 @@ final class AgentHost {
     // A step planned before the user had the page would run on a changed one, so the agent hears of the hand back first.
     private func act(_ task: LiveTask, client: Int, call: String) async throws -> JSON {
         try checkHolder(task, client)
+        worked(task)
         let was = task.atWork
         task.calls.insert(RunningCall(client: client, id: call))
         if task.atWork != was { onChange?() }

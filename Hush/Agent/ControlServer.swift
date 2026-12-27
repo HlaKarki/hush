@@ -17,8 +17,7 @@ final class ControlServer: @unchecked Sendable {
     private var connections: [Int32: Connection] = [:]
     private var unknown = 0
     private let reader: CallerReader
-    // Reading a program's signature opens its file, which can hang on a lost disk. The slowest of 400 reads at once took 0.4 s,
-    // and hush-agent gives up on its first reply at 15 s, so the limit sits between.
+    // Reading a program's signature opens its file, which can hang on a lost disk, so a read far past the 0.4 s of a busy Mac is given up.
     private static let readLimit: TimeInterval = 5
     private let beforeReply: () -> Void
     private let napAfter: TimeInterval

@@ -76,14 +76,26 @@ public enum ControlCodec {
         return data
     }
 
+    // A script may hand its page a value of any depth, and decoding this many levels takes about a third of a queue's stack.
+    public static let maxDepth = 64
+
     // A bad line still gets an answer, so a client bug shows up as an error instead of a hang.
     public static func decode(_ line: Data) -> Decoded {
+        guard JSONNesting.fits(line, within: maxDepth) else {
+            return rejected(line, "expected one line of UTF-8 JSON, nested at most \(maxDepth) levels deep")
+        }
         do {
             return .request(try JSONDecoder().decode(ControlRequest.self, from: line))
         } catch {
-            let id = (try? JSONDecoder().decode([String: JSON].self, from: line))?["id"]?.number.map { Int($0) }
-            return .rejected(.failed(id: id, ControlFailure("bad_request", "expected {id, verb, args}: \(error)")))
+            return rejected(line, "expected {id, verb, args}: \(error)")
         }
+    }
+
+    private struct Head: Decodable { let id: Int? }
+
+    private static func rejected(_ line: Data, _ why: String) -> Decoded {
+        let head = JSONNesting.topLevel(line).flatMap { try? JSONDecoder().decode(Head.self, from: $0) }
+        return .rejected(.failed(id: head?.id,ControlFailure("bad_request", why)))
     }
 }
 

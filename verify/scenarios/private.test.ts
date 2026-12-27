@@ -541,11 +541,14 @@ test("a pin the main window moves into a Space only a private window has open re
 test("a site's tab icon is asked for with no cookie or cache tag from another visit, so it can't tie a private visit or another Space's to the user", async () => {
   const asks: { cookie: string | null; tag: string | null }[] = [];
   // Its icon marks whoever fetches it first the two ways a site can: a cookie, and a cache tag a kept copy sends back.
-  const marker = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) {
+  // A connection kept from one visit to the next tells it too, so the server keeps its side open for the whole test.
+  const connections: number[] = [];
+  const marker = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 120, fetch(req, server) {
     if (new URL(req.url).pathname !== "/mark.svg") {
       return new Response(`<!doctype html><title>Marked</title><link rel="icon" href="/mark.svg">`, { headers: { "content-type": "text/html" } });
     }
     asks.push({ cookie: req.headers.get("cookie"), tag: req.headers.get("if-none-match") });
+    connections.push(server.requestIP(req)!.port);
     return new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="#ff0000"/></svg>`,
       { headers: { "content-type": "image/svg+xml", "cache-control": "no-cache", etag: `"visitor"`, "set-cookie": "visitor=1; Path=/; Max-Age=3600" } });
   } });
@@ -572,6 +575,7 @@ test("a site's tab icon is asked for with no cookie or cache tag from another vi
   await hush.key("w", "cmd");
   await hush.waitFor("the marked tabs closed", s => !s.windows[0].tabs.general.open.some((t: any) => t.url === url));
   expect(asks).toEqual(Array(3).fill({ cookie: null, tag: null }));
+  expect(new Set(connections).size).toBe(3);
 });
 
 test("a private window's Extensions page says it can't add an extension, and every verb that adds one is refused", async () => {

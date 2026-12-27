@@ -5,7 +5,14 @@ import WebKit
 
 extension HushPage {
     // The shared session caches under ~/Library/Caches/<bundle id> and keeps cookies outside any Space, so icons come through an ephemeral one.
-    nonisolated private static let iconSession = HostMap.iconSession()
+    // A connection kept from one visit to the next tells an icon's server both are one person's, so each profile, a private one too, has its own.
+    private static let iconSessions = NSMapTable<HushProfile, URLSession>.weakToStrongObjects()
+    private static func iconSession(of profile: HushProfile) -> URLSession {
+        if let made = iconSessions.object(forKey: profile) { return made }
+        let made = HostMap.iconSession()
+        iconSessions.setObject(made, forKey: profile)
+        return made
+    }
     // An icon is a few KB and a site picks its size, so a body past 1 MB is never decoded.
     nonisolated static let iconLimit = 1 << 20
     // The icon session would send CFNetwork's user agent, so an icon sends the page's, which WebKit builds with no view since a worker's banner can come before any page.
@@ -26,17 +33,20 @@ extension HushPage {
         return (read(nil, agent)?.takeRetainedValue() as String?).flatMap { $0.isEmpty ? nil : $0 }
     }()
 
+    // A banner's icon names no profile, so its session serves that one fetch.
     static func iconData(at address: URL, timeout: TimeInterval) async -> Data? {
-        await iconAnswer(at: address, timeout: timeout, agent: pageAgent).data
+        let session = HostMap.iconSession()
+        defer { session.finishTasksAndInvalidate() }
+        return await iconAnswer(at: address, timeout: timeout, agent: pageAgent, session: session).data
     }
 
     // A nonisolated async call runs off the main actor, so reading up to 1 MB byte by byte never holds the main thread.
-    nonisolated private static func iconAnswer(at address: URL, timeout: TimeInterval, agent: String?) async -> (data: Data?, status: Int?) {
+    nonisolated private static func iconAnswer(at address: URL, timeout: TimeInterval, agent: String?, session: URLSession) async -> (data: Data?, status: Int?) {
         guard ["http", "https"].contains(address.scheme?.lowercased() ?? "") else { return (nil, nil) }
         var request = URLRequest(url: address)
         request.timeoutInterval = timeout
         if let agent { request.setValue(agent, forHTTPHeaderField: "User-Agent") }
-        guard let (bytes, response) = try? await iconSession.bytes(for: request) else { return (nil, nil) }
+        guard let (bytes, response) = try? await session.bytes(for: request) else { return (nil, nil) }
         let status = (response as? HTTPURLResponse)?.statusCode
         guard status == 200 else {
             bytes.task.cancel()
@@ -172,7 +182,7 @@ extension HushPage {
         for candidate in plan {
             guard TabIcon.keepsFetching(best: best?.score, next: candidate) else { break }
             if profile.iconMissing(candidate.url) { continue }
-            let (data, missing) = await Self.fetchedIcon(candidate.url)
+            let (data, missing) = await Self.fetchedIcon(candidate.url, session: Self.iconSession(of: profile))
             guard icons.run == run else { return }
             if missing { profile.iconMissed(candidate.url) }
             guard let data, let image = Self.icon(from: data) else { continue }
@@ -186,9 +196,9 @@ extension HushPage {
         onChange?(self)
     }
 
-    private static func fetchedIcon(_ address: URL) async -> (data: Data?, missing: Bool) {
+    private static func fetchedIcon(_ address: URL, session: URLSession) async -> (data: Data?, missing: Bool) {
         if address.scheme == "data" { return (inline(address.absoluteString), false) }
-        let answer = await iconAnswer(at: address, timeout: 5, agent: pageAgent)
+        let answer = await iconAnswer(at: address, timeout: 5, agent: pageAgent, session: session)
         return (answer.data, answer.status == 404)
     }
 

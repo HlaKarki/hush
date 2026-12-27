@@ -5,7 +5,9 @@ import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { cover, drawn, occlusionArgs } from "../lib/frames";
 import { Mcp } from "../lib/mcp";
+import { ControlClient } from "../../agent/src/control";
 import { pageScripts } from "../../agent/src/webkit/injected";
+import { markerScripts } from "../lib/marker";
 import { center, row } from "../lib/sidebar";
 
 // S9 lend a tab: the user lends a tab with Cmd+Shift+L or its row menu, Claude reads it by its lent- name without
@@ -161,6 +163,19 @@ test("Claude reads a lent tab by name, and every act, task_start, handoff and ap
   const shot = await mcp.tool("screenshot", { task: "lent-1" });
   expect(shot.text).toStartWith(join(hush.dir, "tasks", "lent-1", "shots", "1.png"));
   expect(shot.images.length).toBe(1);
+
+  // Two agents can read one lent tab, and each one's calls find the script its own connection sent, or hear that it sent none.
+  const other = await ControlClient.connect(join(hush.dir, "control.sock"));
+  try {
+    const [page] = (await other.call("task.pages", { name: "lent-1" })).targetIDs;
+    const whose = { name: "lent-1", page, body: "return String(globalThis.__hush())" };
+    await expect(other.call("wk.js", whose)).rejects.toMatchObject({ code: "not_prepared" });
+    await other.call("wk.prepare", markerScripts("other"));
+    expect(await other.call("wk.js", whose)).toBe("other");
+  } finally {
+    other.close();
+  }
+  expect((await mcp.tool("snapshot", { task: "lent-1" })).text).toContain('button "count"');
 
   const ran = await mcp.tool("execute", { task: "lent-1", code: "await page.click('#count')" });
   expect(ran.isError).toBe(true);

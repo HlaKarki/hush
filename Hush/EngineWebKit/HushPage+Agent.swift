@@ -13,8 +13,8 @@ final class AgentRig: NSObject {
     fileprivate var shots = 0
     // A task page's scripts, kept so a view the page builds later gets them too.
     fileprivate var taskScripts: (script: String, hook: String)?
-    // A lent tab's script, which goes into a document only when a call first needs it.
-    fileprivate var lentScript: String?
+    // A lent tab's document can still hold the last agent's script, so the mark tells whether the one it has is this agent's.
+    fileprivate var lentScript: (source: String, mark: String)?
     fileprivate var policy: WKPreferences.InactiveSchedulingPolicy?
     // The one armed stage, with the frame whose document holds the outlined control and the control's box in the page's CSS pixels.
     fileprivate var stage: (mark: String, frame: WKFrameInfo?, box: NSRect?)?
@@ -127,15 +127,25 @@ private final class AgentMessages: NSObject, WKScriptMessageHandler {
     static let stageWorld = WKContentWorld.world(name: "hush-stage")
 
     private let prepared = ControllerOnce()
+    private let installed = NSMapTable<WKUserContentController, NSArray>.weakToStrongObjects()
 
     func prepare(_ view: WKWebView, script: String, hook: String) {
         let content = view.configuration.userContentController
+        install([WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.hushWorld),
+                 WKUserScript(source: hook, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)], in: content)
         guard prepared.first(content) else { return }
-        content.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: Self.hushWorld))
-        content.addUserScript(WKUserScript(source: hook, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
         content.add(self, contentWorld: Self.hushWorld, name: "hush")
         content.add(self, contentWorld: Self.stageWorld, name: "approved")
         content.add(self, contentWorld: .page, name: "hushConsole")
+    }
+
+    private func install(_ scripts: [WKUserScript], in content: WKUserContentController) {
+        if let old = installed.object(forKey: content) as? [WKUserScript] {
+            guard old.map(\.source) != scripts.map(\.source), WebKitSPI.removeUserScript.present else { return }
+            for script in old { WebKitSPI.removeUserScript.send(content, script) }
+        }
+        for script in scripts { content.addUserScript(script) }
+        installed.setObject(scripts as NSArray, forKey: content)
     }
 
     // The user's tab gets no user scripts and no page world hook, only the two handlers in Hush's own worlds, and a target=_blank tab shares its opener's controller, so lent pages count.
@@ -235,10 +245,13 @@ extension HushPage: AgentDriven {
     func agentPrepare(script: String, hook: String) {
         _ = WebKitSPI.beforeUnloadPanel
         let rig = rig
+        let replaces = rig.taskScripts.map { $0.script != script } ?? false
         rig.taskScripts = (script, hook)
         report(to: rig)
         guard let web else { return }
         attach(rig, to: web)
+        // hush-agent's script does nothing in a document that has one, so another agent's leaves first.
+        if replaces { web.runQuietly("globalThis.__hushOff?.()", in: nil, in: AgentMessages.hushWorld) }
         // The user scripts reach the next document, so the one already showing gets them now.
         web.runQuietly(script, in: nil, in: AgentMessages.hushWorld)
         web.runQuietly(hook, in: nil, in: .page)
@@ -323,8 +336,10 @@ extension HushPage: AgentDriven {
     // The page stays in the user's window, so it gets none of a task page's panel setup.
     func agentLend(script: String) {
         let rig = rig
-        guard !rig.lent else { return }
-        rig.lentScript = script
+        guard rig.lentScript?.source != script else { return }
+        let driven = rig.lent
+        rig.lentScript = (script, UUID().uuidString)
+        if driven { return }
         report(to: rig)
         if let web { attach(rig, to: web) }
     }
@@ -550,9 +565,9 @@ extension HushPage: AgentDriven {
         guard let script = agentRig?.lentScript, world === AgentMessages.hushWorld else {
             return try await call(body, arguments, frame: frame, world: world, timeout: timeout, gesture: gesture)
         }
-        let value = try await call("if (!globalThis.__hush) return \"\(Self.missing)\";\n" + body, arguments, frame: frame, world: world, timeout: timeout, gesture: gesture)
+        let value = try await call("if (globalThis.__hush?.mark !== \"\(script.mark)\") return \"\(Self.missing)\";\n" + body, arguments, frame: frame, world: world, timeout: timeout, gesture: gesture)
         guard value as? String == Self.missing else { return value }
-        try await inject(script, frame: frame)
+        try await inject("globalThis.__hushOff?.();\n\(script.source)\nif (globalThis.__hush) globalThis.__hush.mark = \"\(script.mark)\";", frame: frame)
         return try await call(body, arguments, frame: frame, world: world, timeout: timeout, gesture: gesture)
     }
 

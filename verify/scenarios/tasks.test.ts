@@ -63,6 +63,15 @@ test("bad names, bad allow entries, unknown Spaces and a second Space for one ta
   expect(await hush.call("task.end", { name: "nope" }).then(() => "no error", (e: any) => e.code)).toBe("unknown_task");
 });
 
+test("a request nested too deep comes back as an error, and the next one on that connection still answers", async () => {
+  const agent = await ControlClient.connect(join(hush.dir, "control.sock"));
+  const nested = (levels: number) => JSON.parse("[".repeat(levels) + "]".repeat(levels));
+  const code = (args: object) => agent.call("task.list", args).then(() => "no error", (e: any) => e.code);
+  expect(await code({ value: nested(400) })).toBe("bad_request");
+  expect(await code({ value: nested(20) })).toBe("no error");
+  agent.close();
+});
+
 test("an agent that leaves while its task's Space still loads starts nothing there", async () => {
   // A held load would hold every Space of the shared instance, so this one has its own, and a failure here leaves the other tests alone.
   const dir = join(runDir, `tasks-left-${Math.random().toString(36).slice(2, 6)}`);

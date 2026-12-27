@@ -43,6 +43,72 @@ import HushCore
         #expect(failure.code == "bad_request")
     }
 
+    // One level past the limit still decodes on this stack, so a missing check fails a test instead of ending the run.
+    @Test(arguments: [("[", "]"), (#"{"k":"#, "}"), (#"[{"k":"#, "}]")])
+    func aLineAtTheLimitDecodesAndOnePastItIsRefused(open: String, close: String) {
+        let width = open.count { "[{".contains($0) }
+        func line(depth: Int) -> Data {
+            let inner = depth - 2
+            let text = String(repeating: open, count: inner / width) + (inner % width == 0 ? "0" : "[0]") + String(repeating: close, count: inner / width)
+            return Data(#"{"id":9,"verb":"wk.js","args":{"a":\#(text)}}"#.utf8)
+        }
+        guard case .request(let request) = ControlCodec.decode(line(depth: ControlCodec.maxDepth)) else {
+            Issue.record("expected a request at the limit")
+            return
+        }
+        #expect(request.id == 9)
+        let (id, code) = rejection(line(depth: ControlCodec.maxDepth + 1))
+        #expect(id == 9)
+        #expect(code == "bad_request")
+    }
+
+    @Test func bracketsInsideStringsAreNotDepth() {
+        let brackets = String(repeating: "[{", count: 200)
+        for text in [brackets, #"\""# + brackets, #"\\\""# + brackets] {
+            guard case .request(let request) = ControlCodec.decode(Data(#"{"id":1,"verb":"x","args":{"a":"\#(text)"}}"#.utf8)) else {
+                Issue.record("expected a request for \(text.prefix(6))")
+                continue
+            }
+            #expect(request.args["a"]?.string?.hasSuffix(brackets) == true)
+        }
+        #expect(JSONNesting.depth(Data(#"["\\",["\"[[[",[]]]"#.utf8)) == 3)
+    }
+
+    @Test func depthIsTheDeepestLevelReached() {
+        func depth(_ text: String) -> Int { JSONNesting.depth(Data(text.utf8)) }
+        #expect(depth("") == 0)
+        #expect(depth("7") == 0)
+        #expect(depth("[[],[[]],{}]") == 3)
+        #expect(depth(String(repeating: "[", count: 100_000)) == 100_000)
+        #expect(depth(String(repeating: #"{"a":"#, count: 5000)) == 5000)
+        #expect(depth(String(repeating: #"[{"a":"#, count: 5000)) == 10_000)
+        #expect(depth("]]]][[") == 2)
+        #expect(JSONNesting.depth(Data("xx[[1]]".utf8).dropFirst(2)) == 2)
+    }
+
+    @Test func aRefusedLineKeepsAnIdItsTopLevelHolds() {
+        let deep = String(repeating: "[", count: 5000) + String(repeating: "]", count: 5000)
+        func refused(_ text: String) -> Int? { rejection(Data(text.utf8)).id }
+        #expect(refused(#"{"id":4,"verb":"x","args":{"id":5,"a":\#(deep)}}"#) == 4)
+        #expect(refused(#"{"args":{"id":5,"a":\#(deep)},"verb":"\"id\":6","id":4}"#) == 4)
+        #expect(refused(#"{"verb":"x","args":{"id":5,"a":\#(deep)}}"#) == nil)
+        #expect(refused(#"{"id":\#(deep)}"#) == nil)
+        #expect(refused(String(repeating: "[", count: 5000)) == nil)
+        #expect(refused(#"{"id":1e300,"verb":"x"}"#) == nil)
+    }
+
+    // The decoder reads UTF-16 too, where half of a letter can look like a quote and hide the brackets behind it.
+    @Test func aLineInUTF16IsRefused() {
+        let (id, code) = rejection(#"{"id":1,"verb":"x"}"#.data(using: .utf16LittleEndian)!)
+        #expect(id == nil)
+        #expect(code == "bad_request")
+    }
+
+    private func rejection(_ line: Data) -> (id: Int?, code: String?) {
+        guard case .rejected(.failed(let id, let failure)) = ControlCodec.decode(line) else { return (nil, nil) }
+        return (id, failure.code)
+    }
+
     @Test func responsesEncodeAsOneLine() {
         let ok = ControlResponse.ok(id: 1, result: ["path": "/tmp/a.png", "w": 2560]).encoded()
         #expect(String(decoding: ok, as: UTF8.self) == #"{"id":1,"ok":true,"result":{"path":"/tmp/a.png","w":2560}}"# + "\n")

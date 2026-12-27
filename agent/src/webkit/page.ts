@@ -314,6 +314,7 @@ export class Page {
     if (!["dialog", "close", "load", "domcontentloaded"].includes(name) && !networkEvents.has(name)) {
       throw new MissingError(`page.on("${name}") isn't available in Hush's WebKit engine, which has no CDP, so read the events in each result instead`);
     }
+    if (this.wire.stopped) return this.proxy;
     let set = this.listeners.get(name);
     if (!set) this.listeners.set(name, set = new Map());
     set.set(listener, this.wire.bind(listener));
@@ -329,6 +330,9 @@ export class Page {
     return this.proxy;
   }
   removeListener(name: string, listener: (value: any) => void) { return this.off(name, listener); }
+  drop(bound: WeakSet<object>) {
+    for (const set of this.listeners.values()) for (const [listener, own] of set) if (bound.has(own)) set.delete(listener);
+  }
 
   async waitForEvent(name: string, options: EventWait = {}) {
     return await settled(this.wire, this.nextEvent(name, options));

@@ -414,6 +414,24 @@ test("a page leaving the allow list stays where it was and the block is reported
   expect(log.filter(l => l.event === "blocked").map(l => l.url)).toEqual([away("/third"), away("/second"), away("/second"), away("/second")]);
 });
 
+// A file loads with read access to its whole folder, so no list an agent passes may open one.
+test("no agent request opens a file, even in a task whose list allows everything", async () => {
+  const file = "file:///etc/hosts";
+  const asked = (call: Promise<unknown>) => call.then(() => "opened", e => e.code);
+  await hush.call("task.start", { name: "files", space: "general", allow: ["*"] });
+  const [page] = (await hush.call("task.pages", { name: "files" })).targetIDs;
+  const open = await asked(hush.call("task.open", { name: "files", url: file }));
+  const load = await asked(hush.call("wk.load", { name: "files", page, url: file }));
+  expect((await mcp.tool("task_start", { name: "anywhere", space: "general", allow: ["*"] })).isError).toBe(false);
+  const goto = (await mcp.tool("execute", { task: "anywhere", code: `await page.goto(${JSON.stringify(file)})` })).text.split(",")[0];
+  const rule = await asked(hush.call("task.start", { name: "files", space: "general", allow: ["file://localhost"] }));
+  const pages = (await hush.state()).tasks.filter((t: any) => ["files", "anywhere"].includes(t.name)).flatMap((t: any) => t.pages.map((p: any) => p.url));
+  expect({ open, load, goto, rule, pages }).toEqual({ open: "bad_url", load: "bad_url",
+    goto: "code_failed: bad_url: Hush opens no file for an agent", rule: "bad_allow", pages: ["about:blank", "about:blank"] });
+  await hush.call("task.end", { name: "files" });
+  await mcp.tool("task_end", { task: "anywhere" });
+});
+
 // WebKit holds no input before a page's first paint, so the click lands without one.
 test("the first click into a page that draws only frames lands", async () => {
   const clicked = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/only-frames"))});
@@ -1110,9 +1128,13 @@ test("a second agent can't take a held task, and a task whose agent died suspend
     expect(log.at(-1)).toMatchObject({ event: "suspended", reason: "unclaimed" });
     expect(log.filter(l => l.event === "execute").every(l => /^[0-9a-f]{12}$/.test(l.code))).toBe(true);
 
+    // The user can leave a task's page on a file, and an agent that resumes the task gets no file.
+    const saved = task();
+    writeFileSync(join(hush.dir, "tasks/form/task.json"), JSON.stringify({ ...saved, pages: [...saved.pages, "file:///etc/hosts"] }));
     const resumed = await other.tool("task_start", { name: "form", space: "general", allow: ["127.0.0.1"] });
     expect(resumed.text).toStartWith("task form in general, resumed\npages:\n  p1 ");
     expect(resumed.text).toContain(fixtures.url("/third"));
+    expect(resumed.text).not.toContain("file:");
     expect((await other.tool("task_end", { task: "form" })).text).toBe("ended form");
     expect(await other.close()).toBe(0);
     expect(other.stderr).toBe("");

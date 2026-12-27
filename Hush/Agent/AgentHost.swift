@@ -217,6 +217,7 @@ final class AgentHost {
             let task = try liveTask(try args.required("name"))
             if task.paused != nil || task.handedBack { throw pausedFailure(task) }
             let url = args["url"]?.string.flatMap(URL.init(string:)) ?? URL(string: "about:blank")!
+            try AllowList.refuseFile(url)
             let page = task.window.open(url)
             task.window.wake(for: awakeFor)
             return ["targetID": JSON(driven(page).agentID)]
@@ -288,7 +289,8 @@ final class AgentHost {
         let window = AgentWindow(engine: engine, profile: profile, id: "hush-task-\(name)", title: "\(name) in \(space.name)",
                                  downloads: root.appending(path: "\(name)/downloads"), dialogs: self)
         window.allow = AllowList(allow)
-        let urls = resumes ? (saved?.pages ?? []).compactMap(URL.init(string:)) : []
+        // The user can leave a page on a file, and an agent resumes the task, so that page stays closed.
+        let urls = resumes ? (saved?.pages ?? []).compactMap(URL.init(string:)).filter { !AllowList.isFile($0) } : []
         let record = TaskRecord(name: name, space: space.id, allow: allow, state: .running, pages: urls.map(\.absoluteString),
                                 created: resumes ? saved?.created ?? Date() : Date())
         let task = LiveTask(record: record, window: window)

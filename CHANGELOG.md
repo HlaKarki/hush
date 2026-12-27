@@ -8,6 +8,10 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 
 - A private window takes known tracking codes, like `gclid` and `fbclid`, off every address it opens, typed and pasted ones too. The rest of the address stays as it was.
 
+### Changed
+
+- Claude no longer opens a file on your Mac by its address. A task that may go anywhere could do that before. To show Claude a local page, open it in a tab and lend Claude the tab, or have Claude serve it on 127.0.0.1.
+
 ### Fixed
 
 - A damaged line in the log of recent history no longer empties your history. Hush skips that line, keeps every other page and leaves a copy of the damaged file beside it.

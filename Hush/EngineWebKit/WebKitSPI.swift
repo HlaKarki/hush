@@ -120,6 +120,10 @@ enum WebKitSPI {
     static let removeAllVisitedLinks = SPI("removeAll", on: NSClassFromString("_WKVisitedLinkStore"), loses: "deleted history's links stay visited")
     static let setVisitedLinkStore = SPI("_setVisitedLinkStore:", on: WKWebViewConfiguration.self, loses: "visited links share one store across profiles")
     static let addUserStyleSheet = SPI("_addUserStyleSheet:", on: WKUserContentController.self, loses: "find marks don't paint")
+    static let setIntegrityPolicy = SPI("_setNetworkConnectionIntegrityPolicy:", on: WKWebpagePreferences.self,
+                                        loses: "an address opened in a private window keeps its tracking codes")
+    // WebKit's header names this bit SanitizeLookalikeCharacters, but it turns on the tracking code filter and nothing else.
+    static let filtersLinks: UInt = 1 << 8
 
     static let holdsMenu: Bool = {
         let selector = NSSelectorFromString("_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:")

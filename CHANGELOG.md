@@ -4,6 +4,10 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 
 ## 2026-12-27
 
+### Added
+
+- A private window takes known tracking codes, like `gclid` and `fbclid`, off every address it opens, typed and pasted ones too. The rest of the address stays as it was.
+
 ### Fixed
 
 - Pages from your history come up in the command bar much sooner when your history is large. With 67,000 pages, ranking them for a key in plain letters took 0.4 to 0.9 seconds, and now it takes about 20 ms.

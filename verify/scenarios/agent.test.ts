@@ -707,6 +707,41 @@ test("a right click and a drag land on their controls in a frame from a third si
   expect((await hush.state()).nativeMenus).toEqual([]);
 });
 
+test("a click lands on its control in a frame the page scales or turns, in a frame inside that one, and in one from another site", async () => {
+  const other = fixtures.url("/pad").replace("127.0.0.1", "pay.test");
+  const landed = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/third"))});
+    await page.evaluate(async other => {
+      window.hits = [];
+      const add = (doc, name, css, src) => new Promise(done => {
+        const frame = doc.createElement("iframe");
+        frame.className = name;
+        frame.style.cssText = "position:absolute;width:300px;height:200px;border:4px solid;padding:6px;transform-origin:0 0;" + css;
+        frame.onload = () => {
+          frame.contentDocument?.addEventListener("click", e => hits.push(name + " " + e.target.tagName));
+          done(frame.contentDocument);
+        };
+        if (src) frame.src = src;
+        else frame.srcdoc = "<!doctype html><body style='margin:0'><button style='position:absolute;left:200px;top:140px;width:60px;height:30px'>go</button>";
+        doc.body.append(frame);
+      });
+      await add(document, "plain", "left:0;top:100px");
+      const scaled = await add(document, "scaled", "left:400px;top:100px;transform:scale(0.5)");
+      await add(scaled, "inner", "left:0;top:0;transform:scale(0.5)");
+      await add(document, "turned", "left:1100px;top:100px;transform:rotate(90deg)");
+      const zoomed = await add(document, "zoomed", "left:1000px;top:900px;zoom:0.5");
+      await add(zoomed, "deep", "left:0;top:0;transform:scale(0.5)");
+      await add(document, "far", "left:0;top:400px;transform:scale(0.5)", other);
+    }, ${JSON.stringify(other)});
+    const button = frame => frame.locator("button");
+    const inner = page.frameLocator(".scaled").frameLocator(".inner"), far = page.frameLocator(".far").locator("#pad");
+    const zoomed = page.frameLocator(".zoomed");
+    for (const frame of [page.frameLocator(".plain"), page.frameLocator(".scaled"), inner, page.frameLocator(".turned"), zoomed, zoomed.frameLocator(".deep")]) await button(frame).click();
+    await far.click();
+    const { width, height } = await button(inner).boundingBox();
+    return [...await page.evaluate(() => hits), await far.evaluate(() => log.filter(line => line.startsWith("mouseup")).length), width + "x" + height].join(", ")` });
+  expect(landed.text).toStartWith("value: plain BUTTON, scaled BUTTON, inner BUTTON, turned BUTTON, zoomed BUTTON, deep BUTTON, 1, 15x7.5\n");
+});
+
 // S5 and S6: dialogs pause the code until the agent answers, prompts Hush refuses come back as events, uploads stay
 // inside the user's folders and Hush's task folders, and downloads land in the task's folder. "paperwork" lists after "form" while both run.
 test("a confirm and a prompt pause the code, and answering them returns the code's result", async () => {

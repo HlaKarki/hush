@@ -100,9 +100,20 @@ const reached = `const pick = root => spot ? root.elementFromPoint(spot.x, spot.
   let el = pick(document);
   for (let inner; el?.shadowRoot && (inner = pick(el.shadowRoot)) && inner !== el;) el = inner;`;
 
-// Where a frame's content starts in the page around it, its iframe's box plus border and padding.
-const contentStart = `(el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el);
-  return { x: r.left + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft), y: r.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop) }; })`;
+// Points between a frame and the page around it. WebKit maps a point of the iframe's own box through every transform, but its page
+// points carry the scroll and any zoom, so the box's corners go through too and line them up with its client rect.
+const framePoints = `const mapOf = el => { const zoom = el.currentCSSZoom ?? 1, rect = el.getBoundingClientRect(), s = getComputedStyle(el), px = name => parseFloat(s[name]);
+    const width = el.offsetWidth * zoom, height = el.offsetHeight * zoom;
+    const corners = [[0, 0], [width, 0], [width, height], [0, height]].map(([x, y]) => webkitConvertPointFromNodeToPage(el, new WebKitPoint(x, y)));
+    const xs = corners.map(p => p.x), left = Math.min(...xs), top = Math.min(...corners.map(p => p.y));
+    return { zoom, rect, left, top, scale: (Math.max(...xs) - left) / rect.width, x: px("borderLeftWidth") + px("paddingLeft"), y: px("borderTopWidth") + px("paddingTop"),
+      width: el.clientWidth - px("paddingLeft") - px("paddingRight"), height: el.clientHeight - px("paddingTop") - px("paddingBottom") }; };
+  const outOf = (el, p) => { const map = mapOf(el), at = webkitConvertPointFromNodeToPage(el, new WebKitPoint((map.x + p.x) * map.zoom, (map.y + p.y) * map.zoom));
+    return { x: map.rect.left + (at.x - map.left) / map.scale, y: map.rect.top + (at.y - map.top) / map.scale }; };
+  const into = (el, p) => { const map = mapOf(el);
+    const at = webkitConvertPointFromPageToNode(el, new WebKitPoint(map.left + (p.x - map.rect.left) * map.scale, map.top + (p.y - map.rect.top) * map.scale));
+    const x = at.x / map.zoom - map.x, y = at.y / map.zoom - map.y;
+    return x >= 0 && y >= 0 && x < map.width && y < map.height ? { x, y } : null; };`;
 
 // The frame an input goes to, and when that frame last heard one of its kind, or -1 when it can't tell.
 type InputTarget = { type: string; spot: Point | null; frame: string | null; last: number };
@@ -577,15 +588,15 @@ export class Page {
     return name;
   }
 
-  // Where a frame's content starts in the view, frame by frame up to the top.
-  async frameOffset(frame: string | null): Promise<Point> {
-    if (!frame) return { x: 0, y: 0 };
+  // Where a frame's points are in the view, frame by frame up to the top.
+  async toView(frame: string | null, points: Point[]): Promise<Point[]> {
+    if (!frame) return points;
     const info = this.frameInfos.get(frame);
     if (!info) throw new Error(`frame ${frame} is gone, so take a new snapshot`);
-    const above = await this.frameOffset(info.parent);
-    const box = await this.hush(info.parent, `const inj = __hush(); return ${contentStart}(inj.querySelector(inj.parseSelector(selector), document, true));`,
-      { selector: info.iframe });
-    return { x: above.x + box.x, y: above.y + box.y };
+    return this.toView(info.parent, await this.hush(info.parent, `${framePoints}
+      const inj = __hush(), el = inj.querySelector(inj.parseSelector(selector), document, true);
+      if (!el) throw new Error("no iframe matches " + selector);
+      return points.map(point => outOf(el, point));`, { selector: info.iframe, points }));
   }
 
   // A frame's own scroll leaves the page around it where it was, so each iframe above a control scrolls into view too.
@@ -609,13 +620,14 @@ export class Page {
 
   // A click, a Tab or the page's own script can move the focus to another frame, so each press looks from the top for the frame it goes to.
   private async inputTarget(type: string, spot: Point | null, series = "at", frame: string | null = null, depth = 1): Promise<InputTarget> {
-    const here = await this.hush(frame, `globalThis.__hushListen?.(); ${reached}
-      return { last: globalThis.__hushInput[type], start: el?.contentWindow ? ${contentStart}(el) : null };`, { type, spot }).catch(() => null);
-    if (here?.start) {
+    const here = await this.hush(frame, `globalThis.__hushListen?.(); ${reached} ${framePoints}
+      const there = spot && el?.contentWindow ? into(el, spot) : null;
+      return { last: globalThis.__hushInput[type], there, inside: Boolean(el?.contentWindow && (there || !spot)) };`, { type, spot }).catch(() => null);
+    // A press on an iframe's border or padding stays with the page around it.
+    if (here?.inside) {
       const [inside] = await this.call("frames", { parent: frame ?? undefined, names: [series + depth], args: { spot },
         body: `${reached} return el?.contentWindow ? [window.webkit.createJSHandle(el.contentWindow)] : [];` }).catch(() => []);
-      const there = spot && { x: spot.x - here.start.x, y: spot.y - here.start.y };
-      if (inside?.main === false) return { ...await this.inputTarget(type, there, series, inside.name, depth + 1), spot };
+      if (inside?.main === false) return { ...await this.inputTarget(type, here.there, series, inside.name, depth + 1), spot };
     }
     return { type, spot, frame, last: here?.last ?? -1 };
   }
@@ -810,10 +822,9 @@ export class Locator {
       if (!force) { const hit = inj.expectHitTarget(point, el); if (hit !== "done") return { wait: hit.hitTargetDescription + " intercepts pointer events" }; }
       return { point };`, { position: options.position ?? null, force: options.force ?? false }, options.timeout);
     // A frame that hasn't loaded yet fails its lookup, so it's named only once the wait above has found the control in it.
-    const frame = await this.frame();
-    const offset = await this.host.frameOffset(frame);
+    const [point] = await this.host.toView(await this.frame(), [target.point]);
     const mods = (options.modifiers ?? []).map(name => modNames[name] ?? name.toLowerCase());
-    await this.host.clickAt({ x: target.point.x + offset.x, y: target.point.y + offset.y }, options.clickCount ?? 1, mods, options.button);
+    await this.host.clickAt(point!, options.clickCount ?? 1, mods, options.button);
   }
 
   async dblclick(options: ClickOptions = {}) { return this.click({ ...options, clickCount: 2 }); }
@@ -878,8 +889,8 @@ export class Locator {
     const target = await this.retry<{ point: Point }>("hover", `${this.ready(["visible"])}
       el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       const box = el.getBoundingClientRect(); return { point: { x: box.left + box.width / 2, y: box.top + box.height / 2 } };`, {}, options.timeout);
-    const offset = await this.host.frameOffset(await this.frame());
-    await this.host.moveTo({ x: target.point.x + offset.x, y: target.point.y + offset.y });
+    const [point] = await this.host.toView(await this.frame(), [target.point]);
+    await this.host.moveTo(point!);
   }
 
   // Playwright moves to the target twice, since a page often reads the drop place from the move after the first.
@@ -975,9 +986,12 @@ export class Locator {
   async boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> {
     const frame = await this.frame();
     const box = await this.run<any>(`const el = find(true); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height };`);
-    if (!box) return null;
-    const offset = await this.host.frameOffset(frame);
-    return { ...box, x: box.x + offset.x, y: box.y + offset.y };
+    if (!box || !frame) return box;
+    const right = box.x + box.width, bottom = box.y + box.height;
+    const corners = await this.host.toView(frame, [{ x: box.x, y: box.y }, { x: right, y: box.y }, { x: right, y: bottom }, { x: box.x, y: bottom }]);
+    const xs = corners.map(corner => corner.x), ys = corners.map(corner => corner.y);
+    const x = Math.min(...xs), y = Math.min(...ys);
+    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
   }
 
   async clip(): Promise<{ x: number; y: number; width: number; height: number }> {

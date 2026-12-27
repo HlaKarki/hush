@@ -53,6 +53,8 @@ export class WebKitSession implements Wire {
   private readonly scripts = new AsyncLocalStorage<Script>();
   // Set for a script and for the page listeners it leaves behind, so a stop reaches both.
   private readonly owners = new AsyncLocalStorage<Script>();
+  // Hush reports a new page before it answers the task.open that asked, so the report of a stopped script's page finds that script here.
+  private readonly opening = new Set<{ script?: Script }>();
   private readonly clocks = new Set<Clock>();
   // A script that was running when the user had the page stops too, even when another call heard of the hand back.
   private handBacks = 0;
@@ -218,13 +220,15 @@ export class WebKitSession implements Wire {
     const seq = this.feed.seq;
     if (this.stopped) return never();
     this.refuseStopped();
+    const opening = { script: this.owners.getStore() };
+    this.opening.add(opening);
     const { targetID } = await this.control.call("task.open", { name: this.name, url: "about:blank" }).catch((error: unknown) => {
       if (!(error instanceof ControlError) || !stopsScript.has(error.code)) throw error;
       const script = this.scripts.getStore();
       if (script) script.refused = error;
       throw new ToolError(error.code, error.reason);
-    });
-    const entry = this.track(targetID, true);
+    }).finally(() => this.opening.delete(opening));
+    const entry = this.track(targetID, true, !this.current || !this.stopped);
     // The blank page's own load would end a goto that starts before it finishes, so the page is handed over loaded.
     await this.feed.wait(e => e.page === targetID && e.type === "nav" && e.phase === "finish", 2000, seq).catch(() => {});
     return entry.page.proxy;
@@ -433,8 +437,8 @@ export class WebKitSession implements Wire {
     await this.collect(entry);
     const url = entry.page.url();
     const before = options.full || entry.snapshotURL !== url ? undefined : entry.snapshot;
-    entry.snapshot = text;
-    entry.snapshotURL = url;
+    // The next result compares with the last text a caller got, and nobody reads a stopped script's.
+    if (!this.stopped) Object.assign(entry, { snapshot: text, snapshotURL: url });
     return { page: entry.id, change: clipChange(compareSnapshots(before, text), options.cap ?? toolSnapshotCap), text };
   }
 
@@ -786,7 +790,7 @@ export class WebKitSession implements Wire {
     if (this.started.lent && (line.type === "page" || line.type === "dialog")) return;
     switch (line.type) {
       case "page":
-        this.track(line.page, true);
+        this.track(line.page, true, !this.current || ![...this.opening].some(({ script }) => script?.stopped));
         break;
       case "closed":
         if (entry) this.forget(entry);
@@ -829,7 +833,7 @@ export class WebKitSession implements Wire {
     this.feed.push(line);
   }
 
-  private track(agent: string, announce: boolean): Entry {
+  private track(agent: string, announce: boolean, current = announce): Entry {
     const known = this.byAgent.get(agent);
     if (known) return known;
     const page = new Page(this, agent, "about:blank");
@@ -840,10 +844,8 @@ export class WebKitSession implements Wire {
     entry.page.navigationTimeout = this.navigationTimeout;
     this.byAgent.set(agent, entry);
     this.byId.set(entry.id, entry);
-    if (announce) {
-      this.current = entry;
-      this.push({ type: "page", page: entry.id });
-    }
+    if (current) this.current = entry;
+    if (announce) this.push({ type: "page", page: entry.id });
     return entry;
   }
 

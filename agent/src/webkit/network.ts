@@ -1,4 +1,5 @@
 // WebKit gives Hush a load's address, method, kind, headers and status but no body and no hold on it, so these mirror only that much of Playwright.
+import { matcherSource } from "../edge/playwright";
 import { MissingError, strict, type Page } from "./page";
 
 export type UrlMatch = string | RegExp | ((url: URL) => boolean);
@@ -9,14 +10,14 @@ export const watchInstead = "watch loads with page.on(\"request\"), page.on(\"re
 export const noRouting = (what: string) =>
   new MissingError(`${what}() isn't available in Hush's WebKit engine, which can't stop, change or answer a request, so ${watchInstead}`);
 
-type Playwright = { iso: { urlMatches(base: string | undefined, url: string, match: UrlMatch): boolean } };
+type Matcher = (base: string | undefined, url: string, match: UrlMatch) => boolean;
+let matcher: Matcher | undefined;
 
 // Playwright keeps its URL matcher internal, so a Playwright update that moves it fails network.test.ts.
-// The bundle takes over 100 ms to load, so it waits for the first match that needs it.
 export function urlMatches(match: UrlMatch | undefined, url: string): boolean {
   if (match === undefined) return true;
-  const { iso } = require("playwright-core/lib/coreBundle") as Playwright;
-  return iso.urlMatches(undefined, url, match);
+  matcher ??= new Function(matcherSource())() as Matcher;
+  return matcher(undefined, url, match);
 }
 
 type Headers = Record<string, string>;

@@ -21,7 +21,7 @@ type Metrics = {
   b9StripGpuMB: number; b9CaptureGpuMB: number;
   b10ClickMs: number; b10LinkMs: number; b10FillMs: number; b10GotoMs: number; b10GotoDomMs: number; b10ShotMs: number;
   b11StartMs: number; b11ResidentMB: number;
-  b12StartMs: number; b12BlankMs: number; b12ShortKeyMs: number; b12LongKeyMs: number;
+  b12StartMs: number; b12BlankMs: number; b12HoldMs: number; b12ShortKeyMs: number; b12LongKeyMs: number;
 };
 type Part = "b1" | "b2" | "b3" | "b4" | "b5" | "b7" | "b8" | "b9" | "b10" | "b11" | "b12";
 
@@ -352,22 +352,26 @@ async function agentStarts() {
   return { startMs: middle(starts), residentMB: middle(residents), startsMs: starts.map(round), residentsMB: residents.map(round) };
 }
 
-// B12: a profile with a history of a real one's size. A launch with it against the same launch without it, and a key in the
-// command bar to its last ranked answer, which debug state's answered names. A test instance asks no suggest server, so the
-// history's answer is the last one.
+// B12: launches with and without a history of a real one's size, the longest it holds the main thread, and a command bar key to its last answer.
 async function history() {
   const rows = madeUpHistory();
   const full = historyFile(rows), empty = historyFile([]);
   const start = async (file: string) => {
     const dir = join(runDir, `b12-start-${Math.random().toString(36).slice(2, 6)}`);
     visitedProfile(dir, file);
-    return firstPaint("b12-start", dir);
+    const ms = await firstPaint("b12-start", dir);
+    const hold = readFileSync(join(dir, "hush.log"), "utf8").match(/ history of General: longest hold ([\d.]+) ms, (\d+) pages/);
+    if (!hold) throw new Error(`B12 found no line for how long the history held the main thread, log at ${dir}/hush.log`);
+    return { ms, hold: Number(hold[1]), pages: Number(hold[2]) };
   };
-  const starts: number[] = [], blanks: number[] = [];
+  const starts: number[] = [], blanks: number[] = [], holds: number[] = [];
   // The two kinds take turns, so a busy minute slows both.
   for (let i = 0; i < 5; i++) {
-    blanks.push(await start(empty));
-    starts.push(await start(full));
+    blanks.push((await start(empty)).ms);
+    const loaded = await start(full);
+    if (loaded.pages !== rows.length) throw new Error(`B12 expected ${rows.length} pages loaded, the log says ${loaded.pages}`);
+    starts.push(loaded.ms);
+    holds.push(loaded.hold);
   }
   const dir = join(runDir, "b12-keys");
   rmSync(dir, { recursive: true, force: true });
@@ -413,7 +417,7 @@ async function history() {
     }
     return { shortKeyMs: middle(shorts), longKeyMs: middle(longs), stateMs: middle(states), shortKeysMs: shorts.map(round), longKeysMs: longs.map(round) };
   });
-  return { ...keys, startsMs: starts, blanksMs: blanks, pages: rows.length, fileKB: Math.round(full.length / 1024) };
+  return { ...keys, startsMs: starts, blanksMs: blanks, holdsMs: holds, pages: rows.length, fileKB: Math.round(full.length / 1024) };
 }
 
 // B3: a Space switch, from the key to the first frame of the page it shows, timed by the page itself.
@@ -852,6 +856,7 @@ try {
     // Launches again, so the fastest of each kind, as in B4.
     b12StartMs: b12 && Math.min(...b12.startsMs),
     b12BlankMs: b12 && Math.min(...b12.blanksMs),
+    b12HoldMs: b12 && Math.min(...b12.holdsMs),
     b12ShortKeyMs: b12?.shortKeyMs,
     b12LongKeyMs: b12?.longKeyMs,
   }));

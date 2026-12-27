@@ -417,7 +417,7 @@ extension HushPage: AgentDriven {
 
     func agentLeftovers() async -> JSON {
         // Each script returns one flat object, so anything deeper is a page that replaced what the script calls.
-        func flat(_ value: Any?) -> JSON { (try? JSON(any: value, within: 1)) ?? .null }
+        func flat(_ value: Any?) -> JSON { (try? JSON(any: value, within: 1, upTo: ControlCodec.maxAnswer)) ?? .null }
         let frames = await eachFrame(Self.leftBody).map { flat($0) }
         let stage = try? await call("return { unstage: typeof globalThis.hushUnstage, approved: typeof window.webkit?.messageHandlers?.approved }",
                                     [:], frame: nil, world: AgentMessages.stageWorld, timeout: 3)

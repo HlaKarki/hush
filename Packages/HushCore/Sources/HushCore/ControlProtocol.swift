@@ -81,9 +81,16 @@ public enum ControlCodec {
 
     public static let tooDeep = ControlFailure("too_deep", "the page's answer nests more than \(maxDepth - 1) levels deep or holds itself, so return only the part you need")
 
+    // A value a page shares is written out at each place it shows and nothing after this caps the reply, so this bounds how long an answer holds Hush.
+    public static let maxAnswer = 200_000
+
+    public static let tooLarge = ControlFailure("too_large", "the page's answer holds more than \(maxAnswer) values or \(maxAnswer * JSON.textPerValue / 1_000_000) million characters, so return only the part you need")
+
     // The reply's own object goes around the answer, so the answer gets one level less than the line.
     public static func answer(_ value: Any?, other: (Any) -> JSON? = { _ in nil }) throws(ControlFailure) -> JSON {
-        do { return try JSON(any: value, within: maxDepth - 1, other: other) } catch { throw tooDeep }
+        do { return try JSON(any: value, within: maxDepth - 1, upTo: maxAnswer, other: other) } catch {
+            throw error is JSON.TooLarge ? tooLarge : tooDeep
+        }
     }
 
     // A bad line still gets an answer, so a client bug shows up as an error instead of a hang.

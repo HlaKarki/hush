@@ -5,7 +5,7 @@ import Testing
 @Suite struct JSONBridgeTests {
     @Test func foundationValuesReadAsTheirJSONKind() throws {
         let value: [String: Any] = ["n": 2.5, "b": true, "s": "x", "z": NSNull(), "list": [1, "a"], "date": Date(timeIntervalSince1970: 0)]
-        let json = try JSON(any: value, within: 2)
+        let json = try JSON(any: value, within: 2, upTo: 100)
         #expect(json["n"] == .number(2.5))
         #expect(json["b"] == .bool(true))
         #expect(json["s"] == .string("x"))
@@ -15,30 +15,49 @@ import Testing
     }
 
     @Test func aNumberZeroOrOneStaysANumber() throws {
-        #expect(try JSON(any: NSNumber(value: 1), within: 0) == .number(1))
-        #expect(try JSON(any: NSNumber(value: false), within: 0) == .bool(false))
+        #expect(try JSON(any: NSNumber(value: 1), within: 0, upTo: 100) == .number(1))
+        #expect(try JSON(any: NSNumber(value: false), within: 0, upTo: 100) == .bool(false))
     }
 
     @Test func anUnknownKindGoesToTheCallerOrItsDescription() throws {
         struct Odd: CustomStringConvertible { var description: String { "odd" } }
-        #expect(try JSON(any: Odd(), within: 0) == .string("odd"))
-        #expect(try JSON(any: Odd(), within: 0, other: { _ in "handled" }) == .string("handled"))
-        #expect(try JSON(any: [["a": Odd()]], within: 2, other: { _ in "handled" }) == [["a": "handled"]])
+        #expect(try JSON(any: Odd(), within: 0, upTo: 100) == .string("odd"))
+        #expect(try JSON(any: Odd(), within: 0, upTo: 100, other: { _ in "handled" }) == .string("handled"))
+        #expect(try JSON(any: [["a": Odd()]], within: 2, upTo: 100, other: { _ in "handled" }) == [["a": "handled"]])
     }
 
     @Test func foundationRoundTripsTheKinds() throws {
         let json: JSON = ["a": [1, true, "s", nil]]
-        #expect(try JSON(any: json.foundation, within: 2) == json)
+        #expect(try JSON(any: json.foundation, within: 2, upTo: 100) == json)
     }
 
     @Test func aValueNestedPastTheLimitIsRefused() throws {
-        #expect(try JSON(any: [Any](), within: 1) == [])
-        #expect(throws: JSON.TooDeep.self) { try JSON(any: [Any](), within: 0) }
-        #expect(throws: JSON.TooDeep.self) { try JSON(any: [String: Any](), within: 0) }
+        #expect(try JSON(any: [Any](), within: 1, upTo: 100) == [])
+        #expect(throws: JSON.TooDeep.self) { try JSON(any: [Any](), within: 0, upTo: 100) }
+        #expect(throws: JSON.TooDeep.self) { try JSON(any: [String: Any](), within: 0, upTo: 100) }
         // The deepest branch decides, wherever it sits.
         let mixed: [String: Any] = ["a": 1, "b": [[String: Any](), ["c": [2]]] as [Any]]
-        #expect(try JSON(any: mixed, within: 4) == ["a": 1, "b": [[:], ["c": [2]]]])
-        #expect(throws: JSON.TooDeep.self) { try JSON(any: mixed, within: 3) }
+        #expect(try JSON(any: mixed, within: 4, upTo: 100) == ["a": 1, "b": [[:], ["c": [2]]]])
+        #expect(throws: JSON.TooDeep.self) { try JSON(any: mixed, within: 3, upTo: 100) }
+    }
+
+    @Test func aValuePastItsSizeIsRefused() throws {
+        #expect(try JSON(any: [1, 2, 3], within: 1, upTo: 4) == [1, 2, 3])
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: [1, 2, 3], within: 1, upTo: 3) }
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: 1, within: 1, upTo: 0) }
+        let text = String(repeating: "a", count: 10 * JSON.textPerValue)
+        #expect(try JSON(any: text, within: 0, upTo: 11) == .string(text))
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: text, within: 0, upTo: 10) }
+        #expect(try JSON(any: [text: 1], within: 1, upTo: 12) == .object([text: 1]))
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: [text: 1], within: 1, upTo: 11) }
+    }
+
+    @Test func aSharedValueCostsItsSizeEachTimeItShows() throws {
+        func shared(_ levels: Int) -> Any { (0..<levels).reduce([String: Any]() as Any) { inner, _ in ["a": inner, "b": inner] } }
+        #expect(throws: Never.self) { try JSON(any: shared(4), within: 5, upTo: 31) }
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: shared(4), within: 5, upTo: 30) }
+        let text = String(repeating: "a", count: 10 * JSON.textPerValue)
+        #expect(throws: JSON.TooLarge.self) { try JSON(any: [text, text, text], within: 1, upTo: 33) }
     }
 
     @Test func aValueThatHoldsItselfIsRefused() {
@@ -49,7 +68,7 @@ import Testing
             list.removeAllObjects()
             object.removeAllObjects()
         }
-        #expect(throws: JSON.TooDeep.self) { try JSON(any: list, within: 63) }
-        #expect(throws: JSON.TooDeep.self) { try JSON(any: object, within: 63) }
+        #expect(throws: JSON.TooDeep.self) { try JSON(any: list, within: 63, upTo: 100) }
+        #expect(throws: JSON.TooDeep.self) { try JSON(any: object, within: 63, upTo: 100) }
     }
 }

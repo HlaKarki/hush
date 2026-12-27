@@ -70,21 +70,38 @@ extension JSON {
     private nonisolated(unsafe) static let dates = ISO8601DateFormatter()
 
     public struct TooDeep: Error {}
+    public struct TooLarge: Error {}
+
+    // Text costs far less to carry than values do, so this many characters count as one value more.
+    static let textPerValue = 256
 
     // What a script's answer holds once WebKit has turned it into Foundation values. A kind it can't read goes to `other`, then to its description.
-    public init(any value: Any?, within levels: Int, other: (Any) -> JSON? = { _ in nil }) throws {
+    public init(any value: Any?, within levels: Int, upTo size: Int, other: (Any) -> JSON? = { _ in nil }) throws {
+        var left = size
+        try self.init(any: value, within: levels, left: &left, other: other)
+    }
+
+    private init(any value: Any?, within levels: Int, left: inout Int, other: (Any) -> JSON?) throws {
+        func spend(_ cost: Int) throws {
+            left -= cost
+            guard left >= 0 else { throw TooLarge() }
+        }
+        try spend(1)
         switch value {
         case nil, is NSNull: self = .null
         case let number as NSNumber:
             self = CFGetTypeID(number) == CFBooleanGetTypeID() ? .bool(number.boolValue) : .number(number.doubleValue)
-        case let string as String: self = .string(string)
+        case let string as String:
+            try spend(string.utf16.count / Self.textPerValue)
+            self = .string(string)
         case let date as Date: self = .string(Self.dates.string(from: date))
         case let array as [Any]:
             guard levels > 0 else { throw TooDeep() }
-            self = .array(try array.map { try JSON(any: $0, within: levels - 1, other: other) })
+            self = .array(try array.map { try JSON(any: $0, within: levels - 1, left: &left, other: other) })
         case let object as [String: Any]:
             guard levels > 0 else { throw TooDeep() }
-            self = .object(try object.mapValues { try JSON(any: $0, within: levels - 1, other: other) })
+            for key in object.keys { try spend(key.utf16.count / Self.textPerValue) }
+            self = .object(try object.mapValues { try JSON(any: $0, within: levels - 1, left: &left, other: other) })
         default: self = other(value!) ?? .string(String(describing: value!))
         }
     }

@@ -118,6 +118,13 @@ import HushCore
         #expect(try ControlCodec.answer([Data()], other: { _ in "handled" }) == ["handled"])
     }
 
+    @Test func anAnswerPastItsSizeIsRefusedByName() throws {
+        let shared = (0..<30).reduce(NSDictionary()) { inner, _ in ["a": inner, "b": inner] }
+        #expect(throws: ControlCodec.tooLarge) { try ControlCodec.answer(shared) }
+        #expect(ControlCodec.tooLarge.code == "too_large")
+        #expect(try ControlCodec.answer([Any](repeating: 1, count: ControlCodec.maxAnswer - 1)).array?.count == ControlCodec.maxAnswer - 1)
+    }
+
     @Test func responsesEncodeAsOneLine() {
         let ok = ControlResponse.ok(id: 1, result: ["path": "/tmp/a.png", "w": 2560]).encoded()
         #expect(String(decoding: ok, as: UTF8.self) == #"{"id":1,"ok":true,"result":{"path":"/tmp/a.png","w":2560}}"# + "\n")

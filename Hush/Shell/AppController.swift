@@ -510,7 +510,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func startControl() {
         // A scenario reads hush.log right after a reply, so a test's reply waits for the lines before it, off the main thread.
         let beforeReply = testing && !options.bench ? Log.finish : {}
-        let server = ControlServer(path: supportDir.appending(path: "control.sock").path, napAfter: options.napAfter, beforeReply: beforeReply, handler: { [weak self] request, client in
+        let server = ControlServer(path: supportDir.appending(path: "control.sock").path, agent: claudePaths.agent, napAfter: options.napAfter, beforeReply: beforeReply, handler: { [weak self] request, client in
             guard let self else { return .failed(id: request.id, ControlFailure("quitting", "Hush is quitting")) }
             return await self.handleControl(request, client: client)
         }, clientClosed: { [weak self] client in self?.agents.clientClosed(client) })

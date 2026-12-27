@@ -15,6 +15,9 @@ final class ControlServer: @unchecked Sendable {
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
     private var connections: [Int32: Connection] = [:]
+    private let reader: CallerReader
+    // Reading a program's signature opens its file, so one slow disk never holds the other connections.
+    private let reading = DispatchQueue(label: "dev.hla.hush.callers", qos: .userInitiated, attributes: .concurrent)
     private let beforeReply: () -> Void
     private let napAfter: TimeInterval
     private var activity: (any NSObjectProtocol)?
@@ -28,8 +31,14 @@ final class ControlServer: @unchecked Sendable {
 
     var nap: (held: Bool, holds: Int) { queue.sync { (activity != nil, holds) } }
 
-    init(path: String, napAfter: TimeInterval, beforeReply: @escaping () -> Void, handler: @escaping Handler, clientClosed: @escaping Closed) {
+    // A connection still being read is left out.
+    var callers: [(client: Int, caller: Caller?, readMs: Double)] {
+        queue.sync { connections.values.compactMap { c in c.readMs.map { (c.client, c.caller, $0) } }.sorted { $0.client < $1.client } }
+    }
+
+    init(path: String, agent: URL, napAfter: TimeInterval, beforeReply: @escaping () -> Void, handler: @escaping Handler, clientClosed: @escaping Closed) {
         self.path = path
+        reader = CallerReader(agent: agent)
         self.napAfter = napAfter
         self.beforeReply = beforeReply
         self.handler = handler
@@ -81,6 +90,8 @@ final class ControlServer: @unchecked Sendable {
 
     private func acceptOne() {
         guard let fd = UnixListener.accept(listenFD) else { return }
+        let began = DispatchTime.now().uptimeNanoseconds
+        let peer = CallerReader.peer(of: fd)
         let client = nextClient
         nextClient += 1
         let closed = clientClosed
@@ -90,7 +101,12 @@ final class ControlServer: @unchecked Sendable {
             Task { @MainActor in closed(client) }
         }
         connections[fd] = connection
-        connection.start()
+        // Its first request waits in the socket until Hush knows who sent it.
+        reading.async { [reader, queue] in
+            let caller = peer.flatMap { reader.read($0) }
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - began) / 1_000_000
+            queue.async { connection.start(caller: caller, readMs: ms) }
+        }
     }
 }
 
@@ -106,6 +122,8 @@ private final class Connection: @unchecked Sendable {
     private var buffer = LineBuffer()
     private var chunk = [UInt8](repeating: 0, count: 64 * 1024)
     private var closed = false
+    private(set) var caller: Caller?
+    private(set) var readMs: Double?
     private lazy var outbox = Outbox(fd: fd, queue: queue) { [weak self] in self?.close() }
 
     init(fd: Int32, client: Int, queue: DispatchQueue, handler: @escaping ControlServer.Handler, beforeReply: @escaping () -> Void,
@@ -119,7 +137,10 @@ private final class Connection: @unchecked Sendable {
         self.onClose = onClose
     }
 
-    func start() {
+    func start(caller: Caller?, readMs: Double) {
+        guard !closed else { return }
+        self.caller = caller
+        self.readMs = readMs
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         source.setEventHandler { [weak self] in self?.readAvailable() }
         source.resume()

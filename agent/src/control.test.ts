@@ -262,10 +262,11 @@ test("an approve that ends without an answer keeps its outline while Hush still 
   expect(offs(await askThenLose("asks nothing", "approve"))).toBe(1);
 });
 
-async function read(name: string, answers: Record<string, unknown>[]) {
+async function read(name: string, answers: Record<string, unknown>[], selector = "main", from = "page") {
   let asked = 0;
-  const said = await execute(name, `page.setDefaultTimeout(${patience}); return await page.locator("main").textContent()`, ({ id, verb, args }) => {
-    if (verb !== "wk.js" || args.args?.selector !== "main") return undefined;
+  const said = await execute(name, `page.setDefaultTimeout(${patience}); return await ${from}.locator("${selector}").textContent()`, ({ id, verb, args }) => {
+    if (verb === "wk.frames") return good(id, [{ name: "f1", url: "http://127.0.0.1/" }]);
+    if (verb !== "wk.js" || args.args?.selector !== selector) return undefined;
     const answer = answers[Math.min(asked++, answers.length - 1)]!;
     return "code" in answer ? JSON.stringify({ id, ok: false, error: answer }) + "\n" : good(id, answer.value ?? answer);
   });
@@ -287,6 +288,26 @@ test("a locator asks again while its element is missing, its document goes or it
   ]);
   expect(said).toStartWith("value: ready\n");
   expect(asked).toBe(4);
+});
+
+const noFrame = { code: "no_frame", message: "no frame f1 on t1" };
+
+test("a locator in a frameLocator asks again after its frame went, since each try looks the frame up", async () => {
+  const { said, asked } = await read("frame back", [noFrame, { value: "ready" }], "main", `page.frameLocator("iframe")`);
+  expect(said).toStartWith("value: ready\n");
+  expect(asked).toBe(2);
+});
+
+test("a ref in a frame that went fails at once, since no later try can find its frame", async () => {
+  const { said, asked } = await read("frame gone", [noFrame], "aria-ref=f1e3");
+  expect(said).toStartWith("code_failed: locator.textContent: no_frame: no frame f1 on t1");
+  expect(asked).toBe(1);
+});
+
+test("a locator fails at once on what this WebKit can't do", async () => {
+  const { said, asked } = await read("missing", [{ code: "not_on_webkit", message: "this WebKit lacks it" }]);
+  expect(said).toStartWith("not_on_webkit: this WebKit lacks it");
+  expect(asked).toBe(1);
 });
 
 test("the tasks folder sits beside the socket HUSH_SOCKET names, or else beside the default one", () => {

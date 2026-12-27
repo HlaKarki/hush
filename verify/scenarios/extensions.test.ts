@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { dlopen } from "bun:ffi";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright";
@@ -608,10 +609,15 @@ test("a grants file whose unreadable record can't be copied aside keeps its byte
   }
 });
 
-const helper = join(runDir, "native-helper.sh"), helperLoop = join(runDir, "native-helper.pl"), helperEnv = join(runDir, "helper-env.txt");
-const helpers = () => Bun.spawnSync(["pgrep", "-f", helperLoop]).stdout.toString().trim().split("\n").filter(Boolean).length;
+const helper = join(runDir, "native-helper.sh"), helperLoop = join(runDir, "native-helper.pl"), helperEnv = join(runDir, "helper-env.txt"), unrunnable = join(runDir, "native-unrunnable.sh");
+const helperPids = () => Bun.spawnSync(["pgrep", "-f", helperLoop]).stdout.toString().trim().split("\n").filter(Boolean).map(Number);
+const helpers = () => helperPids().length;
+// macOS checks file access against the app that answers for a process, so a helper that answers for itself can't use Hush's.
+const { responsibility_get_pid_responsible_for_pid: responsible } = dlopen("/usr/lib/libSystem.B.dylib", {
+  responsibility_get_pid_responsible_for_pid: { args: ["i32"], returns: "i32" },
+}).symbols;
 
-test("the extension reaches a desktop app's helper, which gets none of Hush's own environment, through the manifest the app left in Chrome's folder", async () => {
+test("the extension reaches a desktop app's helper, which answers for itself and gets none of Hush's own environment, through the manifest the app left in Chrome's folder", async () => {
   // Many apps' helpers are shell scripts, so this one starts in a shell, which would run a planted ulimit.
   writeFileSync(helper, `#!/bin/sh\nulimit > /dev/null\n/usr/bin/env > '${helperEnv}'\nexec /usr/bin/perl '${helperLoop}' "$@"\n`);
   chmodSync(helper, 0o755);
@@ -623,8 +629,8 @@ while (read(STDIN, my $size, 4) == 4) {
   print pack("V", length $reply), $reply;
 }
 `);
-  const manifest = (name: string, origin: string) => writeFileSync(join(hosts, `${name}.json`),
-    JSON.stringify({ name, description: "S33's helper", path: helper, type: "stdio", allowed_origins: [origin] }));
+  const manifest = (name: string, origin: string, path = helper) => writeFileSync(join(hosts, `${name}.json`),
+    JSON.stringify({ name, description: "S33's helper", path, type: "stdio", allowed_origins: [origin] }));
   manifest("dev.hla.hushverify", `chrome-extension://${id}/`);
   manifest("dev.hla.other", "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/");
 
@@ -647,6 +653,13 @@ while (read(STDIN, my $size, 4) == 4) {
   const refused = (why: string) => `Invalid call to runtime.sendNativeMessage(). ${why}`;
   expect(await send("dev.hla.other")).toBe(refused("Access to the specified native messaging host is forbidden."));
   expect(await send("dev.hla.nothing")).toBe(refused("Specified native messaging host not found."));
+  // macOS can't run a text file that names no interpreter, so the message fails and a port to it closes.
+  writeFileSync(unrunnable, "echo no interpreter\n");
+  chmodSync(unrunnable, 0o755);
+  manifest("dev.hla.unrunnable", `chrome-extension://${id}/`, unrunnable);
+  expect(await send("dev.hla.unrunnable")).toBe(refused("Error when communicating with the native messaging host."));
+  await page.evaluate(() => new Promise<void>(done =>
+    (globalThis as any).chrome.runtime.connectNative("dev.hla.unrunnable").onDisconnect.addListener(() => done())));
   // A port's helper ends with the port: its disconnect, its page leaving, and (in the next test) its extension's removal.
   const open = () => page.evaluate(() => new Promise(done => {
     const port = (globalThis as any).chrome.runtime.connectNative("dev.hla.hushverify");
@@ -655,6 +668,8 @@ while (read(STDIN, my $size, 4) == 4) {
   }));
   expect(await open()).toMatchObject({ echo: { n: 1 } });
   expect(helpers()).toBe(1);
+  const pid = helperPids()[0]!;
+  expect(responsible(pid)).toBe(pid);
   await page.evaluate(() => (globalThis as any).held.disconnect());
   await until("the disconnected port's helper gone", async () => helpers() === 0);
   await open();

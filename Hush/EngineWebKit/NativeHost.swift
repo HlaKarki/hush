@@ -99,9 +99,13 @@ final class NativeHosts {
                 while let message = link.read() {
                     DispatchQueue.main.async { port?.sendMessage(message) { _ in } }
                 }
-                link.end("it closed its output")
+                // end() stops a helper that still runs, and that would look like one killed before its first word, so the check comes first.
+                let refused = link.refused()
+                link.end(refused ? "macOS refused it or something killed it" : "it closed its output")
                 DispatchQueue.main.async {
-                    if port?.isDisconnected == false { port?.disconnect() }
+                    guard let port, !port.isDisconnected else { return }
+                    // WebKit doesn't pass this error on to the extension yet, so its port closes with no reason.
+                    if refused { port.disconnect(throwing: Failure.broken) } else { port.disconnect() }
                 }
             }
         }
@@ -131,9 +135,14 @@ private final class WorkerEnd {
 
 // One running helper, spoken to in Chrome's framing: a 4 byte little endian length before each JSON message.
 private final class Link: @unchecked Sendable {
+    private static let disclaim = Bundle.main.bundleURL.appending(path: "Contents/MacOS/hush-disclaim")
+    private let path: URL
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
+    private let exited = DispatchSemaphore(value: 0)
+    // Only the reading thread uses it.
+    private var heard = false
     let queue = DispatchQueue(label: "native helper writes")
     private var started = false
     private var ended = false
@@ -146,9 +155,12 @@ private final class Link: @unchecked Sendable {
     private var logged = false
 
     init(_ path: URL, origin: String, testHome: String?) {
-        process.executableURL = path
-        process.arguments = [origin]
+        self.path = path
+        // macOS lets a program Hush starts into what Hush may open, so hush-disclaim makes the helper answer for itself.
+        process.executableURL = Self.disclaim
+        process.arguments = [path.path, origin]
         process.environment = ChildEnvironment.own(testHome: testHome)
+        process.terminationHandler = { [exited] _ in exited.signal() }
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -157,6 +169,10 @@ private final class Link: @unchecked Sendable {
     // Callers run this off the main thread, and false means the launch failed or the helper ended before it finished.
     func start() -> Bool {
         guard !Self.lock.withLock({ ended }) else { return false }
+        for (name, file) in [("the helper", path), ("hush-disclaim", Self.disclaim)] where !FileManager.default.isExecutableFile(atPath: file.path) {
+            Log.line("native messaging: a helper didn't start: \(name) isn't an executable file")
+            return false
+        }
         // A write to a helper that already quit raises SIGPIPE, which would end Hush, so the signal is off first.
         signal(SIGPIPE, SIG_IGN)
         do { try process.run() } catch {
@@ -207,9 +223,16 @@ private final class Link: @unchecked Sendable {
         var got = Data()
         while got.count < count {
             guard let more = try? output.fileHandleForReading.read(upToCount: count - got.count), !more.isEmpty else { return nil }
+            heard = true
             got.append(more)
         }
         return got
+    }
+
+    // hush-disclaim exits with 71 when macOS won't run the helper. A helper's output can close just before it exits, so this waits for the exit.
+    func refused() -> Bool {
+        guard !heard, exited.wait(timeout: .now() + 1) == .success, !Self.lock.withLock({ ended }) else { return false }
+        return process.terminationReason == .uncaughtSignal || process.terminationStatus == 71
     }
 
     // The port's disconnect, its release and the read's end can each come first, so only the first one ends the helper.

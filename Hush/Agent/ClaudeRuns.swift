@@ -141,6 +141,8 @@ final class ClaudeRuns {
         // A test instance names its claude, so it never finds the user's. Any other launch looks each time, since the user may install later.
         var pinnedClaude: URL?
         var home: URL
+        // Outside a test instance this home can come from a planted CFFIXED_USER_HOME, so a child gets the account's.
+        var testHome: String? { pinnedClaude == nil ? nil : home.path }
         var claude: URL {
             pinnedClaude ?? ClaudeLaunch.locate(home: home) { FileManager.default.isExecutableFile(atPath: $0) }
                 ?? home.appending(path: ".local/bin/claude")
@@ -684,15 +686,13 @@ final class ClaudeRuns {
             return
         }
         let process = Process()
-        var environment = ProcessInfo.processInfo.environment
+        var extra: [ChildEnvironment.Extra: String] = [:]
         let program: URL
         let arguments: [String]
         if let script = run.script, run.model.replays {
             program = paths.bun
             arguments = [paths.replay.path]
-            environment["HUSH_SOCKET"] = socket
-            environment["HUSH_RUN"] = run.name
-            environment["HUSH_SCRIPT"] = scripts.url(script).path
+            extra = [.socket: socket, .run: run.name, .script: scripts.url(script).path]
         } else {
             let mcp = ClaudeLaunch.mcpConfig(bun: paths.bun.path, agent: paths.agent.path, socket: socket, run: run.name)
             program = paths.claude
@@ -705,7 +705,7 @@ final class ClaudeRuns {
         process.executableURL = paths.disclaim
         process.arguments = [program.path] + arguments
         process.currentDirectoryURL = run.folder
-        process.environment = environment
+        process.environment = ChildEnvironment.own(testHome: paths.testHome, extra: extra)
         process.standardInput = FileHandle.nullDevice
         let out = Pipe()
         let err = Pipe()

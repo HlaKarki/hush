@@ -98,6 +98,10 @@ beforeAll(async () => {
   // Every run on one run folder shares this home, so an earlier build's extension data there can't pass for this run's.
   rmSync(join(home, "Library/WebKit"), { recursive: true, force: true });
   mkdirSync(hosts, { recursive: true });
+  // A macOS whose shell stops importing functions would pass the marker checks for nothing, so this proves the trick still works.
+  Bun.spawnSync(["/bin/sh", "-c", "ulimit -f 1"], { env: launchEnv });
+  expect(existsSync(shellMarker)).toBe(true);
+  rmSync(shellMarker);
   hush = await Hush.launch("extensions", { args: launchArgs, env: launchEnv });
   await hush.waitFor("the start page", s => s.page?.title === "Hello" && !s.page.loading);
 });
@@ -604,12 +608,14 @@ test("a grants file whose unreadable record can't be copied aside keeps its byte
   }
 });
 
-const helper = join(runDir, "native-helper.pl");
-// Foundation starts the helper with a leading /private cut from its path, so the match leaves it out.
-const helpers = () => Bun.spawnSync(["pgrep", "-f", helper.replace(/^\/private/, "")]).stdout.toString().trim().split("\n").filter(Boolean).length;
+const helper = join(runDir, "native-helper.sh"), helperLoop = join(runDir, "native-helper.pl"), helperEnv = join(runDir, "helper-env.txt");
+const helpers = () => Bun.spawnSync(["pgrep", "-f", helperLoop]).stdout.toString().trim().split("\n").filter(Boolean).length;
 
-test("the extension reaches a desktop app's helper through the manifest the app left in Chrome's folder", async () => {
-  writeFileSync(helper, `#!/usr/bin/perl
+test("the extension reaches a desktop app's helper, which gets none of Hush's own environment, through the manifest the app left in Chrome's folder", async () => {
+  // Many apps' helpers are shell scripts, so this one starts in a shell, which would run a planted ulimit.
+  writeFileSync(helper, `#!/bin/sh\nulimit > /dev/null\n/usr/bin/env > '${helperEnv}'\nexec /usr/bin/perl '${helperLoop}' "$@"\n`);
+  chmodSync(helper, 0o755);
+  writeFileSync(helperLoop, `
 binmode STDIN; binmode STDOUT; $| = 1;
 while (read(STDIN, my $size, 4) == 4) {
   read(STDIN, my $message, unpack("V", $size));
@@ -617,7 +623,6 @@ while (read(STDIN, my $size, 4) == 4) {
   print pack("V", length $reply), $reply;
 }
 `);
-  chmodSync(helper, 0o755);
   const manifest = (name: string, origin: string) => writeFileSync(join(hosts, `${name}.json`),
     JSON.stringify({ name, description: "S33's helper", path: helper, type: "stdio", allowed_origins: [origin] }));
   manifest("dev.hla.hushverify", `chrome-extension://${id}/`);
@@ -631,6 +636,12 @@ while (read(STDIN, my $size, 4) == 4) {
     chrome.runtime.sendNativeMessage(name, { text: "hi" }, (reply: any) => done(reply ?? chrome.runtime.lastError?.message));
   }), name);
   expect(await send("dev.hla.hushverify")).toEqual({ echo: { text: "hi" }, origin: `chrome-extension://${id}/` });
+  // The helper's shell ran nothing planted in Hush, and Hush named every variable it got. The shell adds PWD, SHLVL and _.
+  expect(existsSync(shellMarker)).toBe(false);
+  const given = readFileSync(helperEnv, "utf8").trim().split("\n");
+  expect(given.map(line => line.split("=")[0]!).filter(name => !["PWD", "SHLVL", "_"].includes(name)).sort())
+    .toEqual(["HOME", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER"]);
+  expect(given).toContain(`HOME=${home}`);
   // A helper its app gave to another extension stays out of reach, and so does one no app left a manifest for.
   // WebKit puts the name of the call before the reason, and the reason is Chromium's own sentence.
   const refused = (why: string) => `Invalid call to runtime.sendNativeMessage(). ${why}`;
@@ -934,10 +945,6 @@ const keptFile = (id: string) => join(hush.dir, "extension-files", id);
 
 test("a .crx installs under the id of its key with its icon in the row, runs no shell function from Hush's environment, and the same version again changes nothing", async () => {
   mkdirSync(work, { recursive: true });
-  // A macOS whose shell stops importing functions would pass the marker check for nothing, so this proves the trick still works.
-  Bun.spawnSync(["/bin/sh", "-c", "ulimit -f 1"], { env: launchEnv });
-  expect(existsSync(shellMarker)).toBe(true);
-  rmSync(shellMarker);
   const crx = file("v1.crx", crx3(readFileSync(zipFolder(folder, work, "v1")), key));
   expect(await install(crx)).toEqual({ ok: true, id: key.id, name: "Hush Verify", version: "1.0", outcome: "installed" });
   id = key.id;

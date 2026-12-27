@@ -2,6 +2,7 @@ import { afterAll, expect, jest, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ControlClient, type ControlError } from "./control";
 import { HushLink } from "./link";
 import { Tools } from "./tools";
 
@@ -13,8 +14,9 @@ afterAll(() => {
 });
 
 // A stand-in Hush that answers hello the way the real one does and the verbs a WebKit task start sends.
-// A test can drop its connections while it keeps listening, or name a verb it leaves unanswered.
-type Fake = { calls: string[]; mute?: string; drop(): void };
+// A test can drop its connections while it keeps listening, name a verb it leaves unanswered, or write a request's answer itself.
+type Request = { id: number; verb: string; args: any };
+type Fake = { calls: string[]; mute?: string; say?: (request: Request) => string | undefined; drop(): void };
 const fakes = new Map<string, Fake>();
 function fakeHush(name: string): string {
   const path = join(dir, `${name}.sock`);
@@ -45,6 +47,11 @@ function fakeHush(name: string): string {
           socket.data.buffer = socket.data.buffer.slice(newline + 1);
           if (verb !== "hello") fake.calls.push(verb);
           if (verb === fake.mute) continue;
+          const said = verb === "hello" ? undefined : fake.say?.({ id, verb, args });
+          if (said !== undefined) {
+            socket.write(said);
+            continue;
+          }
           socket.write(JSON.stringify({ id, ok: true, result: answers[verb]?.(args) ?? {} }) + "\n");
         }
       },
@@ -110,6 +117,99 @@ test("a task_start waits a minute for a Space's profile to open, then says to ca
     jest.useRealTimers();
     await tools.close();
   }
+});
+
+const good = (id: number, result: unknown) => JSON.stringify({ id, ok: true, result }) + "\n";
+const unreadable = {
+  "an empty line": () => "",
+  "a cut line": (id: number) => `{"id":${id},"ok":true,"resu`,
+  "a number": () => "7",
+  "null": () => "null",
+  "an array": () => "[]",
+  "an id that is text": (id: number) => `{"id":"${id}","ok":true,"result":1}`,
+  "no answer beside the id": (id: number) => `{"id":${id}}`,
+  "a failure with no code": (id: number) => `{"id":${id},"ok":false,"error":null}`,
+};
+
+test.each(Object.entries(unreadable))("a reply the client can't read (%s) fails its call at once, and the next call gets its answer", async (name, line) => {
+  const path = fakeHush(`bad ${name}`);
+  fakes.get(path)!.say = ({ id, verb }) => verb === "lost" ? line(id) + "\n" : undefined;
+  const control = await ControlClient.connect(path);
+  try {
+    const failed: ControlError = await control.call("lost", {}, 500).catch(error => error);
+    expect(failed).toMatchObject({ code: "unreadable_reply" });
+    expect(failed.reason).toContain("Hush sent a reply the agent could not read");
+    expect(await control.call("next", {}, 500)).toEqual({});
+  } finally {
+    control.close();
+  }
+});
+
+test("an unreadable reply fails every call still waiting, after the answers that came with it, and a reply cut in two chunks still arrives", async () => {
+  const path = fakeHush("several");
+  const ids: Record<string, number> = {};
+  fakes.get(path)!.say = ({ id, verb }) => {
+    ids[verb] = id;
+    if (verb === "lost") return "\n" + good(ids.answered!, "here") + `{"event":{"type":"half"}}\n{"id":${id + 1},"ok":true,`;
+    if (verb === "later") return `"result":"whole"}\n`;
+    return "";
+  };
+  const control = await ControlClient.connect(path);
+  try {
+    const later = new Promise(resolve => control.onEvent(() => resolve(control.call("later", {}, 500))));
+    const calls = await Promise.allSettled(["answered", "waiting", "lost"].map(verb => control.call(verb, {}, 500)));
+    expect(calls[0]).toEqual({ status: "fulfilled", value: "here" });
+    for (const call of calls.slice(1)) expect(call).toMatchObject({ status: "rejected", reason: { code: "unreadable_reply" } });
+    expect(await later).toBe("whole");
+  } finally {
+    control.close();
+  }
+});
+
+test("a line with an id fails only the call it names when the rest of it can't be read, and a line with no id fails none", async () => {
+  const path = fakeHush("named");
+  let waiting = 0;
+  fakes.get(path)!.say = ({ id, verb }) => {
+    if (verb === "waiting") {
+      waiting = id;
+      return "";
+    }
+    if (verb === "lost") return `{}\n{"event":5}\n{"id":${id},"ok":"yes"}\n`;
+    return good(waiting, "here") + good(id, "done");
+  };
+  const control = await ControlClient.connect(path);
+  try {
+    const kept = control.call("waiting", {}, 500);
+    kept.catch(() => {});
+    await expect(control.call("lost", {}, 500)).rejects.toMatchObject({ code: "unreadable_reply" });
+    expect(await control.call("end", {}, 500)).toBe("done");
+    expect(await kept).toBe("here");
+  } finally {
+    control.close();
+  }
+});
+
+// Runs code against a stand-in page and answers what Claude gets.
+async function execute(name: string, code: string, say: (request: Request) => string | undefined): Promise<string> {
+  const path = fakeHush(name);
+  fakes.get(path)!.say = request => {
+    if (request.verb === "task.pages") return good(request.id, { targetIDs: ["t1"] });
+    if (request.verb === "wk.fields") return good(request.id, { values: [], filled: false });
+    return say(request);
+  };
+  const tools = new Tools(new HushLink(path), { record: false });
+  try {
+    await tools.call("task_start", { name: "step", space: "general", allow: ["127.0.0.1"] });
+    return ((await tools.call("execute", { task: "step", code })).content[0] as { text: string }).text;
+  } finally {
+    await tools.close();
+  }
+}
+
+test("a mouse button whose press got an unreadable reply counts as down", async () => {
+  const said = await execute("press", "await page.mouse.down()", ({ verb }) => verb === "wk.input" ? "\n" : undefined);
+  expect(said).toStartWith("code_failed: unreadable_reply: Hush sent a reply the agent could not read");
+  expect(said).toContain("still has the left mouse button down");
 });
 
 test("the tasks folder sits beside the socket HUSH_SOCKET names, or else beside the default one", () => {

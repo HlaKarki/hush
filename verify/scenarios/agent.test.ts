@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hush, expectQuit, macprobe } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
@@ -349,6 +349,42 @@ test("a screenshot lands in the task folder and comes back as an image", async (
   expect(shot.text).toBe(join(hush.dir, "tasks/form/shots/1.png"));
   expect(readFileSync(shot.text).subarray(1, 4).toString()).toBe("PNG");
   expect(shot.images).toHaveLength(1);
+});
+
+test("a shot sent with no name takes the number after the task's last one, across a resume, and leaves the earlier pictures as they were", async () => {
+  const start = async () => {
+    const started = await hush.call("task.start", { name: "numbered", space: "general", allow: ["127.0.0.1"] });
+    return { resumed: started.resumed as boolean, page: started.targetIDs[0] as string };
+  };
+  const folder = join(hush.dir, "tasks/numbered/shots");
+  const onForm = () => hush.waitFor("numbered on Form", s => s.tasks.find((t: any) => t.name === "numbered")?.pages[0]?.title === "Form");
+  const first = await start();
+  await hush.call("wk.load", { name: "numbered", page: first.page, url: fixtures.url("/form") });
+  await onForm();
+  // Each width gives different bytes, so an overwrite can't pass for the picture it replaced.
+  const named = ["1.png", "2.png", "3.png", "frame-p9.jpg"];
+  for (const [i, file] of named.entries()) {
+    const sent = { name: "numbered", page: first.page, file, width: 200 + 100 * i, ...(file.endsWith(".jpg") ? { jpeg: 0.7 } : {}) };
+    expect((await hush.call("wk.shot", sent)).path).toBe(join(folder, file));
+  }
+  const before = named.map(file => readFileSync(join(folder, file)));
+
+  await hush.call("task.suspend", { name: "numbered", reason: "test" });
+  const { resumed, page } = await start();
+  expect(resumed).toBe(true);
+  await onForm();
+  const shoot = async (args: object = {}) => {
+    const { path, bytes } = await hush.call("wk.shot", { name: "numbered", page, ...args });
+    expect(readFileSync(path)).toHaveLength(bytes);
+    return path;
+  };
+  expect(await shoot()).toBe(join(folder, "4.png"));
+  const together = await Promise.all([shoot({ width: 300 }), shoot({ full: true })]);
+  expect(together.sort()).toEqual([join(folder, "5.png"), join(folder, "6.png")]);
+  expect(await shoot({ jpeg: 0.7 })).toBe(join(folder, "7.jpg"));
+  expect(readdirSync(folder).sort()).toEqual([...named, "4.png", "5.png", "6.png", "7.jpg"].sort());
+  expect(named.every((file, i) => readFileSync(join(folder, file)).equals(before[i]!))).toBe(true);
+  await hush.call("task.end", { name: "numbered" });
 });
 
 // sips writes the cropped pixel as a bottom-up BMP, whose last row holds it as blue, green, red.

@@ -11,7 +11,6 @@ final class AgentRig: NSObject {
     fileprivate var framedCalls: [UUID: () -> Void] = [:]
     fileprivate var scriptCalls: [UUID: () -> Void] = [:]
     fileprivate var onEvent: (([String: JSON]) -> Void)?
-    fileprivate var shots = 0
     // A task page's scripts, kept so a view the page builds later gets them too.
     fileprivate var taskScripts: (script: String, hook: String)?
     // A lent tab's document can still hold the last agent's script, so the mark tells whether the one it has is this agent's.
@@ -1106,14 +1105,24 @@ extension HushPage: AgentDriven {
         })
     }
 
-    // hush-agent numbers a task's shots across its pages, so it names the file and Hush keeps it inside the folder.
-    private func shotFile(_ folder: URL, _ ext: String, _ args: [String: JSON]) throws -> URL {
+    // A name the caller sent overwrites its last picture, as a step's frame does, and a shot with none takes the task's next number.
+    private func saveShot(_ data: Data, _ ext: String, _ args: [String: JSON], in folder: URL) throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         if let name = args["file"]?.string.map({ ($0 as NSString).lastPathComponent }), !name.isEmpty, !name.hasPrefix(".") {
-            return folder.appending(path: name)
+            let file = folder.appending(path: name)
+            try data.write(to: file)
+            return file
         }
-        rig.shots += 1
-        return folder.appending(path: "\(agentID)-\(rig.shots).\(ext)")
+        var number = ShotNumber.next(after: try FileManager.default.contentsOfDirectory(atPath: folder.path))
+        while true {
+            let file = folder.appending(path: "\(number).\(ext)")
+            do {
+                try data.write(to: file, options: .withoutOverwriting)
+                return file
+            } catch CocoaError.fileWriteFileExists {
+                number += 1
+            }
+        }
     }
 
     // A shot lands in the task's shots folder and only its path comes back, since a picture would crowd the control link.
@@ -1143,8 +1152,7 @@ extension HushPage: AgentDriven {
         let jpeg = args["jpeg"]?.number
         let data = jpeg.map { rep.representation(using: .jpeg, properties: [.compressionFactor: $0]) } ?? rep.representation(using: .png, properties: [:])
         guard let data else { throw ControlFailure("shot_failed", "the picture didn't encode") }
-        let file = try shotFile(folder, jpeg == nil ? "png" : "jpg", args)
-        try data.write(to: file)
+        let file = try saveShot(data, jpeg == nil ? "png" : "jpg", args, in: folder)
         return ["path": JSON(file.path), "width": JSON(cg.width), "height": JSON(cg.height), "bytes": JSON(data.count),
                 "samples": Self.samples(rep, args)]
     }
@@ -1175,8 +1183,7 @@ extension HushPage: AgentDriven {
         pdf.draw(in: NSRect(x: 0, y: 0, width: size.width * scale, height: size.height * scale))
         NSGraphicsContext.restoreGraphicsState()
         guard let png = rep.representation(using: .png, properties: [:]) else { throw ControlFailure("shot_failed", "the picture didn't encode") }
-        let file = try shotFile(folder, "png", args)
-        try png.write(to: file)
+        let file = try saveShot(png, "png", args, in: folder)
         return ["path": JSON(file.path), "width": JSON(rep.pixelsWide), "height": JSON(rep.pixelsHigh), "bytes": JSON(png.count),
                 "samples": Self.samples(rep, args)]
     }

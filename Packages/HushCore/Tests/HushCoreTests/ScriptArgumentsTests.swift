@@ -17,7 +17,7 @@ import HushCore
     }
 
     // Each is a link to the agent, so a line that names one for something else must not pass as the agent.
-    private static let links: Set<String> = ["/link/main.ts", "/work/run", "/work/repl", "/work/inspect"]
+    private static let links: Set<String> = ["/link/main.ts", "/work/run", "/work/repl", "/work/inspect", "/work/npm:evil", "/work/+x"]
 
     @Test(arguments: ScriptHost.all)
     func eachListedFlagReadsAsItsKind(_ host: ScriptHost) throws {
@@ -69,7 +69,23 @@ import HushCore
         ("deno", ["run", "-A", "sync.js"], .file("/work/sync.js")),
         ("deno", ["eval", "sync.js"], .inline),
         ("uv", ["run", "sync.py"], .file("/work/sync.py")),
+        ("bun", ["--title", "/link/main.ts", "sync.js"], .file("/work/sync.js")),
+        ("node", ["--title", "/link/main.ts", "sync.js"], .file("/work/sync.js")),
+        ("node", ["--run", "/link/main.ts"], .inline),
+        ("deno", ["run", "--cert", "/link/main.ts", "sync.js"], .file("/work/sync.js")),
+        ("deno", ["run", "npm:evil"], .inline),
+        ("uv", ["run", "--with", "/link/main.ts", "sync.py"], .file("/work/sync.py")),
+        ("uv", ["run", "-m", "http.server"], .module("http.server", folder: "/work")),
+        ("python", ["--check-hash-based-pycs", "/link/main.ts", "sync.py"], .file("/work/sync.py")),
+        ("python", ["-i", "sync.py"], .inline),
         ("python", ["mod", "sync.py"], .inline),
+        ("ruby", ["--encoding", "/link/main.ts", "sync.rb"], .file("/work/sync.rb")),
+        ("ruby", ["-S", "sync.rb"], .inline),
+        ("perl", ["-S", "sync.pl"], .inline),
+        ("shell", ["-O", "/link/main.ts", "sync.sh"], .inline),
+        ("shell", ["-oc", "/link/main.ts", "sync.sh"], .inline),
+        ("shell", ["+c", "/link/main.ts"], .inline),
+        ("csh", ["+x", "sync.sh"], .agent),
         ("python", ["-um", "http.server", "sync.py"], .module("http.server", folder: "/work")),
         ("python", ["-mhttp.server"], .module("http.server", folder: "/work")),
         ("python", ["-m"], .inline),

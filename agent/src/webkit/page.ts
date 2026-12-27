@@ -57,6 +57,10 @@ export class Feed {
 export interface Wire {
   readonly feed: Feed;
   readonly tasksRoot: string;
+  // The script asking now ran out of time or was cancelled, so nothing it does may land.
+  readonly stopped: boolean;
+  // Ties a listener to the script that sets it, so it goes quiet when that script is stopped.
+  bind<T>(listener: (value: T) => void): (value: T) => void;
   call(page: string, verb: string, args?: Record<string, unknown>, ms?: number): Promise<any>;
   context(): unknown;
   newPage(): Promise<Page>;
@@ -159,13 +163,14 @@ export class WkDialog {
   defaultValue() { return this.fill; }
   get answered() { return this.answer; }
   async accept(text?: string) {
-    if (this.answer) return;
+    // A stopped script's answer never goes out, so it must not count as one or the dialog tool's would be dropped.
+    if (this.answer || this.page.wire.stopped) return;
     this.answer = "accepted";
     this.onAnswer("accepted");
     await this.page.call("dialog", { accept: true, text: text ?? this.fill });
   }
   async dismiss() {
-    if (this.answer) return;
+    if (this.answer || this.page.wire.stopped) return;
     this.answer = "dismissed";
     this.onAnswer("dismissed");
     await this.page.call("dialog", { accept: false });
@@ -179,7 +184,7 @@ export class Page {
   private pointer: { x: number; y: number; frame: string | null; held: string | null; seq: number } = { x: 0, y: 0, frame: null, held: null, seq: 0 };
   closed = false;
   address: string;
-  readonly listeners = new Map<string, Set<(value: any) => void>>();
+  private readonly listeners = new Map<string, Map<(value: any) => void, (value: any) => void>>();
   private frameInfos = new Map<string, FrameInfo>();
   private frameSeq = 0;
   readonly proxy: Page;
@@ -221,7 +226,7 @@ export class Page {
   }
 
   emit(name: string, value: unknown) {
-    for (const listener of [...this.listeners.get(name) ?? []]) {
+    for (const listener of [...this.listeners.get(name)?.values() ?? []]) {
       try { listener(value); } catch {}
     }
   }
@@ -231,8 +236,8 @@ export class Page {
       throw new MissingError(`page.on("${name}") isn't available in Hush's WebKit engine, which has no CDP, so read the events in each result instead`);
     }
     let set = this.listeners.get(name);
-    if (!set) this.listeners.set(name, set = new Set());
-    set.add(listener);
+    if (!set) this.listeners.set(name, set = new Map());
+    set.set(listener, this.wire.bind(listener));
     return this.proxy;
   }
   addListener(name: string, listener: (value: any) => void) { return this.on(name, listener); }
@@ -310,6 +315,8 @@ export class Page {
   routeFromHAR(): never { throw noRouting("page.routeFromHAR"); }
   routeWebSocket(): never { throw noRouting("page.routeWebSocket"); }
   setExtraHTTPHeaders(): never { throw noRouting("page.setExtraHTTPHeaders"); }
+
+  get holding(): string | null { return this.pointer.held; }
 
   url(): string { return this.address; }
   isClosed(): boolean { return this.closed; }
@@ -477,8 +484,8 @@ export class Page {
       const { frame } = await this.inputTarget("mouseup", { x, y }, "held");
       this.pointer = { ...this.pointer, frame, seq: this.wire.feed.seq };
       await this.call("input", { kind: "down", x, y, button, clicks: options.clickCount ?? 1 });
-      await this.seen();
       this.pointer.held = button;
+      await this.seen();
     },
     up: async (options: { button?: string; clickCount?: number } = {}) => {
       const button = mouseButton(options.button ?? this.pointer.held ?? undefined, "page.mouse.up");

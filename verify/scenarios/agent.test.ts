@@ -1232,6 +1232,94 @@ test("a waiting call reports progress to a client that asked, and execute, dialo
   await hush.call("task.end", { name: "slow" });
 });
 
+const countClicks = "await page.evaluate(() => { if (!('clicks' in window)) addEventListener('click', () => { clicks++ }, true); window.clicks = 0 });";
+const sleep = (ms: number) => `await new Promise(r => setTimeout(r, ${ms}));`;
+// The page answers nothing while it is busy, so a click's read of its target is still out when the script is stopped.
+const busy = (ms: number) => `await page.evaluate(ms => { setTimeout(() => { const end = Date.now() + ms; while (Date.now() < end); }) }, ${ms});`;
+const press1 = "await page.locator('button').click();";
+
+test("a script stopped by its timeout or by a cancel never acts on the page again", async () => {
+  const agent = await Mcp.start(join(hush.dir, "control.sock"));
+  try {
+    await startOn(agent, "stopped", "/compose");
+    const clicks = async () => (await agent.tool("execute", { task: "stopped", code: "return await page.evaluate(() => clicks)" })).text.split("\n")[0];
+    const timeOut = async (code: string) => {
+      const reply = await agent.tool("execute", { task: "stopped", code: countClicks + code, timeout_ms: 700 });
+      expect(reply.text).toStartWith("timeout: the code ran past 700 ms");
+      return reply.text;
+    };
+    const cancel = async (code: string) => {
+      const run = agent.begin("execute", { task: "stopped", code: countClicks + code });
+      run.reply.catch(() => {});
+      await Bun.sleep(700);
+      agent.notify("notifications/cancelled", { requestId: run.id });
+      return run.id;
+    };
+
+    const seen: Record<string, string | undefined> = {};
+    const told = await timeOut(sleep(1500) + press1);
+    await Bun.sleep(2000);
+    seen["timeout, asleep"] = await clicks();
+    await timeOut(busy(2000) + press1);
+    await Bun.sleep(2500);
+    seen["timeout, a click under way"] = await clicks();
+    // Page events reach a listener from outside the script that set it.
+    await timeOut(`page.on("request", () => page.locator("button").click());` + sleep(1500));
+    await agent.tool("execute", { task: "stopped", code: `await page.evaluate(() => fetch("/hello").then(r => r.text()))` });
+    await Bun.sleep(1000);
+    seen["timeout, a listener"] = await clicks();
+    // A loop that catches everything would hold up every task's calls if a stopped script's steps failed at once.
+    await timeOut(`for (;;) try { await page.locator("nav").click({ timeout: 100 }) } catch {}`);
+    seen["timeout, a loop that catches"] = await clicks();
+    const dragging = await timeOut("await page.mouse.move(5, 5); await page.mouse.down();" + sleep(1500));
+    expect(dragging).toContain("p1 still has the left mouse button down, so let go with page.mouse.up()");
+    expect((await agent.tool("execute", { task: "stopped", code: "await page.mouse.up()" })).isError).toBe(false);
+
+    const asleep = await cancel(sleep(1500) + press1);
+    await Bun.sleep(2000);
+    seen["cancel, asleep"] = await clicks();
+    const under = await cancel(busy(2000) + press1);
+    await Bun.sleep(2500);
+    seen["cancel, a click under way"] = await clicks();
+    expect(seen).toEqual(Object.fromEntries(Object.keys(seen).map(name => [name, "value: 0"])));
+    expect(told).toContain("so it was stopped, and nothing it does from here reaches the page");
+    expect(agent.answered.has(asleep) || agent.answered.has(under)).toBe(false);
+
+    expect((await agent.tool("execute", { task: "stopped", code: countClicks + press1 + "return await page.evaluate(() => clicks)" })).text).toStartWith("value: 1\n");
+    expect((await agent.tool("task_end", { task: "stopped" })).isError).toBe(false);
+    expect(await agent.close()).toBe(0);
+    expect(agent.stderr).toBe("");
+  } finally {
+    agent.kill();
+  }
+});
+
+test("the time a dialog holds a script doesn't count against its timeout, and the rest of the script still has one", async () => {
+  const agent = await Mcp.start(join(hush.dir, "control.sock"));
+  try {
+    await startOn(agent, "clocked", "/ask");
+    const ask = (rest: string) => agent.tool("execute", { task: "clocked", timeout_ms: 1500,
+      code: `await page.click("#ask"); ${rest} return await page.title()` });
+    const answer = () => agent.tool("dialog", { task: "clocked", accept: true });
+    expect((await ask("")).text).toStartWith("paused: ");
+    await Bun.sleep(2000);
+    expect((await answer()).text).toStartWith("value: answer true\n");
+
+    expect((await ask(sleep(4000))).text).toStartWith("paused: ");
+    expect((await answer()).text).toStartWith("timeout: the code ran past 1500 ms");
+
+    // Nobody answers this one, so Hush dismisses it after 3 s and the rest runs out of time with no call to tell.
+    expect((await ask(sleep(4000))).text).toStartWith("paused: ");
+    await Bun.sleep(3000 + 1500 + 800);
+    expect((await agent.tool("events", { task: "clocked" })).text).toContain("the paused code failed: the code ran past 1500 ms");
+    expect((await agent.tool("task_end", { task: "clocked" })).isError).toBe(false);
+    expect(await agent.close()).toBe(0);
+    expect(agent.stderr).toBe("");
+  } finally {
+    agent.kill();
+  }
+});
+
 test("a cancelled call stops waiting, sends no response, and its handoff stays on the user's screen", async () => {
   const agent = await Mcp.start(join(hush.dir, "control.sock"));
   try {

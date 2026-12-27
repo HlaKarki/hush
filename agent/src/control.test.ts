@@ -212,6 +212,33 @@ test("a mouse button whose press got an unreadable reply counts as down", async 
   expect(said).toContain("still has the left mouse button down");
 });
 
+async function read(name: string, answers: Record<string, unknown>[]) {
+  let asked = 0;
+  const said = await execute(name, `page.setDefaultTimeout(300); return await page.locator("main").textContent()`, ({ id, verb, args }) => {
+    if (verb !== "wk.js" || args.args?.selector !== "main") return undefined;
+    const answer = answers[Math.min(asked++, answers.length - 1)]!;
+    return "code" in answer ? JSON.stringify({ id, ok: false, error: answer }) + "\n" : good(id, answer.value ?? answer);
+  });
+  return { said, asked };
+}
+
+test.each(["too_large", "too_deep", "bad_reply", "no_page", "a_code_from_a_newer_hush"])("a locator fails at once on %s, with Hush's words", async code => {
+  const { said, asked } = await read(code, [{ code, message: "return less" }]);
+  expect(said).toStartWith(`code_failed: locator.textContent: ${code}: return less`);
+  expect(asked).toBe(1);
+});
+
+test("a locator asks again while its element is missing, its document goes or its page is busy", async () => {
+  const { said, asked } = await read("not ready", [
+    { wait: "no element matches" },
+    { code: "js", message: "the frame went with its page, which loaded another document" },
+    { code: "timeout", message: "the page took over 10 s to take hush-agent's script" },
+    { value: "ready" },
+  ]);
+  expect(said).toStartWith("value: ready\n");
+  expect(asked).toBe(4);
+});
+
 test("the tasks folder sits beside the socket HUSH_SOCKET names, or else beside the default one", () => {
   expect(new HushLink(undefined, join(dir, "only.sock")).tasksRoot).toBe(join(dir, "tasks"));
   expect(new HushLink("/Users/x/Library/Application Support/Hush WebKit/control.sock").tasksRoot)

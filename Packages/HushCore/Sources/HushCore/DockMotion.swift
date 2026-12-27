@@ -34,9 +34,10 @@ public enum DockMotion {
     // One move of the shown share, where 0 is hidden and 1 is shown. A move from mid-way takes its share of the full time.
     public struct Run: Equatable, Sendable {
         public let from, to, start, duration: Double
+        let curve: Curve
 
-        public init(from: Double, to: Double, start: Double, full: Double) {
-            (self.from, self.to, self.start) = (from, to, start)
+        public init(from: Double, to: Double, start: Double, full: Double, curve: Curve = DockMotion.curve) {
+            (self.from, self.to, self.start, self.curve) = (from, to, start, curve)
             duration = full * abs(to - from)
         }
 
@@ -45,7 +46,7 @@ public enum DockMotion {
         public func shown(at time: Double) -> Double {
             if ended(at: time) { return to }
             if time <= start { return from }
-            return from + (to - from) * DockMotion.curve.value((time - start) / duration)
+            return from + (to - from) * curve.value((time - start) / duration)
         }
     }
 

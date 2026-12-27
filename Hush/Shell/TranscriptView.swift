@@ -342,12 +342,14 @@ extension AnswerCard {
     func toggleFold(_ index: Int) {
         guard transcript.indices.contains(index) else { return }
         if openTurns.contains(index) { openTurns.remove(index) } else { openTurns.insert(index) }
+        stay()
         invalidate(from: index, through: index + 1)
     }
 
     func toggleDetails(_ index: Int) {
         guard transcript.indices.contains(index) else { return }
         if openDetails.contains(index) { openDetails.remove(index) } else { openDetails.insert(index) }
+        stay()
         invalidate(from: index, through: index + 1)
     }
 

@@ -332,10 +332,9 @@ struct FakeInput {
 
     // A mouse wheel's notches come as line scrolls with no phase, which is how the sidebar tells them from a trackpad.
     // Each notch hit-tests again, since a Space switch mid-spin swaps the row under the pointer as it does for a mouse.
-    // A press clicks first in the same main thread turn, so no frame or timer of what it started runs before the first notch.
-    func wheel(at point: NSPoint, dx: Double, dy: Double, count: Int, pixels: Bool = false, press: NSPoint? = nil) async throws -> JSON {
+    // A test window is on no screen, and AppKit throws when a scroll view starts to track a phased scroll there, so no notch has a phase.
+    func wheel(at point: NSPoint, dx: Double, dy: Double, count: Int, pixels: Bool = false) async throws -> JSON {
         var hits: [String] = []
-        if let press { _ = try await click(at: press) }
         for index in 0..<max(1, count) {
             if index > 0 { try await Task.sleep(for: .milliseconds(30)) }
             guard let content = window?.contentView else {

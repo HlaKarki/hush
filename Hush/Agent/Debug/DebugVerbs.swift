@@ -188,10 +188,7 @@ extension AppController {
                 }
                 let count = Int(request.args["count"]?.number ?? 1)
                 let dy = request.args["dy"]?.number ?? 0
-                let press = request.args["press"]?.array?.compactMap(\.number)
-                guard press == nil || press?.count == 2 else { throw ControlFailure("bad_args", "args.press must be [x, y]") }
-                result = try await input.wheel(at: NSPoint(x: x, y: y), dx: dx, dy: dy, count: count, pixels: request.args["pixels"]?.bool == true,
-                                               press: press.map { NSPoint(x: $0[0], y: $0[1]) })
+                result = try await input.wheel(at: NSPoint(x: x, y: y), dx: dx, dy: dy, count: count, pixels: request.args["pixels"]?.bool == true)
             case "debug.menu":
                 result = try input.chooseMenuItem(at: try request.args.point(), title: try request.args.required("title"),
                                             in: try debugOwnWindow(request.args))
@@ -346,12 +343,13 @@ extension AppController {
                         layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - paused
                     }
                 }
-                // A dock move steps real frames, so a held clock moved on by hand shows the frames of that moment.
+                // A dock move and the answer card's jump step real frames, so a held clock moved on by hand shows the frames of that moment.
                 if let advance, let layer = main.window?.contentView?.layer, layer.speed == 0 {
                     layer.timeOffset += advance
                     // A layer's shown value follows the clock only from the next commit, so the move is committed before anything reads it.
                     CATransaction.flush()
                     main.shell?.stepDocks()
+                    main.answerCard?.stepJump()
                 }
                 // Every other call lands a dock move first, so this answer is the one place a scenario sees a move end with no help.
                 result = ["reduced": JSON(Motion.reduced),

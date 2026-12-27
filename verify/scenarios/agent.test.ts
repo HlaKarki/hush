@@ -5,7 +5,9 @@ import { Hush, expectQuit, macprobe } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { cover, drawn, occlusionArgs, settled } from "../lib/frames";
 import { Mcp } from "../lib/mcp";
+import { ControlClient } from "../../agent/src/control";
 import { pageScripts } from "../../agent/src/webkit/injected";
+import { markerScripts } from "../lib/marker";
 import { networkCheck, networkSeen } from "../lib/network";
 import { center } from "../lib/sidebar";
 
@@ -32,6 +34,8 @@ beforeAll(async () => {
   await hush.open(fixtures.url("/alert"));
   await hush.waitFor("the user's alert", s => s.sheet !== null, 5000);
   mcp = await Mcp.start(join(hush.dir, "control.sock"));
+  // A task's pages get only the scripts its own connection sent, so the tasks the harness starts need these to be set up as an agent's.
+  await hush.call("wk.prepare", pageScripts());
 });
 
 afterAll(async () => {
@@ -1199,6 +1203,49 @@ test("a call that starts while Hush answers an idle suspend gets its own answer,
   } finally {
     await hush.call("debug.holdSuspend", { ms: 0 });
     idle.kill();
+  }
+});
+
+// A page script runs in every document of the pages it reaches, so one agent's must never reach a page another agent drives.
+test("a page script reaches only the tasks of the connection that sent it, and a task that changes hands takes its new holder's", async () => {
+  const sock = join(hush.dir, "control.sock");
+  const [one, two, none] = await Promise.all([1, 2, 3].map(() => ControlClient.connect(sock)));
+  const start = async (agent: ControlClient, name: string, take = false): Promise<string> =>
+    (await agent.call("task.start", { name, space: "general", allow: ["127.0.0.1"], take })).targetIDs[0];
+  const whose = (agent: ControlClient, name: string, page: string) => Promise.all(["hush", "page"].map(world =>
+    agent.call("wk.js", { name, page, world, body: "return globalThis.__hush?.() ?? globalThis.marker ?? null" })));
+  const load = async (agent: ControlClient, name: string, page: string, path: string, title: string) => {
+    await agent.call("wk.load", { name, page, url: fixtures.url(path) });
+    await hush.waitFor(`${name} on ${title}`, s => s.tasks.find((t: any) => t.name === name).pages[0].title === title);
+  };
+  try {
+    await one.call("wk.prepare", markerScripts("one"));
+    const mine = await start(one, "mine"), theirs = await start(two, "theirs");
+    await two.call("wk.prepare", markerScripts("two"));
+    const both = async () => ({ mine: await whose(one, "mine", mine), theirs: await whose(two, "theirs", theirs) });
+    expect(await both()).toEqual({ mine: ["one", "one"], theirs: ["two", "two"] });
+    await load(one, "mine", mine, "/form", "Form");
+    await load(two, "theirs", theirs, "/form", "Form");
+    expect(await both()).toEqual({ mine: ["one", "one"], theirs: ["two", "two"] });
+    const { targetID: opened } = await one.call("task.open", { name: "mine", url: fixtures.url("/second") });
+    await hush.waitFor("the opened page", s => s.tasks.find((t: any) => t.name === "mine").pages[1]?.title === "Second");
+    expect(await whose(one, "mine", opened)).toEqual(["one", "one"]);
+
+    // A takeover puts the new holder's scripts into the documents showing and into the next ones.
+    expect(await start(two, "mine", true)).toBe(mine);
+    expect(await whose(two, "mine", mine)).toEqual(["two", "two"]);
+    expect(await whose(two, "mine", opened)).toEqual(["two", "two"]);
+    await load(two, "mine", mine, "/third", "Third");
+    expect(await whose(two, "mine", mine)).toEqual(["two", "two"]);
+
+    // A holder that sent no scripts gets none of the last one's from the next load on.
+    await start(none, "mine", true);
+    await load(none, "mine", mine, "/form", "Form");
+    expect(await whose(none, "mine", mine)).toEqual([null, null]);
+    await none.call("task.end", { name: "mine" });
+    await two.call("task.end", { name: "theirs" });
+  } finally {
+    for (const agent of [one, two, none]) agent.close();
   }
 });
 

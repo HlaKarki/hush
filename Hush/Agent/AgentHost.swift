@@ -11,6 +11,8 @@ final class AgentHost {
         let window: AgentWindow
         // The control connection that started or took the task. Nil once it closes and the unclaimed timer runs.
         var holder: Int?
+        // Outlives the holder's connection, so a pop-up opened while nobody holds the task gets what the other pages have.
+        fileprivate var scripts: PageScripts?
         var unclaimed: DispatchWorkItem?
         // What hush-agent can't see through a page, like a navigation Hush stopped, waits here for task.events.
         let inbox = AgentInbox()
@@ -106,11 +108,13 @@ final class AgentHost {
     var onToast: ((String) -> Void)?
     // Writes a line to one control connection. A page reports its changes this way, since nothing else tells hush-agent.
     var push: ((Data, Int) -> Void)?
-    // hush-agent's scripts, which every task page gets before its first load.
-    private var prepared: (script: String, hook: String)?
+    // The scripts each connection sent, which run in every page it drives, so no connection's reach a page another one drives.
+    private var prepared: [Int: PageScripts] = [:]
     private var drivenDialogs: [ObjectIdentifier: (dialog: PageDialog, reply: (PageDialogAnswer) -> Void)] = [:]
     // The ids each task's driven pages had at the last change, so a close can be told to hush-agent.
     private var drivenIDs: [String: [String]] = [:]
+
+    typealias PageScripts = (script: String, hook: String)
 
     struct RunningCall: Hashable {
         let client: Int
@@ -235,10 +239,11 @@ final class AgentHost {
             let frame = kind == .approval ? frameLine(task) : nil
             return try await ask(task, Ask(kind: kind, text: text, frame: frame), wait: wait, client: client, call: args["call"]?.string)
         case "wk.prepare":
-            let prepared = (script: try args.required("script") as String, hook: try args.required("hook") as String)
-            self.prepared = prepared
-            for task in live.values {
-                for page in task.window.pages { driven(page).agentPrepare(script: prepared.script, hook: prepared.hook) }
+            let scripts = (script: try args.required("script") as String, hook: try args.required("hook") as String)
+            prepared[client] = scripts
+            for task in live.values where task.holder == client {
+                task.scripts = scripts
+                prepare(task)
             }
             return ["engine": "webkit"]
         case let verb where verb.hasPrefix("wk."):
@@ -283,16 +288,20 @@ final class AgentHost {
         let window = AgentWindow(engine: engine, profile: profile, id: "hush-task-\(name)", title: "\(name) in \(space.name)",
                                  downloads: root.appending(path: "\(name)/downloads"), dialogs: self)
         window.allow = AllowList(allow)
-        window.onTake = { [weak self] page in self?.take(page, task: name) }
         let urls = resumes ? (saved?.pages ?? []).compactMap(URL.init(string:)) : []
-        for url in urls.isEmpty ? [URL(string: "about:blank")!] : urls { window.open(url) }
-        // A hidden page's renderer runs at background priority and starves under load, so a new task's pages take an acting call's lease before Playwright attaches.
-        window.wake(for: awakeFor)
         let record = TaskRecord(name: name, space: space.id, allow: allow, state: .running, pages: urls.map(\.absoluteString),
                                 created: resumes ? saved?.created ?? Date() : Date())
         let task = LiveTask(record: record, window: window)
         task.holder = client
+        task.scripts = prepared[client]
         task.run = run
+        window.onTake = { [weak self, weak task] page in
+            guard let self, let task else { return }
+            self.take(page, in: task)
+        }
+        for url in urls.isEmpty ? [URL(string: "about:blank")!] : urls { window.open(url) }
+        // A hidden page's renderer runs at background priority and starves under load, so a new task's pages take an acting call's lease before Playwright attaches.
+        window.wake(for: awakeFor)
         window.onBlocked = { [weak self, weak task] url in
             guard let self, let task else { return }
             self.report(task, ["type": "blocked", "url": JSON(url.absoluteString)])
@@ -350,7 +359,12 @@ final class AgentHost {
             waiters.finish(.failure(ControlFailure("task_held", "another agent session holds task \(task.record.name)")))
             waitingChanged(task)
         }
-        task.holder = client
+        if task.holder != client {
+            task.holder = client
+            // A page keeps the last holder's scripts until others replace them, so a holder that sent none puts empty ones in.
+            task.scripts = prepared[client] ?? task.scripts.map { _ in ("", "") }
+            prepare(task)
+        }
         // A session that starts the task reads its page fresh.
         task.handedBack = false
         task.inCall = false
@@ -507,6 +521,7 @@ final class AgentHost {
     // A task whose agent went away keeps running for a while, so a restarted hush-agent can pick it up as it was.
     func clientClosed(_ client: Int) {
         if !starting.isEmpty { gone.insert(client) }
+        prepared[client] = nil
         dropWaiters { $0.client == client }
         for task in live.values { endCalls(task) { $0.client == client } }
         for task in live.values where task.holder == client {
@@ -969,10 +984,20 @@ final class AgentHost {
 
     // MARK: Driven pages
 
-    // Each page gets hush-agent's scripts before its first load, and its own reports go to whoever holds the task.
-    private func take(_ page: HushPage, task name: String) {
+    private func prepare(_ task: LiveTask) {
+        for page in task.window.pages { prepare(page, in: task) }
+    }
+
+    private func prepare(_ page: HushPage, in task: LiveTask) {
+        guard let scripts = task.scripts else { return }
+        driven(page).agentPrepare(script: scripts.script, hook: scripts.hook)
+    }
+
+    // Each page gets the task's scripts before its first load, and its own reports go to whoever holds the task.
+    private func take(_ page: HushPage, in task: LiveTask) {
+        let name = task.record.name
         let driven = driven(page)
-        if let prepared { driven.agentPrepare(script: prepared.script, hook: prepared.hook) }
+        prepare(page, in: task)
         let allows = page.allows
         page.allows = { [weak driven] url in
             let ok = allows?(url) ?? true
@@ -1060,9 +1085,9 @@ final class AgentHost {
         guard driven.agentID == id else {
             throw ControlFailure("unknown_page", "\(name) has no page \(id), its page is \(driven.agentID)")
         }
-        guard let prepared else { throw ControlFailure("not_prepared", "call wk.prepare before driving \(name)") }
+        guard let scripts = prepared[client] else { throw ControlFailure("not_prepared", "call wk.prepare before driving \(name)") }
         lend.clients.insert(client)
-        driven.agentLend(script: prepared.script)
+        driven.agentLend(script: scripts.script)
         driven.onAgentEvent = { [weak self, weak lend] event in
             guard let self, let lend, self.lends.all[lend.name] === lend else { return }
             // Only Hush's own stage script posts this, from a trusted click on the outlined control.

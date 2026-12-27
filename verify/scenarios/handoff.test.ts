@@ -853,33 +853,37 @@ test("a call made during a handoff waits for Done too, with no second notificati
   expect((await mcp.tool("task_end", { task: "form" })).isError).toBe(false);
 });
 
-test("a script that ran past its timeout runs nothing more once the user has finished a handoff or an approval", async () => {
+test("a script still asleep when the user finishes a handoff or an approval runs nothing more", async () => {
   expect((await start("late", "/compose")).isError).toBe(false);
-  const outlive = async () => {
-    const done = Bun.sleep(6500);
-    const code = `await new Promise(r => setTimeout(r, 6000)); ${mark}`;
-    expect((await mcp.tool("execute", { task: "late", code, timeout_ms: 200 })).text).toStartWith("timeout: ");
+  const outlive = async (name: string) => {
+    const script = run("late", `await page.evaluate(name => { document.title = name }, ${JSON.stringify(name)}); await new Promise(r => setTimeout(r, 6000)); ${mark}`);
+    await titled("late", name);
     // Wrapped, since a bare promise would be awaited here and the script would wake before the ask.
-    return { done };
+    return { script };
   };
-  const afterHandoff = await outlive();
+  const stopped = async ({ script }: Awaited<ReturnType<typeof outlive>>) => {
+    const { text } = await settled(script, "the script behind the ask");
+    expect(text).toStartWith("handed_back: ");
+    expect(text).toContain("nothing after that ran");
+  };
+  const afterHandoff = await outlive("asleep");
   const handoff = mcp.tool("handoff", { task: "late", message: signIn });
   await hush.waitFor("the handoff", s => task(s, "late").reason === "handoff");
   await panel("late").open();
   await panel("late").click(...center((await bar("late")).done));
   expect((await settled(handoff, "the handoff")).text).toStartWith("done: ");
-  await afterHandoff.done;
-  expect((await run("late", title)).text).toStartWith("value: Compose");
+  await stopped(afterHandoff);
+  expect((await run("late", title)).text).toStartWith("value: asleep\n");
 
   const ref = (await mcp.tool("snapshot", { task: "late" })).text.match(/button "Send".*?\[ref=(e\d+)\]/)![1]!;
-  const afterApproval = await outlive();
+  const afterApproval = await outlive("asleep again");
   const approval = mcp.tool("approve", { task: "late", summary: send, ref });
   await hush.waitFor("the approval", s => task(s, "late").reason === "approval");
   await panel("late").open();
   const { x, y, w, h } = task(await hush.state(), "late").card.frame;
   await panel("late").click(x + w / 2, y + h * 0.75);
   expect((await settled(approval, "the approval")).text).toStartWith("approved: ");
-  await afterApproval.done;
+  await stopped(afterApproval);
   expect((await run("late", title)).text).toStartWith("value: Sent");
   expect((await mcp.tool("task_end", { task: "late" })).isError).toBe(false);
 });

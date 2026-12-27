@@ -44,7 +44,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - A page that opens its print sheet by itself no longer takes the keyboard from the address field while you type there.
 - When a chat wants your OK in one of your tabs, its pill moves out of the way of the button it asks you to press.
 - What you type in a private window's command bar stays on your Mac until you press Return. It used to go to Google as you typed.
-- A site can no longer use its tab icon to tell that a private window, or another Space, is yours. A cookie it set with the icon came back from every Space and private window until Hush quit.
+- A site can no longer use its tab icon to tell that a private window, or another Space, is yours. A cookie it set with the icon came back from every Space and private window until Hush quit, and one connection could carry icons for all of them.
 - A running chat's Show page link goes as soon as Claude's page is in front, and comes back as soon as you leave it.
 - A tab you open, or lend to Claude, just as Hush puts it to sleep no longer goes blank.
 

@@ -32,7 +32,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - Delete Browsing Data says it is done once the saved data is gone. Open tabs then empty their own copies in memory, and waiting for every one of them could take a long time on a busy Mac.
 - A desktop app's helper that an extension starts, such as a password manager's, no longer gets into files just because Hush may open them. macOS now checks the helper on its own.
 - A Web Store extension's background script could lose its connection to a desktop app when Hush freed memory, with no word to the script. Hush freeing memory no longer closes the connection while the script still listens on it, except in some scripts, such as those built as modules.
-- A bad request from another program can no longer end Hush. The program gets an error, and Hush carries on.
+- A bad request from another program can no longer end Hush. The program gets an error, and Hush carries on. The same goes for a bad message from a desktop app's helper that an extension starts, which closes that helper's connection.
 
 ## 2026-12-26
 

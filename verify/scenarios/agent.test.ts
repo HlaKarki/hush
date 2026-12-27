@@ -316,6 +316,14 @@ test("a hover reaches the page as a trusted pointer move, so :hover styles apply
   expect(hovered.text).toStartWith("value: true rgb(0, 128, 0) | true | false | mouseover true, mouseenter true, mousemove true, mouseleave true | false | 0\n");
 });
 
+test("a call with a wrong argument runs nothing and names the argument", async () => {
+  const wrong = await mcp.tool("execute", { task: "form", code: "await page.evaluate(() => { window.ran = true })", timeout_ms: "5000", wait: 1 });
+  expect(wrong.isError).toBe(true);
+  expect(wrong.text).toBe(`bad_args: execute's timeout_ms must be a number, and it got "5000", so send a number without quotes\n` +
+    "execute has no argument wait, it takes task, code, doing, timeout_ms");
+  expect((await mcp.tool("execute", { task: "form", code: "return await page.evaluate(() => window.ran === true)" })).text).toStartWith("value: false\n");
+});
+
 test("a throw, a stale ref and a timeout come back as tool errors with the page they left", async () => {
   const thrown = await mcp.tool("execute", { task: "form", code: `const a = 1\nthrow new Error("boom")` });
   expect(thrown.isError).toBe(true);

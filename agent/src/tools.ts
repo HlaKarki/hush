@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { wrongArguments, type Schema } from "./args";
 import { Cancelled, type Call } from "./call";
 import { ControlError } from "./control";
 import { foldRepeats } from "./events";
@@ -27,14 +28,14 @@ const sites = {
   description: "Sites whose links open in this Space, like example.edu. The list replaces the Space's sites, and each site " +
     "leaves any other Space that had it.",
 };
-const askWait = { type: "number", description: "How long to wait for the user, 1 to 600 seconds. Defaults to 120." };
+const askWait = { type: "number", minimum: 1, maximum: 600, description: "How long to wait for the user, 1 to 600 seconds. Defaults to 120." };
 const placeArgs = (whereDefault: string) => ({
   where: { type: "string", enum: ["favorites", "pinned", "open"], description: whereDefault },
   folder: { type: "string", description: "A folder's id from tabs_list, to put a pinned tab or folder inside it." },
   index: { type: "number", description: "The place within that section or folder, 0 first. Defaults to the end." },
 });
 
-export const definitions = [
+export const definitions: { name: string; description: string; inputSchema: Schema }[] = [
   {
     name: "spaces_list",
     description: "List the user's Spaces. A task runs in one Space's profile, so it has that Space's logins. Spaces in one " +
@@ -65,8 +66,8 @@ export const definitions = [
       properties: {
         space: { type: "string", description: "A Space's id or name from spaces_list." },
         text: { type: "string", description: "Words to match. Leave it out for the latest pages." },
-        days: { type: "number", description: "Only pages visited in the last this many days, 1 to 3650." },
-        limit: { type: "number", description: "How many rows, 1 to 100. Defaults to 25." },
+        days: { type: "number", minimum: 1, maximum: 3650, description: "Only pages visited in the last this many days, 1 to 3650." },
+        limit: { type: "number", minimum: 1, maximum: 100, description: "How many rows, 1 to 100. Defaults to 25." },
       },
       required: ["space"],
     },
@@ -226,7 +227,8 @@ export const definitions = [
         code: { type: "string", description: "An async function body, like: await ref('e4').fill('hi'); return page.url()" },
         doing: { type: "string", description: "A few words for the user on what this code does, like \"Filling in the shipping form\". " +
           "Hush shows them on the tab while you work in it." },
-        timeout_ms: { type: "number", description: "Defaults to 30000." },
+        // A timer set for longer than 2^31 - 1 ms fires at once, so the range ends there.
+        timeout_ms: { type: "number", minimum: 1, maximum: 2 ** 31 - 1, description: "Defaults to 30000. Code that runs longer is stopped. Time a dialog holds it doesn't count." },
       },
       required: ["task", "code"],
     },
@@ -259,7 +261,7 @@ export const definitions = [
         task,
         message: { type: "string", description: "One sentence for the user, up to 300 characters, like: Sign in to GitHub with your work account." },
         wait_s: {
-          type: "number",
+          type: "number", minimum: 1, maximum: 600,
           description: "Leave it out to wait until the user answers. With it, 1 to 600 seconds, handoff_pending comes back " +
             "when the time runs out, while the task keeps waiting in Hush, so call handoff again with the same message.",
         },
@@ -282,7 +284,7 @@ export const definitions = [
         summary: { type: "string", description: "One sentence for the user of what the click does, up to 300 characters, like: Send the reply to Alex." },
         ref: { type: "string", description: "The control's ref, like e12, from the current page's latest snapshot." },
         wait_s: {
-          type: "number",
+          type: "number", minimum: 1, maximum: 600,
           description: "Leave it out to wait until the user answers. With it, 1 to 600 seconds, approval_pending comes back " +
             "when the time runs out, while the task keeps waiting in Hush, so call approve again with the same summary and ref.",
         },
@@ -338,7 +340,11 @@ export class Tools {
   }
 
   // A replay passes the refs its step recorded, and the task's ref() finds each one again in today's snapshot.
-  async call(name: string, args: Record<string, any>, refs?: Step["refs"], call?: Call): Promise<ToolResult> {
+  async call(name: string, given: Record<string, any>, refs?: Step["refs"], call?: Call): Promise<ToolResult> {
+    const known = definitions.find(definition => definition.name === name);
+    const wrong = known && wrongArguments(name, known.inputSchema, given);
+    if (wrong) return failure(new ToolError("bad_args", wrong));
+    const args = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null));
     const target = name === "task_start" ? args.name : args.task;
     // A field read can wait 1.5 s on a hidden page's renderer under load, so the idle clock holds from the call's start to its answer.
     const watched = typeof target === "string" && name !== "task_end" ? this.busy(target) : undefined;
@@ -380,8 +386,8 @@ export class Tools {
   }
 
   // The line is only for the user's eyes, so the call never waits on it and an older Hush that lacks the verb changes nothing.
-  private doing(task: string, tool: string, doing: unknown) {
-    this.link.call("task.doing", { name: task, tool, doing: typeof doing === "string" ? doing : null }).catch(() => {});
+  private doing(task: string, tool: string, doing?: string) {
+    this.link.call("task.doing", { name: task, tool, doing: doing ?? null }).catch(() => {});
   }
 
   where(task: string): string | null {
@@ -400,16 +406,13 @@ export class Tools {
         case "spaces_list":
           return text(JSON.stringify(await this.link.call("spaces.list")));
         case "tabs_list": {
-          const space = typeof args.space === "string" ? args.space : null;
-          const word = (value: unknown) => typeof value === "string" ? value.trim() || undefined : undefined;
-          return text(tabsText(await this.link.call("tabs.list", { space }),
-            { text: word(args.text), folder: word(args.folder) }));
+          return text(tabsText(await this.link.call("tabs.list", { space: args.space ?? null }),
+            { text: args.text?.trim() || undefined, folder: args.folder?.trim() || undefined }));
         }
         case "history_search": {
-          const words = typeof args.text === "string" ? args.text.trim() : "";
-          const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : null;
+          const words = args.text?.trim() ?? "";
           const reply = await this.link.call("history.search", { space: want(args, "space"), text: words,
-            days: number(args.days), limit: number(args.limit) });
+            days: args.days ?? null, limit: args.limit ?? null });
           return text(historyText(reply, words));
         }
         case "space_create":
@@ -444,25 +447,23 @@ export class Tools {
           return await this.end(want(args, "task"));
         case "execute": {
           const session = await this.session(want(args, "task"));
-          if (typeof args.code !== "string") throw new ToolError("bad_args", "code must be a string");
-          return executed(await session.execute(args.code, typeof args.timeout_ms === "number" ? args.timeout_ms : undefined, call).finally(() => session.ended(call)));
+          return executed(await session.execute(args.code, args.timeout_ms, call).finally(() => session.ended(call)));
         }
         case "dialog": {
           const session = await this.session(want(args, "task"));
-          if (typeof args.accept !== "boolean") throw new ToolError("bad_args", "accept must be true or false");
-          return executed(await session.dialog(args.accept, typeof args.text === "string" ? args.text : undefined, args.page, call).finally(() => session.ended(call)));
+          return executed(await session.dialog(args.accept, args.text, args.page, call).finally(() => session.ended(call)));
         }
         case "handoff": {
           const session = await this.session(want(args, "task"));
           const message = want(args, "message").trim();
-          const { answer, proof, events } = await session.handoff(message, waitSeconds(args.wait_s), call);
+          const { answer, proof, events } = await session.handoff(message, args.wait_s, call);
           const head = answer === "done" ? `done: the user finished: ${message}` : "cancelled: the user pressed Cancel, so stop this step and tell the user what you needed";
           return text([head, ...proofLines(proof), ...eventLines(events)].join("\n"));
         }
         case "approve": {
           const session = await this.session(want(args, "task"));
           const summary = want(args, "summary").trim();
-          const { answer, proof, events } = await session.approve(summary, want(args, "ref"), waitSeconds(args.wait_s), call).finally(() => session.ended(call));
+          const { answer, proof, events } = await session.approve(summary, want(args, "ref"), args.wait_s, call).finally(() => session.ended(call));
           const head = answer === "approved" ? `approved: the user clicked it: ${summary}` : `rejected: the user said no to: ${summary}, so don't do it and tell the user`;
           return text([head, ...proofLines(proof), ...eventLines(events)].join("\n"));
         }
@@ -572,9 +573,6 @@ export class Tools {
   private async start(args: Record<string, any>): Promise<ToolResult> {
     const name = want(args, "name");
     const allow = args.allow;
-    if (!Array.isArray(allow) || !allow.every(entry => typeof entry === "string")) {
-      throw new ToolError("bad_args", `allow must be a list of hosts or origins, like ["example.edu"]`);
-    }
     const old = this.sessions.get(name);
     // A start of an ended task begins a new one, and the old session knows none of its pages.
     if (old && !old.gone && !(await old.live())) await old.detach();
@@ -668,12 +666,7 @@ function lentName(name: string): boolean {
 
 // The call outlives the user's longest wait by 5 s, so a late answer still gets its reply.
 function askTimeout(args: Record<string, any>): number {
-  const wait = typeof args.wait_s === "number" && Number.isFinite(args.wait_s) ? Math.min(Math.max(args.wait_s, 1), 600) : 120;
-  return wait * 1000 + 5000;
-}
-
-function waitSeconds(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? Math.min(Math.max(value, 1), 600) : undefined;
+  return (args.wait_s ?? 120) * 1000 + 5000;
 }
 
 function want(args: Record<string, any>, key: string): string {

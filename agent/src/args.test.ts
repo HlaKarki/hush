@@ -1,0 +1,80 @@
+import { describe, expect, test } from "bun:test";
+import { wrongArguments, type Schema } from "./args";
+import { definitions } from "./tools";
+
+const schemaOf = (tool: string): Schema => definitions.find(definition => definition.name === tool)!.inputSchema;
+const wrong = (tool: string, args: unknown) => wrongArguments(tool, schemaOf(tool), args);
+
+const right: Record<string, Record<string, unknown>> = {
+  spaces_list: {},
+  tabs_list: { space: "general", text: "mail", folder: "3fa2c1" },
+  history_search: { space: "general", text: "mail", days: 7, limit: 25 },
+  space_create: { name: "Reading", from: "new", pinned: false, color: "Teal", icon: "book", sites: ["example.org"] },
+  space_update: { space: "general", name: "Home", color: "Red", icon: "", sites: [] },
+  space_delete: { space: "general", wait_s: 1 },
+  sidebar_add: { space: "general", url: "https://example.org", title: "Example", folder_name: "Work", where: "pinned", folder: "3fa2c1", index: 0 },
+  sidebar_update: { space: "general", item: "3fa2c1", name: "", where: "open", folder: "3fa2c1", index: 2 },
+  sidebar_remove: { space: "general", items: ["3fa2c1"], wait_s: 600 },
+  task_start: { name: "form", space: "general", allow: ["*"], take: true },
+  task_list: {},
+  task_end: { task: "form" },
+  execute: { task: "form", code: "return 1", doing: "Counting", timeout_ms: 5000 },
+  dialog: { task: "form", accept: false, text: "Sam", page: "p2" },
+  handoff: { task: "form", message: "Sign in", wait_s: 1.5 },
+  approve: { task: "form", summary: "Send it", ref: "e12", wait_s: 60 },
+  snapshot: { task: "form", page: "p1", full: true },
+  screenshot: { task: "form", page: "p1", full_page: true, ref: "e3" },
+  events: { task: "form" },
+};
+
+test("the table covers every tool and every argument it declares", () => {
+  expect(Object.fromEntries(definitions.map(({ name, inputSchema }) => [name, Object.keys(inputSchema.properties ?? {})])))
+    .toEqual(Object.fromEntries(Object.entries(right).map(([name, args]) => [name, Object.keys(args)])));
+});
+
+describe.each(Object.keys(right))("%s", tool => {
+  const schema = schemaOf(tool);
+  const args = right[tool]!;
+
+  test("passes with every argument, with only the required ones, and with null for the rest", () => {
+    const required = Object.fromEntries((schema.required ?? []).map(name => [name, args[name]]));
+    expect(wrong(tool, args)).toBe(null);
+    expect(wrong(tool, required)).toBe(null);
+    expect(wrong(tool, { ...Object.fromEntries(Object.keys(args).map(name => [name, null])), ...required })).toBe(null);
+  });
+
+  test("names an argument of the wrong type, one it doesn't have and one that is missing", () => {
+    for (const [name, { type }] of Object.entries(schema.properties ?? {})) {
+      expect(wrong(tool, { ...args, [name]: type === "string" ? 5 : "5" })).toStartWith(`${tool}'s ${name} must be `);
+    }
+    expect(wrong(tool, { ...args, colour: 1 })).toStartWith(`${tool} has no argument colour, it takes `);
+    for (const name of schema.required ?? []) {
+      const { [name]: _, ...rest } = args;
+      expect(wrong(tool, rest)).toStartWith(`${tool} needs ${name}, `);
+      expect(wrong(tool, { ...rest, [name]: null })).toStartWith(`${tool} needs ${name}, `);
+    }
+  });
+});
+
+test("the line says what to send instead", () => {
+  const run = { task: "form", code: "return 1" };
+  expect(wrong("execute", { ...run, timeout_ms: "5000" })).toBe(`execute's timeout_ms must be a number, and it got "5000", so send a number without quotes`);
+  expect(wrong("dialog", { task: "form", accept: "true" })).toBe(`dialog's accept must be true or false, and it got "true", so send true or false without quotes`);
+  expect(wrong("execute", { ...run, timeout: 5000 })).toBe("execute has no argument timeout, it takes task, code, doing, timeout_ms");
+  expect(wrong("spaces_list", { space: "general" })).toBe("spaces_list has no argument space, it takes none");
+  expect(wrong("execute", { task: "form", script: "return 1" })).toBe("execute has no argument script, it takes task, code, doing, timeout_ms\n" +
+    "execute needs code, a string: An async function body, like: await ref('e4').fill('hi'); return page.url()");
+  expect(wrong("sidebar_add", { space: "general", where: "top" })).toBe(`sidebar_add's where must be one of favorites, pinned, open, and it got "top"`);
+  expect(wrong("task_start", { name: "form", space: "general", allow: "example.edu" })).toBe(`task_start's allow must be a list, and it got "example.edu"`);
+  expect(wrong("task_start", { name: "form", space: "general", allow: ["example.edu", 5] })).toBe("task_start's allow must be a list where every entry is a string, and entry 1 is 5");
+  expect(wrong("execute", ["form"])).toBe(`execute takes its arguments as an object, and it got ["form"]`);
+});
+
+test("a number outside the range its schema states is named with the range", () => {
+  const ask = { task: "form", message: "Sign in" };
+  expect(wrong("handoff", { ...ask, wait_s: 0 })).toBe("handoff's wait_s must be 1 to 600, and it got 0");
+  expect(wrong("handoff", { ...ask, wait_s: 601 })).toBe("handoff's wait_s must be 1 to 600, and it got 601");
+  expect(wrong("history_search", { space: "general", limit: 101 })).toBe("history_search's limit must be 1 to 100, and it got 101");
+  // A timer set past 2^31 ms fires at once, so a limit that long would stop the code as it starts.
+  expect(wrong("execute", { task: "form", code: "", timeout_ms: 2 ** 31 })).toBe("execute's timeout_ms must be 1 to 2147483647, and it got 2147483648");
+});

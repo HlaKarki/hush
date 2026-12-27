@@ -43,6 +43,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - A task no longer stays in the sidebar when the Claude session that asked for it left before its Space opened.
 - Claude no longer waits 2 seconds after each click and key in a frame inside a page, such as an embedded editor or form.
 - A step of Claude's that runs out of time or that you cancel stops there. It could go on clicking and typing in the page before. Time a page's dialog waits for an answer no longer counts against the step.
+- Claude hears which argument it got wrong when it calls one of Hush's tools badly. Hush used to ignore the argument and carry on without it.
 - A password stays hidden from Claude in a frame inside a web component too, where Claude could read back what was typed.
 - When a chat needs you while you have another of Claude's pages open, that page stays in front and the chat asks in the panel.
 - When a page of Claude's crashes while you have it, Hush says so and Claude carries on. The task used to wait for a page that was gone.

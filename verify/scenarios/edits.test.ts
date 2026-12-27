@@ -50,12 +50,12 @@ let fav: string;
 let work: string;
 
 test("space_create makes a Space on a new profile or on another Space's without switching to it, and a bad color makes nothing", async () => {
-  expect(await fails("space_create", { name: "Reading", color: "Mauve" }))
+  expect(await fails("space_create", { name: "Reading", from: "new", color: "Mauve" }))
     .toBe("bad_color: no color Mauve, the colors are Blue, Purple, Pink, Red, Orange, Yellow, Green, Teal, Gray, Black");
-  expect(await fails("space_create", { name: "campus" })).toBe("bad_name: another Space is already named Campus");
+  expect(await fails("space_create", { name: "campus", from: "new" })).toBe("bad_name: another Space is already named Campus");
   // A Space keeps its profile for good, so Claude has to name one.
   expect(await fails("space_create", { name: "Reading" }))
-    .toBe("bad_args: pass from: \"new\" for a profile of its own, or a Space whose profile the new Space shares");
+    .toBe("bad_args: space_create needs from, a string: \"new\" for a profile of its own, or the id or name of the Space whose profile the new Space shares.");
   expect(await fails("space_create", { name: "Reading", from: "Nowhere" })).toBe("no_space: no Space Nowhere");
   expect(await fails("space_create", { name: "Reading", from: "new", pinned: true }))
     .toBe("bad_args: pinned copies a Space's pinned tabs, so from has to name a Space");

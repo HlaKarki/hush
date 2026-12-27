@@ -40,7 +40,7 @@ export async function replay(script: Script, tools: Tools, link: HushLink, run: 
       continue;
     }
     // A ref is found again in the page as it reads now, so the step reads it first.
-    if (step.tool === "execute" || step.tool === "approve") await tools.call("snapshot", { task, full: true });
+    if (step.tool === "execute" || step.tool === "approve") await tools.call("snapshot", { task });
     let result = await tools.call(step.tool, args, step.refs);
     while (/^(handoff|approval)_pending:/.test(head(result))) result = await tools.call(step.tool, args, step.refs);
     // Hush reads the user's answer to an ask from the call's result, the way it does for claude.

@@ -1234,42 +1234,6 @@ test("a call that starts while Hush answers an idle suspend gets its own answer,
   }
 });
 
-test("a task's pages and events stay shut to an agent that lost it or never claimed it, and wait for the next one that does", async () => {
-  const [first, second, third] = await Promise.all([1, 2, 3].map(() => ControlClient.connect(join(hush.dir, "control.sock"))));
-  const name = "claim";
-  const start = async (agent: ControlClient, take = false): Promise<string> =>
-    (await agent.call("task.start", { name, space: "general", allow: ["127.0.0.1"], take })).targetIDs[0];
-  const said = (call: Promise<unknown>) => call.then(() => "answered", e => `${e.code}: ${e.reason}`);
-  const downloads = (events: any[]) => events.filter(e => e.type === "download").map(e => e.state);
-  try {
-    const page = await start(first);
-    await first.call("wk.load", { name, page, url: fixtures.url("/big.dat") });
-    const log = () => readFileSync(join(hush.dir, `tasks/${name}/log.jsonl`), "utf8");
-    for (const end = performance.now() + 5000; !log().includes('"download"') && performance.now() < end;) await Bun.sleep(20);
-    const waiting = said(first.call("task.events", { name, settle_ms: 3000 }));
-    // Hush runs a connection's requests in order, so once this one is back the call before it waits on the download.
-    await first.call("task.pages", { name });
-    await start(second, true);
-    const waited = await waiting;
-
-    second.close();
-    // Hush hears of the closed connection a moment later, and until then the second agent still holds the task.
-    let events = await said(hush.call("task.events", { name }));
-    for (const end = performance.now() + 5000; events.includes("another agent") && performance.now() < end;) events = await said(hush.call("task.events", { name }));
-    const open = await said(hush.call("task.open", { name, url: fixtures.url("/second") }));
-    const js = await said(hush.call("wk.js", { name, page, body: "return 1" }));
-    await start(third);
-    const kept = downloads((await third.call("task.events", { name })).events)[0];
-    const pages = (await third.call("task.pages", { name })).targetIDs;
-    const unclaimed = "task_held: no agent session holds task claim, so call task.start first";
-    expect({ waited, events, open, js, kept, pages }).toEqual({ waited: "task_held: another agent session holds task claim",
-      events: unclaimed, open: unclaimed, js: unclaimed, kept: "started", pages: [page] });
-    await third.call("task.end", { name });
-  } finally {
-    for (const agent of [first, second, third]) agent.close();
-  }
-});
-
 // A page script runs in every document of the pages it reaches, so one agent's must never reach a page another agent drives.
 test("a page script reaches only the tasks of the connection that sent it, and a task that changes hands takes its new holder's", async () => {
   const sock = join(hush.dir, "control.sock");

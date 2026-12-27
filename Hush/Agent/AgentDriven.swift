@@ -16,6 +16,8 @@ protocol AgentDriven: AnyObject {
     // What the agent still holds on the page, so a test can see a returned tab carries nothing of it.
     func agentLeftovers() async -> JSON
     func agent(_ verb: String, _ args: [String: JSON], shots: URL) async throws -> JSON
+    // An agent's script can wait on the page for as long as it likes, so its call ends when the agent loses the page.
+    func agentEndScripts()
     func agentBlocked(_ url: URL)
     var agentStaged: Bool { get }
     var agentStagedFrame: URL? { get }

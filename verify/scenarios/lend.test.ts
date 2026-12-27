@@ -550,8 +550,18 @@ test("Stop Lending gives the tab back with nothing of hush-agent left in it, and
   const held = await drawn(hush, { tab: lendTab(await hush.state()).id });
   expect(held.visibility).toBe("visible");
   expect(held.frames).toBeGreaterThan(5);
+  // A script can wait for what the user does next in the tab, so giving it back has to end the script's call too.
+  const reader = await ControlClient.connect(join(hush.dir, "control.sock"));
+  await reader.call("wk.prepare", markerScripts("reader"));
+  const [page] = (await reader.call("task.pages", { name: "lent-1" })).targetIDs;
+  const reading = reader.call("wk.js", { name: "lent-1", page, body: `return await new Promise(r => addEventListener("mousemove", e => r("the user's pointer at " + e.clientX), true))` })
+    .catch(e => `${e.code}: ${e.reason}`);
+  await reader.call("task.pages", { name: "lent-1" });
   await hush.menu(...center(lendRow(await hush.state()).frame), "Stop Lending");
   const back = await hush.waitFor("the lend gone", s => s.lends.length === 0);
+  await hush.call("debug.eval", { tab: lendTab(back).id, js: `dispatchEvent(new MouseEvent("mousemove", { clientX: 7 }))` });
+  expect(await reading).toBe("unknown_task: lent-1's tab closed or went back to the user before this call ended");
+  reader.close();
   expect(lendTab(back).lent).toBeNull();
   expect(lendRow(back).lent).toBeNull();
   expect(back.toast.text).toBe("Stopped lending lent-1");

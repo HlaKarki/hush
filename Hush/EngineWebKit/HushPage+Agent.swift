@@ -9,6 +9,7 @@ final class AgentRig: NSObject {
     fileprivate weak var page: HushPage?
     fileprivate var frames: [String: WKFrameInfo] = [:]
     fileprivate var framedCalls: [UUID: () -> Void] = [:]
+    fileprivate var scriptCalls: [UUID: () -> Void] = [:]
     fileprivate var onEvent: (([String: JSON]) -> Void)?
     fileprivate var shots = 0
     // A task page's scripts, kept so a view the page builds later gets them too.
@@ -43,6 +44,12 @@ final class AgentRig: NSObject {
         frames = [:]
         let ends = framedCalls.values
         framedCalls = [:]
+        for end in ends { end() }
+    }
+
+    fileprivate func endScripts() {
+        let ends = scriptCalls.values
+        scriptCalls = [:]
         for end in ends { end() }
     }
 
@@ -344,8 +351,11 @@ extension HushPage: AgentDriven {
         if let web { attach(rig, to: web) }
     }
 
+    func agentEndScripts() { agentRig?.endScripts() }
+
     func agentRelease() async {
         guard let rig = agentRig, rig.lent else { return }
+        rig.endScripts()
         agentRig = nil
         onNavigation = nil
         if let web { detach(rig, from: web) }
@@ -527,8 +537,13 @@ extension HushPage: AgentDriven {
             if frame?.isMainFrame == false {
                 agentRig?.framedCalls[id] = { once.answer(.failure(ControlFailure("js", "the frame went with its page, which loaded another document"))) }
             }
+            // WebKit can't cancel a call, so its promise stays in the page and only the wait for it ends.
+            if gesture {
+                agentRig?.scriptCalls[id] = { once.answer(.failure(ControlFailure("js", "the page went to someone else before the script ended"))) }
+            }
             let answer: (Result<Any, Error>) -> Void = { [weak self] result in
                 self?.agentRig?.framedCalls[id] = nil
+                self?.agentRig?.scriptCalls[id] = nil
                 switch result {
                 case .success(let value): once.answer(.success(Self.unwrapped(value)))
                 case .failure(let error):
@@ -544,6 +559,7 @@ extension HushPage: AgentDriven {
             if let timeout {
                 DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
                     self?.agentRig?.framedCalls[id] = nil
+                    self?.agentRig?.scriptCalls[id] = nil
                     once.answer(.failure(ControlFailure("timeout", "the script ran over \(Int(timeout * 1000)) ms")))
                 }
             }

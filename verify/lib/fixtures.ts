@@ -309,13 +309,15 @@ const pages: Record<string, string> = {
   "/popup": `<title>Popup</title><a id="open" href="/second" target="_blank">open</a><a id="third" href="/third" target="_blank">third</a><button id="window" onclick="window.open('/second', 'pop', 'width=480,height=360')">window</button><button id="pay" onclick="window.open('/pay?close')">pay</button>`,
 };
 
-// 2 MB over about 5 s, so a test can watch it run and cancel it. Bun sends a streamed body chunked and drops its
-// content-length, so this comes from node:http, which keeps it and lets the download show a percent.
+// 2 MB over about 5 s, so a test can watch it run and cancel it. /endless.dat stalls after its first chunk and never ends.
+// Bun sends a streamed body chunked and drops its content-length, so this comes from node:http, which keeps it and lets the
+// download show a percent.
 function serveSlowDownload() {
   const chunk = Buffer.alloc(64 << 10);
   const server = createServer((req, res) => {
     res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(32 * chunk.length),
       "content-disposition": `attachment; filename="big.dat"` });
+    if (req.url === "/endless.dat") return void res.write(chunk);
     let sent = 0;
     const timer = setInterval(() => {
       if (sent === 32) { clearInterval(timer); res.end(); } else { res.write(chunk); sent += 1; }
@@ -506,7 +508,7 @@ export function serveFixtures() {
       if (url.pathname === "/down") return new Response("down", { status: 503 });
       if (url.pathname === "/filed") return Bun.sleep(400).then(() => new Response("<!doctype html><title>Filed</title><h1>Filed</h1>", { headers: { "content-type": "text/html" } }));
       if (url.pathname === "/held-script.js") return Bun.sleep(2000).then(() => new Response("", { headers: { "content-type": "text/javascript", "cache-control": "no-store" } }));
-      if (url.pathname === "/big.dat") return Response.redirect(`http://127.0.0.1:${(slow.address() as AddressInfo).port}/big.dat`, 302);
+      if (url.pathname === "/big.dat" || url.pathname === "/endless.dat") return Response.redirect(`http://127.0.0.1:${(slow.address() as AddressInfo).port}${url.pathname}`, 302);
       // An engine can log a beacon's 404 as a console error, which a task's events would show, so a beacon gets no content.
       if (url.pathname === "/unload-ran" || url.pathname === "/hang-started") return new Response(null, { status: 204 });
       if (url.pathname === "/later") return later.promise.then(() => new Response(null, { status: 204 }));

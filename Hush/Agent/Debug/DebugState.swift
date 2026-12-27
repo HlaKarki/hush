@@ -309,6 +309,7 @@ extension AppController {
             "counts": ["pages": JSON(engine.pages.count), "browsers": JSON(engine.browsers.count)],
             "nap": control.map { ["held": JSON($0.nap.held), "holds": JSON($0.nap.holds)] } ?? .null,
             "callers": .array((control?.callers ?? []).map(callerState)),
+            "unknownCallers": JSON(control?.unknownCallers ?? 0),
             "trace": Tracer.state(),
             "thumbnailAsks": JSON(engine.pages.filter(\.thumbnailAsked).count),
             "engine": ["version": JSON(engine.version)],
@@ -333,6 +334,7 @@ extension AppController {
         case nil: break
         }
         return ["client": JSON(entry.client), "name": JSON(entry.caller?.title), "driver": JSON(driver), "script": JSON(kind), "path": JSON(path),
+                "host": JSON(entry.caller?.host?.identifier),
                 "storable": JSON(entry.caller?.storable ?? false), "processes": JSON(entry.caller?.processes.count ?? 0), "readMs": JSON(entry.readMs)]
     }
 

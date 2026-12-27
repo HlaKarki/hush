@@ -15,12 +15,19 @@ public enum Signer: Hashable, Sendable {
         case .adHoc(let hash): hash.count == 20
         }
     }
+
+    public var identifier: String? {
+        switch self {
+        case .team(let identifier, _), .apple(let identifier): identifier
+        case .adHoc: nil
+        }
+    }
 }
 
 public enum Driver: Hashable, Sendable {
     case program(Signer)
     // With no app above it, the outermost script stands in for one.
-    case script(Script)
+    case script(Script, host: Signer)
 }
 
 // macOS reuses process ids, so a process is its id with its start time.
@@ -36,7 +43,7 @@ public struct ProcessStamp: Hashable, Sendable {
 
 public struct Hop: Sendable {
     public enum Role: Sendable {
-        case host(Script)
+        case host(Script, signer: Signer)
         case tool
         // A nil signer means the running process didn't match what its file says.
         case program(signer: Signer?, name: String, maker: String?)
@@ -62,7 +69,7 @@ public enum ProgramName {
     }
 
     static func title(_ name: String?, driver: Driver?, script: Script?) -> String {
-        if case .script(let own)? = driver, own == script { return name ?? "" }
+        if case .script(let own, _)? = driver, own == script { return name ?? "" }
         if script == .inline { return name.map { "Code run by \($0)" } ?? "Code with no file" }
         guard let file = script?.name else { return name ?? "" }
         return "\(file), run by \(name ?? "")"
@@ -73,6 +80,7 @@ public enum ProgramName {
 public struct Caller: Equatable, Sendable {
     public let driver: Driver?
     public let script: Script?
+    public let host: Signer?
     public let name: String?
     public let maker: String?
     public let processes: [ProcessStamp]
@@ -84,12 +92,12 @@ public struct Caller: Equatable, Sendable {
     public init?(chain: [Hop]) {
         guard let peer = chain.first else { return nil }
         var read: [ProcessStamp] = []
-        var outermost: Script?
+        var outermost: (script: Script, signer: Signer)?
         var above: (signer: Signer?, name: String, maker: String?)?
         walk: for hop in chain {
             switch hop.role {
             case .closed: break walk
-            case .host(let script) where above == nil && script != .inline: outermost = script
+            case .host(let script, let signer) where above == nil && script != .inline: outermost = (script, signer)
             case .program(let signer, let name, let maker) where above == nil: above = (signer, name, maker)
             default: break
             }
@@ -98,9 +106,9 @@ public struct Caller: Equatable, Sendable {
         processes = read
         maker = above?.maker.map(ProgramName.clean)
         switch peer.role {
-        case .host(let own): script = own
-        case .tool: script = .inline
-        case .program, .closed, .unread: script = nil
+        case .host(let own, let signer): (script, host) = (own, signer)
+        case .tool: (script, host) = (.inline, nil)
+        case .program, .closed, .unread: (script, host) = (nil, nil)
         }
         if let above {
             driver = above.signer.map(Driver.program)
@@ -109,8 +117,8 @@ public struct Caller: Equatable, Sendable {
             driver = nil
             name = ProgramName.clean(file)
         } else {
-            driver = outermost.map(Driver.script)
-            name = outermost.map { $0.name ?? "Hush's agent" }
+            driver = outermost.map { .script($0.script, host: $0.signer) }
+            name = outermost.map { $0.script.name ?? "Hush's agent" }
         }
     }
 }
@@ -123,7 +131,10 @@ public struct ProgramBook: Codable, Equatable, Sendable {
         public let maker: String?
         public let driver: Driver
         public let script: Script?
+        public let host: Signer?
         public var allowed: Bool
+
+        func fits(_ caller: Caller) -> Bool { driver == caller.driver && script == caller.script && host == caller.host }
     }
 
     static let current = 1
@@ -149,17 +160,17 @@ public struct ProgramBook: Codable, Equatable, Sendable {
     }
 
     public func answer(for caller: Caller) -> Program? {
-        programs.first { $0.driver == caller.driver && $0.script == caller.script }
+        programs.first { $0.fits(caller) }
     }
 
     public mutating func record(_ caller: Caller, allowed: Bool) {
         guard caller.storable, let driver = caller.driver else { return }
-        if let index = programs.firstIndex(where: { $0.driver == driver && $0.script == caller.script }) {
+        if let index = programs.firstIndex(where: { $0.fits(caller) }) {
             programs[index].allowed = allowed
             return
         }
         let last = programs.compactMap { Int($0.id.dropFirst()) }.max() ?? 0
-        programs.append(Program(id: "p\(last + 1)", name: caller.name ?? "", maker: caller.maker, driver: driver, script: caller.script, allowed: allowed))
+        programs.append(Program(id: "p\(last + 1)", name: caller.name ?? "", maker: caller.maker, driver: driver, script: caller.script, host: caller.host, allowed: allowed))
     }
 
     // Rows that would read the same each say more, until every row differs.
@@ -169,9 +180,10 @@ public struct ProgramBook: Codable, Equatable, Sendable {
             { if case .script = $0.driver, $0.script == .agent { "through Hush's agent" } else { nil } },
             { program in
                 var folder = program.script?.folder
-                if folder == nil, case .script(let own) = program.driver { folder = own.folder }
+                if folder == nil, case .script(let own, _) = program.driver { folder = own.folder }
                 return folder.map { "in " + ($0 == home || $0.hasPrefix(home + "/") ? "~" + $0.dropFirst(home.count) : $0) }
             },
+            { $0.host.flatMap(ScriptHost.init(signer:)).map { "with \($0.name)" } },
             { $0.maker.map { "made by \($0)" } },
         ]
         for detail in details {
@@ -221,40 +233,56 @@ extension Script: Codable {
     }
 }
 
-extension Driver: Codable {
-    private enum Keys: String, CodingKey { case identifier, team, apple, hash, script }
+extension Signer: Codable {
+    private enum Keys: String, CodingKey { case identifier, team, apple, hash }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Keys.self)
-        if let script = try values.decodeIfPresent(Script.self, forKey: .script) {
-            self = .script(script)
-            return
-        }
-        let signer: Signer
         if let hash = try values.decodeIfPresent(String.self, forKey: .hash) {
-            signer = .adHoc(hash: Data(hex: hash) ?? Data())
+            self = .adHoc(hash: Data(hex: hash) ?? Data())
         } else if try values.decodeIfPresent(Bool.self, forKey: .apple) == true {
-            signer = .apple(identifier: try values.decode(String.self, forKey: .identifier))
+            self = .apple(identifier: try values.decode(String.self, forKey: .identifier))
         } else {
-            signer = .team(identifier: try values.decode(String.self, forKey: .identifier), team: try values.decode(String.self, forKey: .team))
+            self = .team(identifier: try values.decode(String.self, forKey: .identifier), team: try values.decode(String.self, forKey: .team))
         }
-        guard signer.checkable else {
+        guard checkable else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "a signer macOS can't check"))
         }
-        self = .program(signer)
     }
 
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: Keys.self)
         switch self {
-        case .script(let script): try values.encode(script, forKey: .script)
-        case .program(.adHoc(let hash)): try values.encode(hash.map { String(format: "%02x", $0) }.joined(), forKey: .hash)
-        case .program(.apple(let identifier)):
+        case .adHoc(let hash): try values.encode(hash.map { String(format: "%02x", $0) }.joined(), forKey: .hash)
+        case .apple(let identifier):
             try values.encode(identifier, forKey: .identifier)
             try values.encode(true, forKey: .apple)
-        case .program(.team(let identifier, let team)):
+        case .team(let identifier, let team):
             try values.encode(identifier, forKey: .identifier)
             try values.encode(team, forKey: .team)
+        }
+    }
+}
+
+extension Driver: Codable {
+    private enum Keys: String, CodingKey { case script, host }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: Keys.self)
+        if let script = try values.decodeIfPresent(Script.self, forKey: .script) {
+            self = .script(script, host: try values.decode(Signer.self, forKey: .host))
+        } else {
+            self = .program(try Signer(from: decoder))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .script(let script, let host):
+            var values = encoder.container(keyedBy: Keys.self)
+            try values.encode(script, forKey: .script)
+            try values.encode(host, forKey: .host)
+        case .program(let signer): try signer.encode(to: encoder)
         }
     }
 }

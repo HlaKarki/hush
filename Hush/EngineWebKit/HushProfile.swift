@@ -120,8 +120,11 @@ final class HushProfile: NSObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let files = HistoryFiles(dir: dir, name: name)
         self.files = files
+        let began = CACurrentMediaTime()
         load(files)
         seedLinks()
+        // The bench reads the hold from this line, so keep its words.
+        Log.line("history of \(name): longest hold \(String(format: "%.1f", (CACurrentMediaTime() - began) * 1000)) ms, \(history.count) pages")
     }
 
     // An idle connection stays up 30 s on its own, so it closes with the profile. A page holds its profile, so no fetch can still need it.

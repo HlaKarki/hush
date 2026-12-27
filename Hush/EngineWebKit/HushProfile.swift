@@ -189,6 +189,7 @@ final class HushProfile: NSObject {
         conf.preferences.javaScriptCanOpenWindowsAutomatically = HushPage.tellsClick
         // Each load's lookup goes to the Mac's own Safe Browsing service, outside a test's processes and home, so a test instance turns the warning off.
         if testing { conf.preferences.isFraudulentWebsiteWarningEnabled = false }
+        if isPrivate { WebKitSPI.setIntegrityPolicy.set(conf.defaultWebpagePreferences, WebKitSPI.filtersLinks) }
         HushPage.addFullScreen(to: conf)
         SiteNoteCenter.addKeptAnswer(to: conf)
         PageForms.add(to: conf)

@@ -14,7 +14,8 @@ import { center } from "../lib/sidebar";
 // favorites, pins and folders and loads none until clicked, then at each one's home, signed out. Browsing in it leaves tabs.json
 // byte-identical, and only an explicit edit (pin, rename, unpin) changes the shared list in both windows. Its loads, pop-ups,
 // dialogs, downloads and self-closes log with "a private page" where a tab's lines name the host and the file.
-// Text typed in its command bar goes to no suggest server before Return.
+// Text typed in its command bar goes to no suggest server before Return. An address it opens reaches its site without its known
+// tracking codes, and one in a main window arrives whole.
 const fixtures = serveFixtures();
 const port = new URL(fixtures.url("/")).port;
 const host = `127.0.0.1:${port}`;
@@ -29,6 +30,17 @@ const store = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
   const [, , , name, id] = url.pathname.split("/");
   const page = itemHtml.replace("<title>Stand-in store item</title>", `<title>${name} ${id}</title>`).replace("Stand-in Extension", name);
   return new Response(page, { headers: { "content-type": "text/html" } });
+} });
+const landed: string[] = [];
+const trackedLink = (href: string, top: string, more = "") =>
+  `<a href="${href}"${more} style="position:fixed;left:0;top:${top};width:100%;height:50%">${href}</a>`;
+// A page of two links with a tracking code each, the lower one for a new tab, and the query each page they lead to was asked with.
+const tracked = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(request) {
+  const url = new URL(request.url);
+  if (url.pathname === "/landed") landed.push(url.search);
+  const page = url.pathname === "/landed" ? "<title>Landed</title>"
+    : `<title>From</title>${trackedLink("/landed?gclid=quill&amp;keep=1", "0")}${trackedLink("/landed?keep=2&amp;fbclid=quill", "50%", ` target="_blank"`)}`;
+  return new Response(`<!doctype html>${page}`, { headers: { "content-type": "text/html" } });
 } });
 const launchArgs = ["--host-resolver-rules=MAP privmark.test 127.0.0.1,MAP tabmark.test 127.0.0.1,MAP extmark.test 127.0.0.1", "--hush-store", `http://127.0.0.1:${store.port}/store/`,
   `--hush-suggest=${fixtures.url("")}`];
@@ -45,6 +57,7 @@ afterAll(async () => {
   await mcp.close();
   fixtures.stop();
   store.stop(true);
+  tracked.stop(true);
   const quit = await hush.quit();
   expectQuit(quit);
   hush.dropProfile();
@@ -382,6 +395,30 @@ test("the page menu's Open Link in Private Window opens the link in a private wi
   s = await hush.waitFor("a second tab in the same private window", s => lastPrivate(s)?.tabs.general.open.length === 2);
   expect(privates(s)).toHaveLength(1);
   await closeWindow(lastPrivate(s).i);
+});
+
+test("an address opened in a private window, typed or from a link in the same tab or a new one, reaches its site without its tracking code, and a main window sends it whole", async () => {
+  const from = `http://127.0.0.1:${tracked.port}/`;
+  const win = await newPrivate();
+  let s = await load(win, `${from}landed?msclkid=quill&keep=0`, "Landed");
+  expect(s.windows[win].page.url).toBe(`${from}landed?keep=0`);
+  for (const [part, query] of [[0.75, "?keep=2"], [0.25, "?keep=1"]] as const) {
+    const { frame } = (await load(win, from, "From")).windows[win].page;
+    await hush.window(win).click(frame.x + frame.w / 2, frame.y + frame.h * part);
+    s = await hush.waitFor(`the page the link leads to with ${query}`, s => s.windows[win].page?.title === "Landed" && !s.windows[win].page.loading);
+    expect(s.windows[win].page.url).toBe(`${from}landed${query}`);
+  }
+  expect(landed).toEqual(["?keep=0", "?keep=2", "?keep=1"]);
+  await closeWindow(win);
+
+  const tabs = open(await hush.state()).length;
+  await hush.newTab(from);
+  const { frame } = (await hush.waitFor("the page of links in the main window", s => s.page?.title === "From" && !s.page.loading)).windows[0].page;
+  await hush.click(frame.x + frame.w / 2, frame.y + frame.h / 4);
+  await hush.waitFor("the page the link leads to in the main window", s => s.page?.title === "Landed" && !s.page.loading);
+  expect(landed.at(-1)).toBe("?gclid=quill&keep=1");
+  await hush.key("w", "cmd");
+  await hush.waitFor("the tab closed", s => open(s).length === tabs);
 });
 
 // Scripts can't read :visited, so the fixture paints each link blue and a visited one red, read from a capture.

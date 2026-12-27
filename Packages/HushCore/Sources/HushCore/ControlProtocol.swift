@@ -78,10 +78,10 @@ public enum ControlCodec {
 
     public static let tooDeep = ControlFailure("too_deep", "the page's answer nests more than \(maxDepth - 1) levels deep or holds itself, so return only the part you need")
 
-    // A value a page shares is written out at each place it shows and nothing after this caps the reply. The costliest answer this lets through took Hush about 0.2 s to read and write in a release build, on top of WebKit's own handover.
+    // A value a page shares is written out at each place it shows and nothing after this caps the reply, so count it at every one of them.
     public static let maxAnswer = 100_000
 
-    public static let tooLarge = ControlFailure("too_large", "the page's answer holds more than \(maxAnswer) values or \(maxAnswer * JSON.textPerValue / 1_000_000) million characters, with object keys counted several times, so return only the part you need")
+    public static let tooLarge = ControlFailure("too_large", "the page's answer holds more than \(maxAnswer) values or \(maxAnswer * JSON.textPerValue / 1_000_000) million characters, and a long object key counts for far more than a value does, so return less, or return it in parts over several steps")
 
     // The reply's own object goes around the answer, so the answer gets one level less than the line.
     public static func answer(_ value: Any?, other: (Any) -> JSON? = { _ in nil }) throws(ControlFailure) -> JSON {

@@ -278,7 +278,12 @@ export class WebKitSession implements Wire {
     const paused = this.paused;
     this.paused = undefined;
     if (paused) paused.claimed = true;
-    await (accept ? held.dialog.accept(text) : held.dialog.dismiss()).catch(() => {});
+    const seq = this.feed.seq;
+    await (accept ? held.dialog.accept(text) : held.dialog.dismiss()).catch(() => {
+      if (this.feed.since(seq, entry.agent).some(event => event.type === "dialog_closed" || event.type === "closed")) return;
+      entry.dialog = held;
+      this.pace();
+    });
     this.log({ event: "dialog", page: entry.id, kind: held.kind, accept });
     if (paused) return this.follow(paused, call);
     return { proof: await this.proof(), events: await this.drain(), ms: 0 };

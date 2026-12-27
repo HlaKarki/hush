@@ -171,24 +171,25 @@ function sameDocument(from: string, to: string): boolean {
 
 export class WkDialog {
   private answer?: "accepted" | "dismissed";
-  constructor(private readonly page: Page, private readonly kind: string, private readonly text: string,
+  constructor(readonly host: Page, private readonly kind: string, private readonly text: string,
               private readonly fill: string, private readonly onAnswer: (how: "accepted" | "dismissed") => void) {}
   type() { return this.kind; }
   message() { return this.text; }
   defaultValue() { return this.fill; }
   get answered() { return this.answer; }
-  async accept(text?: string) {
+  async accept(text?: string) { await this.reply("accepted", { accept: true, text: text ?? this.fill }); }
+  async dismiss() { await this.reply("dismissed", { accept: false }); }
+  private async reply(how: "accepted" | "dismissed", args: Record<string, unknown>) {
     // A stopped script's answer never goes out, so it must not count as one or the dialog tool's would be dropped.
-    if (this.answer || this.page.wire.stopped) return;
-    this.answer = "accepted";
-    this.onAnswer("accepted");
-    await this.page.call("dialog", { accept: true, text: text ?? this.fill });
-  }
-  async dismiss() {
-    if (this.answer || this.page.wire.stopped) return;
-    this.answer = "dismissed";
-    this.onAnswer("dismissed");
-    await this.page.call("dialog", { accept: false });
+    if (this.answer || this.host.wire.stopped) return;
+    this.answer = how;
+    this.onAnswer(how);
+    try {
+      await this.host.call("dialog", args);
+    } catch (error) {
+      this.answer = undefined;
+      throw error;
+    }
   }
 }
 

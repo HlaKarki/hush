@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { Hush, expectQuit, macprobe } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { cover, drawn, occlusionArgs, settled } from "../lib/frames";
@@ -1607,11 +1607,19 @@ describe("who connects", () => {
     const hush = await Hush.launch("callers", { cdp: false });
     try {
       const [harness] = (await hush.call("debug.state")).callers;
-      // What started the tests can be a program whose file is gone, so nothing here depends on who drives them.
-      expect(harness).toMatchObject({ client: 1, script: "file" });
-      // bun test runs many files as one process, so the first on its command line names it.
-      expect(harness.path).toMatch(/\/verify\/scenarios\/[^/]+\.test\.ts$/);
-      expect(harness.name).toStartWith(basename(harness.path));
+      // bun test runs many files as one process, so none of them names it.
+      expect(harness).toMatchObject({ client: 1, script: "inline", path: null, host: "bun", storable: false });
+
+      writeFileSync(join(hush.dir, "caller.ts"), `require("node:net").connect(${JSON.stringify(join(hush.dir, "control.sock"))});`);
+      const script = Bun.spawn([process.execPath, "./caller.ts"], { cwd: hush.dir });
+      try {
+        const { callers } = await hush.waitFor("the script's connection read", s => s.callers.length === 2);
+        expect(callers[1]).toMatchObject({ client: 2, script: "file", path: realpathSync(join(hush.dir, "caller.ts")), host: "bun" });
+        expect(callers[1].name).toStartWith("caller.ts");
+      } finally {
+        script.kill();
+      }
+      await hush.waitFor("the script's connection gone", s => s.callers.length === 1);
 
       const copy = join(hush.dir, "bun");
       copyFileSync(process.execPath, copy, constants.COPYFILE_FICLONE);
@@ -1628,7 +1636,7 @@ describe("who connects", () => {
         await agent.tool("spaces_list", {});
         const { callers } = await hush.call("debug.state");
         expect(callers).toHaveLength(2);
-        expect(callers[1]).toMatchObject({ client: 2, name: "driver", script: "agent", path: null, host: "bun", driver: "program", storable: true });
+        expect(callers[1]).toMatchObject({ client: 3, name: "driver", script: "agent", path: null, host: "bun", driver: "program", storable: true });
         expect(await agent.close()).toBe(0);
       } finally {
         agent.kill();
@@ -1639,7 +1647,7 @@ describe("who connects", () => {
       const impostor = await Mcp.start(join(hush.dir, "control.sock"), { PATH: `${hush.dir}:${process.env.PATH}` });
       try {
         await impostor.tool("spaces_list", {});
-        expect((await hush.call("debug.state")).callers[1]).toMatchObject({ client: 3, name: "bun", script: null, host: null, driver: "program" });
+        expect((await hush.call("debug.state")).callers[1]).toMatchObject({ client: 4, name: "bun", script: null, host: null, driver: "program" });
       } finally {
         impostor.kill();
       }
@@ -1655,7 +1663,7 @@ describe("who connects", () => {
         process.kill(hush.pid, "SIGCONT");
       }
       await hush.waitFor("the program that ended counted", s => s.unknownCallers === 1);
-      expect(hush.log()).toContain("control client 4 ended, changed or took too long before Hush could read which program it is");
+      expect(hush.log()).toContain("control client 5 ended, changed or took too long before Hush could read which program it is");
       expectQuit(await hush.quit());
     } finally {
       if (hush.alive()) await hush.quit();

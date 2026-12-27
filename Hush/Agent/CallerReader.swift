@@ -59,9 +59,9 @@ struct CallerReader {
     private func role(of pid: Int32, token: audit_token_t, stored: [Signer]) -> Hop.Role {
         let launch = Self.launch(of: pid)
         let identifier = SecTaskCreateWithAuditToken(nil, token).flatMap { SecTaskCopySigningIdentifier($0, nil) as String? }
-        if let signer = ScriptHost.signers.first(where: { $0.identifier == identifier && Self.passes($0, token) }), let host = ScriptHost(signer: signer) {
+        if let signer = ScriptHost.signers.first(where: { $0.identifier == identifier && Self.passes($0, token) }) {
             guard let launch else { return .host(.inline, signer: signer) }
-            return .host(host.script(arguments: launch.arguments, folder: Self.folder(of: pid) ?? "/", agent: agent, resolve: Self.realFile), signer: signer)
+            return .host(ScriptHost.script(arguments: launch.arguments, folder: Self.folder(of: pid) ?? "/", agent: agent, resolve: Self.realFile), signer: signer)
         }
         // macOS has no path for a program whose file is gone, like an app that updated itself, so the path it launched with stands in.
         let path = Self.path(of: pid) ?? launch?.path ?? ""

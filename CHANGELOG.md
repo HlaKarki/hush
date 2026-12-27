@@ -20,6 +20,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - Claude hears when it clicked a disabled button, where before the click looked like it worked.
 - The README's command for adding Hush to Claude Code in a terminal now stops a project folder from loading its own code into Hush's agent. If you added Hush with the old command, remove it and add it again with the new one.
 - Delete Browsing Data says it is done once the saved data is gone. Open tabs then empty their own copies in memory, and waiting for every one of them could take a long time on a busy Mac.
+- A desktop app's helper that an extension starts, such as a password manager's, no longer gets into files just because Hush may open them. macOS now checks the helper on its own.
 
 ## 2026-12-26
 

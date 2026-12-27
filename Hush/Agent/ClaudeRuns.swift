@@ -495,7 +495,7 @@ final class ClaudeRuns {
             let frame = fields.removeValue(forKey: "frame")?.number.flatMap { Int(exactly: $0) }
                 .flatMap { run.recording.frames.indices.contains($0) ? run.recording.frames[$0] : nil }
             let source = frame.map { $0.shot.map { run.recordings.appending(path: $0) } }
-                ?? fields["shot"]?.string.map { folder.appending(path: $0) }
+                ?? fields["shot"]?.string.flatMap { Recording.shot($0, in: folder) }
             if let frame { fields["title"] = JSON(frame.title) }
             fields["shot"] = nil
             if let source {

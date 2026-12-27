@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import HushCore
 
@@ -12,6 +13,17 @@ private func frame(_ label: String, broke: String? = nil) -> RecordedFrame {
         #expect(recording.add(frame("One too many")) == nil)
         #expect(recording.frames.count == Recording.limit)
         #expect(recording.frames.last?.label == "Step \(Recording.limit - 1)")
+    }
+
+    @Test func aStepsShotIsAFileInsideItsOwnFolder() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "shots-\(UUID().uuidString)")
+        let folder = root.appending(path: "script", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for file in ["beside.jpg", "script/0.jpg"] { try Data("shot".utf8).write(to: root.appending(path: file)) }
+        try FileManager.default.createSymbolicLink(at: folder.appending(path: "link.jpg"), withDestinationURL: root.appending(path: "beside.jpg"))
+        #expect(Recording.shot("0.jpg", in: folder)?.path == folder.appending(path: "0.jpg").path)
+        for name in ["../beside.jpg", "/etc/hosts", "./0.jpg", "..", ".", "", "link.jpg"] { #expect(Recording.shot(name, in: folder) == nil, "\(name)") }
     }
 
     @Test func itOpensAtTheNewestBreakElseTheFirstFrame() {

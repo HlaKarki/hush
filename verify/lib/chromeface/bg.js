@@ -266,6 +266,24 @@ const commands = {
   commands: async () => (await chrome.commands.getAll()).map(command => command.name),
   requests: () => requests,
   tabsAt: async url => (await chrome.tabs.query({})).filter(tab => tab.url === url).map(tab => tab.id),
+  // A listener made where a port has a name would hold the port, so both are made outside it.
+  portsOpen: name => {
+    const left = () => { chrome.storage.local.set({ portLeft: true }); };
+    const open = answered => {
+      const port = chrome.runtime.connectNative(name);
+      port.onDisconnect.addListener(left);
+      port.onMessage.addListener(answered);
+      port.postMessage({ n: 1 });
+    };
+    return Promise.all(Array.from({ length: 6 }, () => new Promise(open))).then(answers => answers.length);
+  },
+  async fillMemory(rounds) {
+    for (let round = 0; round < rounds; round++) {
+      for (let i = 0; i < 40; i++) new Array(200_000).fill(0).map((_, n) => ({ n }));
+      await new Promise(next => setTimeout(next, 20));
+    }
+    return rounds;
+  },
   nativeSeen: () => ({ connect: typeof chrome.runtime.connectNative, send: typeof chrome.runtime.sendNativeMessage }),
   // The test instance's face lends the runtime's own send, so a check reaches Hush's gate past the face's hiding.
   reach: ([name, message]) => globalThis.__hushFaceReach(name, message).then(value => ({ value }), error => ({ error: String(error.message) })),

@@ -79,6 +79,13 @@ public enum ControlCodec {
     // A script may hand its page a value of any depth, and decoding this many levels takes about a third of a queue's stack.
     public static let maxDepth = 64
 
+    public static let tooDeep = ControlFailure("too_deep", "the page's answer nests more than \(maxDepth - 1) levels deep or holds itself, so return only the part you need")
+
+    // The reply's own object goes around the answer, so the answer gets one level less than the line.
+    public static func answer(_ value: Any?, other: (Any) -> JSON? = { _ in nil }) throws(ControlFailure) -> JSON {
+        do { return try JSON(any: value, within: maxDepth - 1, other: other) } catch { throw tooDeep }
+    }
+
     // A bad line still gets an answer, so a client bug shows up as an error instead of a hang.
     public static func decode(_ line: Data) -> Decoded {
         guard JSONNesting.fits(line, within: maxDepth) else {
@@ -95,7 +102,7 @@ public enum ControlCodec {
 
     private static func rejected(_ line: Data, _ why: String) -> Decoded {
         let head = JSONNesting.topLevel(line).flatMap { try? JSONDecoder().decode(Head.self, from: $0) }
-        return .rejected(.failed(id: head?.id,ControlFailure("bad_request", why)))
+        return .rejected(.failed(id: head?.id, ControlFailure("bad_request", why)))
     }
 }
 

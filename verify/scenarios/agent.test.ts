@@ -1772,4 +1772,30 @@ describe("who connects", () => {
     }
     hush.dropProfile();
   });
+
+  test("a page's answer nested too deep or holding itself fails its step by name, and the next step still answers", async () => {
+    const hush = await Hush.launch("deep", { cdp: false });
+    const agent = await Mcp.start(join(hush.dir, "control.sock"));
+    try {
+      await agent.tool("task_start", { name: "deep", space: "general", allow: ["127.0.0.1"] });
+      const nested = (depth: number) => ({ task: "deep", code: `return await page.evaluate(() => {
+        let value = 1;
+        for (let level = 0; level < ${depth}; level++) value = { a: value };
+        return value;
+      })` });
+      const tooDeep = "code_failed: too_deep: the page's answer nests more than 63 levels deep or holds itself";
+      expect((await agent.tool("execute", nested(200))).text).toStartWith(tooDeep);
+      const loop = await agent.tool("execute", { task: "deep", code: "return await page.evaluate(() => { const a = {}; a.self = a; return a; })" });
+      expect(loop.text).toStartWith(tooDeep);
+      const next = await agent.tool("execute", nested(3));
+      expect(next.isError).toBe(false);
+      expect(next.text).toStartWith(`value: {"a":{"a":{"a":1}}}\n`);
+      expect(await agent.close()).toBe(0);
+      expectQuit(await hush.quit());
+    } finally {
+      agent.kill();
+      if (hush.alive()) await hush.quit();
+    }
+    hush.dropProfile();
+  });
 });

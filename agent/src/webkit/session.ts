@@ -18,7 +18,7 @@ import { failedLoads, type FailedLoad } from "../loads";
 import { shownURL } from "../urls";
 import { pageScripts } from "./injected";
 import { noRouting, watchInstead } from "./network";
-import { Feed, MissingError, never, Page, strict, WkDialog, type Locator, type Wire, type WkEvent } from "./page";
+import { Feed, MissingError, never, Page, settled, strict, WkDialog,type Locator, type Wire, type WkEvent } from "./page";
 
 type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; snapshot?: string; snapshotURL?: string; dialog?: Held; filledURL?: string };
 type Held = { dialog: WkDialog; kind: string; message: string };
@@ -1009,7 +1009,7 @@ class Context {
   setOffline(): never { throw noRouting("context.setOffline"); }
   async waitForEvent(name: string, options: { timeout?: number } = {}) {
     if (name !== "page") throw new MissingError(`context.waitForEvent("${name}") isn't available in Hush's WebKit engine`);
-    return this.session.nextPage(this.session.feed.seq, options.timeout ?? this.session.defaultTimeout);
+    return await settled(this.session, this.session.nextPage(this.session.feed.seq, options.timeout ?? this.session.defaultTimeout));
   }
   on(name: string): never {
     if (["request", "response", "requestfinished", "requestfailed"].includes(name)) {

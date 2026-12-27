@@ -728,7 +728,9 @@ function eventLines(events: TaskEvent[]): string[] {
       case "closed": return `  ${event.page} closed`;
       case "console": return `  ${event.page} console error: ${event.text}${repeats}`;
       case "pageerror": return `  ${event.page} uncaught: ${event.text}${repeats}`;
-      case "missed": return `  ${event.page} didn't report the click at ${event.x}, ${event.y}, where the control was disabled, so read the page before the next step${repeats}`;
+      case "missed": return event.through
+        ? `  ${event.page}'s control at ${event.x}, ${event.y} is disabled and lets clicks through, so the click went to what is behind it. Read the page before the next step${repeats}`
+        : `  ${event.page} didn't report the click at ${event.x}, ${event.y}, where the control was disabled, so read the page before the next step${repeats}`;
       case "holding": return `  ${event.page} still has the ${event.button} mouse button down, so let go with page.mouse.up()`;
       case "blocked": return `  blocked ${shownURL(event.url)}, which isn't on the allow list`;
       case "filled": return `  ${event.page} has a saved password for ${event.host} filled in, which stays hidden from you, so press the form's sign-in button rather than calling handoff`;

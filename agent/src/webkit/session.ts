@@ -979,9 +979,9 @@ export class WebKitSession implements Wire {
     this.control.call("task.log", { name: this.name, entry }).catch(() => {});
   }
 
-  missed(page: string, at: { x: number; y: number }) {
+  missed(page: string, at: { x: number; y: number }, through: boolean) {
     const entry = this.byAgent.get(page);
-    if (entry) this.push({ type: "missed", page: entry.id, x: Math.round(at.x), y: Math.round(at.y) });
+    if (entry) this.push({ type: "missed", page: entry.id, x: Math.round(at.x), y: Math.round(at.y), through });
   }
 }
 

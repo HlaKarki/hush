@@ -329,7 +329,6 @@ extension AppController {
         switch entry.caller?.script {
         case .agent: kind = "agent"
         case .file(let file): (kind, path) = ("file", file)
-        case .module(let name, _): (kind, path) = ("module", name)
         case .inline: kind = "inline"
         case nil: break
         }

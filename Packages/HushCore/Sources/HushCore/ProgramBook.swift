@@ -206,14 +206,12 @@ public struct ProgramBook: Codable, Equatable, Sendable {
 }
 
 extension Script: Codable {
-    private enum Keys: String, CodingKey { case agent, file, module, folder }
+    private enum Keys: String, CodingKey { case agent, file }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Keys.self)
         if try values.decodeIfPresent(Bool.self, forKey: .agent) == true {
             self = .agent
-        } else if let module = try values.decodeIfPresent(String.self, forKey: .module) {
-            self = .module(module, folder: try values.decode(String.self, forKey: .folder))
         } else {
             self = .file(try values.decode(String.self, forKey: .file))
         }
@@ -224,9 +222,6 @@ extension Script: Codable {
         switch self {
         case .agent: try values.encode(true, forKey: .agent)
         case .file(let path): try values.encode(path, forKey: .file)
-        case .module(let name, let folder):
-            try values.encode(name, forKey: .module)
-            try values.encode(folder, forKey: .folder)
         case .inline:
             throw EncodingError.invalidValue(self, .init(codingPath: encoder.codingPath, debugDescription: "code with no file is never stored"))
         }

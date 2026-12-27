@@ -134,7 +134,6 @@ import HushCore
             [host(.agent), claudeApp], [claudeApp], [host(sync), claudeApp], [host(other), claudeApp],
             [host(deploy)], [host(.agent), host(deploy)],
             [foo(1, "A Co")], [foo(2, "B Co")], [foo(3, nil)], [foo(4, nil)],
-            [host(.module("http.server", folder: "/srv")), claudeApp],
             [host(.file("/me/a.js")), claudeApp], [host(.file("/me/a.js"), .team(identifier: "node", team: "HX7739G8FX")), claudeApp],
         ] as [[Hop.Role]] { book.record(try #require(Caller(chain: chain.map { hop(1, $0) })), allowed: true) }
         let rows = book.rowNames(home: "/me")
@@ -142,7 +141,6 @@ import HushCore
             "Claude Code", "Claude Code, directly", "sync.js, run by Claude Code, in ~/work", "sync.js, run by Claude Code, in ~/old",
             "deploy.sh", "deploy.sh, through Hush's agent",
             "Foo, directly, made by A Co", "Foo, directly, made by B Co", "Foo, directly", "Foo, directly, 2",
-            "http.server, run by Claude Code",
             "a.js, run by Claude Code, in ~, with bun", "a.js, run by Claude Code, in ~, with node",
         ])
         #expect(Set(rows.values).count == book.programs.count)
@@ -165,7 +163,7 @@ import HushCore
         var book = ProgramBook()
         for chain in [
             [host(.agent), claudeApp], [.program(signer: .apple(identifier: "com.example.xcode"), name: "Xcode", maker: nil)],
-            [host(.module("http.server", folder: "/srv")), .program(signer: hash(7), name: "Foo", maker: nil)],
+            [host(sync), .program(signer: hash(7), name: "Foo", maker: nil)],
             [host(.agent), host(deploy, zsh)],
         ] as [[Hop.Role]] { book.record(try #require(Caller(chain: chain.map { hop(1, $0) })), allowed: true) }
         let url = try file(nil)

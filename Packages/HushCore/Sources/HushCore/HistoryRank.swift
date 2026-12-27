@@ -158,13 +158,10 @@ public enum HistoryRank {
                     var best = 0.0
                     if word.isPlain, plainURL {
                         if let at = firstStart(of: word, in: url, from: start) { best = at == start ? 10 : at < end ? 7 : 4 }
-                    } else {
+                    } else if !plainURL || word.fitsPlain {
                         best = starts(of: word.text, in: address).map { $0 == 0 ? 10.0 : $0 < hostEnd ? 7 : 4 }.max() ?? 0
                     }
-                    if best < 6 {
-                        let inTitle = word.isPlain && plainTitle ? firstStart(of: word, in: titleBytes, from: 0) != nil : !starts(of: word.text, in: title).isEmpty
-                        if inTitle { best = 6 }
-                    }
+                    if best < 6, quickly(word, startsIn: titleBytes, plain: plainTitle) ?? !starts(of: word.text, in: title).isEmpty { best = 6 }
                     if best == 0 { return nil }
                     sum += best
                 }
@@ -178,12 +175,15 @@ public enum HistoryRank {
         let text: String
         let bytes: [UInt8]
         let isPlain: Bool
+        // The search counts two spellings of a character as equal, so a word like "\u{37E}" can match a plain ";".
+        let fitsPlain: Bool
         let anywhere: Bool
 
         init(_ text: String) {
             self.text = text
             bytes = Array(text.utf8)
             isPlain = bytes.withUnsafeBufferPointer(HistoryRank.isPlain)
+            fitsPlain = text.decomposedStringWithCanonicalMapping.utf8.allSatisfy { $0 < 0x80 }
             anywhere = !isWordByte(bytes[0])
         }
     }
@@ -200,6 +200,8 @@ public enum HistoryRank {
         for byte in bytes { highest = max(highest, byte &- 0x20) }
         return highest <= 0x5E
     }
+
+    private static func isPlain(_ byte: UInt8) -> Bool { byte &- 0x20 <= 0x5E }
 
     private static func lower(_ byte: UInt8) -> UInt8 { byte &- 0x41 < 26 ? byte | 0x20 : byte }
 
@@ -225,6 +227,41 @@ public enum HistoryRank {
                 return at
             }
             return nil
+        }
+    }
+
+    // Nil when only the character search can tell.
+    private static func quickly(_ word: Word, startsIn title: UnsafeBufferPointer<UInt8>, plain: Bool) -> Bool? {
+        guard word.isPlain else { return plain && !word.fitsPlain ? false : nil }
+        return plain ? firstStart(of: word, in: title, from: 0) != nil : plainStart(of: word, inMixed: title)
+    }
+
+    // A mark can join the plain character before it, so a match counts here only when its neighbors are plain too.
+    private static func plainStart(of word: Word, inMixed field: UnsafeBufferPointer<UInt8>) -> Bool? {
+        word.bytes.withUnsafeBufferPointer { bytes in
+            guard field.count >= bytes.count else { return foldsToPlain(field) ? nil : false }
+            let first = bytes[0], fold: UInt8 = first &- 0x61 < 26 ? 0x20 : 0
+            var unsure = false
+            search: for at in 0...(field.count - bytes.count) where field[at] | fold == first {
+                for i in 1..<bytes.count where lower(field[at + i]) != bytes[i] { continue search }
+                let end = at + bytes.count
+                guard at == 0 || isPlain(field[at - 1]) && !joinsNext(field[..<(at - 1)]), end == field.count || isPlain(field[end]) else { unsure = true; continue }
+                if word.anywhere || at == 0 || !isWordByte(field[at - 1]) { return true }
+            }
+            return unsure || foldsToPlain(field) ? nil : false
+        }
+    }
+
+    // Signs like U+0600 make one character with what follows. They all start with these bytes, so a dash or a CJK letter passes.
+    private static func joinsNext(_ text: Slice<UnsafeBufferPointer<UInt8>>) -> Bool {
+        guard let start = text.last(where: { $0 & 0xC0 != 0x80 }) else { return false }
+        return 0xD8...0xDF ~= start || start == 0xE0 || start >= 0xF0
+    }
+
+    // U+0130, U+037E, U+1FEF and U+212A lowercase or decompose to a plain character, so their first two bytes send a title to the search.
+    private static func foldsToPlain(_ field: UnsafeBufferPointer<UInt8>) -> Bool {
+        zip(field, field.dropFirst()).contains { pair in
+            switch pair { case (0xC4, 0xB0), (0xCD, 0xBE), (0xE1, 0xBF), (0xE2, 0x84): true; default: false }
         }
     }
 

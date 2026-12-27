@@ -1486,7 +1486,7 @@ test("a stopped script leaves the pointer, the held button and the current page 
     expect(one.text).toContain(down());
     expect(one.text).not.toContain(down("right"));
     const other = await execute(`await use("p2").mouse.down()`);
-    expect(other.text).toContain("\npage p2: ");
+    expect(other.text).toStartWith("page p2: ");
     expect(other.text).toContain(down() + down("left", "p2"));
     const lifted = await execute(`await ${lift()}; return await use("p1").evaluate(() => trail.splice(0).at(-1))`);
     expect(lifted.text).toStartWith("value: mouseup 0 70 70\npage p1: ");

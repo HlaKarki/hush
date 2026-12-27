@@ -188,6 +188,7 @@ const loose: Definition[] = [
             "everything. Hush stops a page navigating anywhere else and reports a blocked event. Frames inside a page " +
             "aren't checked.",
         },
+        url: { type: "string", description: "An http or https address the task's current page loads before the snapshot, as page.goto does in execute." },
         take: { type: "boolean", description: "Take the task over from another agent session that still runs and holds it. A task whose session ended needs no take." },
       },
       required: ["name", "space", "allow"],
@@ -332,6 +333,7 @@ export class Tools {
   private lending = new Map<string, Promise<WebKitSession>>();
   private idle = new Map<string, { timer?: Timer; calls: number }>();
   private suspending = new Map<string, Promise<void>>();
+  private readonly unopened = new WeakSet<ToolResult>();
   // One set for every task, so a password seen in one task stays hidden in all of them.
   private readonly secrets = new Secrets();
   // An Ask Claude job's steps go to Hush, which saves them as the chat's script. A replay records nothing.
@@ -382,7 +384,11 @@ export class Tools {
     const session = this.sessions.get(task);
     const refs = session?.takeRefs() ?? {};
     const head = result.content[0]?.type === "text" ? result.content[0].text : "";
-    if (result.isError || /^(rejected|cancelled):/.test(head)) return;
+    // A task whose url didn't load still started, so a replay starts it without that address.
+    if (this.unopened.has(result)) {
+      const { url: _, ...args } = step.args;
+      step = { ...step, args };
+    } else if (result.isError || /^(rejected|cancelled):/.test(head)) return;
     const to = step.tool !== "task_end" && session && !session.gone ? session.where() : null;
     const frame = step.tool !== "task_end" ? await this.frame(task) : null;
     // Recording must never fail the tool call, so a step Hush won't take is dropped.
@@ -445,7 +451,7 @@ export class Tools {
           return text(`removed ${removed} item${removed === 1 ? "" : "s"}, and Cmd+Shift+T brings a removed tab back`);
         }
         case "task_start":
-          return await this.start(args);
+          return await this.start(args, call);
         case "task_list":
           return await this.list();
         case "task_end":
@@ -575,7 +581,7 @@ export class Tools {
     await this.link.close();
   }
 
-  private async start(args: Record<string, any>): Promise<ToolResult> {
+  private async start(args: Record<string, any>, call?: Call): Promise<ToolResult> {
     const name = want(args, "name");
     const allow = args.allow;
     const old = this.sessions.get(name);
@@ -601,12 +607,27 @@ export class Tools {
       `needs lives there. Start the job in ${space} if it needs that account, rather than asking the user to sign in`);
     notes.push(...(reply.used ?? []).map(used => usedNote(used, Date.now() / 1000)));
     const { task, space } = session.started;
-    const pages = session.pages().map(p => `  ${p.id} ${shownURL(p.url)}${p.current ? " (current)" : ""}`);
     const held = paused === "handoff" ? ["paused: the task waits on the user's handoff, so call handoff with the same message to wait for the answer"]
       : paused === "approval" ? ["paused: the task waits on the user's OK, so take a snapshot and call approve with the same summary and the control's ref to wait for the answer"]
       : paused ? [`paused: the user holds this task in Hush, so ${whileHeld}`] : [];
-    return text([`task ${task} in ${space}, ${resumed ? "resumed" : "started"}`, ...notes, ...held, "pages:", ...pages,
-      ...proofLines(await session.proof())].join("\n"));
+    const started = () => [`task ${task} in ${space}, ${resumed ? "resumed" : "started"}`, ...notes, ...held, "pages:",
+      ...session.pages().map(p => `  ${p.id} ${shownURL(p.url)}${p.current ? " (current)" : ""}`)];
+    const { url } = args;
+    if (url !== undefined && !paused) {
+      try {
+        return executed(await session.open(url, call).finally(() => session.ended(call)), started());
+      } catch (error) {
+        if (error instanceof Cancelled) throw error;
+        const failed = failure(error, started());
+        this.unopened.add(failed);
+        return failed;
+      }
+    }
+    // The load would wait for the user, and the reply has to say what the task waits on first.
+    if (url !== undefined) held.push(`note: ${shownURL(url)} wasn't loaded, so load it with page.goto once the task runs again`);
+    const result = text([...started(), ...proofLines(await session.proof())].join("\n"));
+    if (url !== undefined) this.unopened.add(result);
+    return result;
   }
 
   private async list(): Promise<ToolResult> {
@@ -684,18 +705,18 @@ function text(body: string, isError = false): ToolResult {
   return { content: [{ type: "text", text: body }], ...(isError ? { isError } : {}) };
 }
 
-function failure(error: unknown): ToolResult {
+function failure(error: unknown, started: string[] = []): ToolResult {
   if (error instanceof ToolError) {
-    return text([`${error.code}: ${error.message}`, ...(error.proof ? proofLines(error.proof) : []), ...eventLines(error.events)].join("\n"), true);
+    return text([`${error.code}: ${error.message}`, ...started, ...(error.proof ? proofLines(error.proof) : []), ...eventLines(error.events)].join("\n"), true);
   }
-  if (error instanceof ControlError) return text(`${error.code}: ${error.reason}`, true);
-  return text(`error: ${error instanceof Error ? error.message : String(error)}`, true);
+  const head = error instanceof ControlError ? `${error.code}: ${error.reason}` : `error: ${error instanceof Error ? error.message : String(error)}`;
+  return text([head, ...started].join("\n"), true);
 }
 
-function executed(result: Executed): ToolResult {
+function executed(result: Executed, started: string[] = []): ToolResult {
   const lines = result.paused ? ["paused: a dialog is open, so answer it with the dialog tool, which returns this code's result"]
     : result.value === undefined ? [] : [`value: ${result.value}`];
-  return text([...lines, ...proofLines(result.proof), ...eventLines(result.events)].join("\n"));
+  return text([...lines, ...started, ...proofLines(result.proof), ...eventLines(result.events)].join("\n"));
 }
 
 function proofLines(proof: Proof): string[] {

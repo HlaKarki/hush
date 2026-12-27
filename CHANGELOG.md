@@ -7,6 +7,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 ### Added
 
 - A private window takes known tracking codes, like `gclid` and `fbclid`, off every address it opens, typed and pasted ones too. The rest of the address stays as it was.
+- Claude can open a task's first page in the same step that starts the task, so it gets to work a step sooner.
 
 ### Changed
 

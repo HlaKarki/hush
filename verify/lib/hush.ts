@@ -370,9 +370,10 @@ export class Hush {
   }
 
   // Mouse wheel notches 30 ms apart at a point as in click, in lines signed like AppKit's deltas, so dx below 0 scrolls
-  // toward what's to the right.
-  wheel(x: number, y: number, dx: number, opts: { dy?: number; count?: number } = {}) {
-    return this.call("debug.wheel", { x, y, dx, dy: opts.dy ?? 0, count: opts.count ?? 1 });
+  // toward what's to the right. pixels sends points instead of lines, as a trackpad does, and press clicks a point in the
+  // same main thread turn before the first notch.
+  wheel(x: number, y: number, dx: number, opts: { dy?: number; count?: number; pixels?: boolean; press?: [number, number] } = {}) {
+    return this.call("debug.wheel", { x, y, dx, dy: opts.dy ?? 0, count: opts.count ?? 1, pixels: opts.pixels, press: opts.press });
   }
 
   type(text: string) {

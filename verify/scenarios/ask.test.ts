@@ -106,6 +106,27 @@ async function remove(name: string) {
   return hush.waitFor("the chat gone", s => !run(s, name));
 }
 
+// The tests share one instance, so a body that fails midway drops its chats and closes the panel before the next one starts.
+const tidy = (body: () => Promise<void>) => async () => {
+  try {
+    await body();
+  } catch (error) {
+    try {
+      for (const { name, state } of (await hush.state()).runs) {
+        if (state === "running") {
+          await hush.chatMenu(name, "Stop");
+          await hush.waitFor("the chat stopped", s => run(s, name)?.state === "stopped" && s.lends.length === 0);
+        }
+        await remove(name);
+      }
+      if ((await hush.state()).answerCard.open) await closePanel();
+    } catch (left) {
+      console.error(`the cleanup failed too: ${left}`.slice(0, 300));
+    }
+    throw error;
+  }
+};
+
 test("Cmd+E opens a panel beside the page whose field asks Claude about the shown tab with only the hush tools and none of Hush's own environment, the answer shows in the run's row and the panel, a follow-up resumes it on the model picked in the panel and shows as Claude writes it, the panel follows the shown tab's chat, and Copy Answer and Remove work", async () => {
   const job = "say The page says hello";
   let s = await ask(job);
@@ -730,7 +751,7 @@ test("a click on the Ask row starts a job whose task folds into its row, its han
   await closePanel();
 });
 
-test("the card's Stop ends a running job and leaves the card open for a follow-up, whose long answer the card follows only while the user reads its end, and a run that exits without an answer fails with the last line it printed", async () => {
+test("the card's Stop ends a running job and leaves the card open for a follow-up, whose long answer the card follows only while the user reads its end, and a run that exits without an answer fails with the last line it printed", tidy(async () => {
   let s = await ask("task t3");
   await askRow();
   s = await hush.waitFor("t3 started", s => run(s, "ask:3")?.tasks[0] === "t3");
@@ -751,7 +772,11 @@ test("the card's Stop ends a running job and leaves the card open for a follow-u
   // The text fades at an edge with more text past it, as much as the text runs past it up to the strip's 12 pt.
   const fades = (s: any) => ({ top: scroll(s).top < 1 ? 0 : Math.min(1, Math.round(scroll(s).top / 12 * 100) / 100), bottom: 1 });
   const lines = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}`);
-  const long = `say ${[lines.slice(0, 30), lines.slice(30, 35), lines.slice(35)].map(part => part.join("\\n")).join("\u23F8\\n")}`;
+  const long = `say ${[[0, 30], [30, 33], [33, 35], [35, 38], [38, 40]].map(([from, to]) => lines.slice(from, to).join("\\n")).join("\u23F8\\n")}`;
+  const more = async (count: number) => {
+    writeFileSync(join(hush.dir, "ask/3/go"), "");
+    return hush.waitFor(`${count} lines in`, s => s.answerCard.turns[1]?.draft === lines.slice(0, count).join("\n"));
+  };
   // The field takes focus back once the card can send again.
   await hush.waitFor("the field", s => s.answerCard.inField);
   await hush.type(long);
@@ -765,6 +790,21 @@ test("the card's Stop ends a running job and leaves the card open for a follow-u
   expect(s.answerCard.jump).toBeNull();
   expect(run(s, "ask:3").detail).toBe("Line 1");
   const [x, y] = center(scroll(s).frame);
+  // A scroll up too short to count as away from the end still ends the following, and a scroll back down starts it again.
+  const nudged = scroll(s).top;
+  await hush.wheel(x, y, 0, { dy: 2, pixels: true });
+  s = await hush.waitFor("a short scroll up", s => scroll(s).top < nudged);
+  expect(scroll(s).atEnd).toBe(true);
+  const short = scroll(s).top;
+  s = await more(33);
+  expect(scroll(s)).toMatchObject({ top: short, atEnd: false });
+  expect(s.answerCard.jump).not.toBeNull();
+  await hush.wheel(x, y, 0, { dy: -30 });
+  s = await hush.waitFor("scrolled back down", s => scroll(s).atEnd && s.answerCard.jump === null);
+  const back = scroll(s).top;
+  s = await more(35);
+  expect(scroll(s).atEnd).toBe(true);
+  expect(scroll(s).top).toBeGreaterThan(back);
   await hush.call("debug.motion", { clear: true });
   await hush.wheel(x, y, 0, { dy: 3, count: 3 });
   // Away from the end, a button offers the way back down, and it grows in since the user didn't press anything for it.
@@ -774,17 +814,23 @@ test("the card's Stop ends a running job and leaves the card open for a follow-u
   expect(jumpMotion(s)).toEqual([["answerCard.jump", "enter", 0.15]]);
   expect(s.answerCard.fade).toEqual(fades(s));
   const reading = scroll(s).top;
-  writeFileSync(join(hush.dir, "ask/3/go"), "");
-  s = await hush.waitFor("35 lines in", s => s.answerCard.turns[1]?.draft === lines.slice(0, 35).join("\n"));
+  s = await more(38);
   expect(scroll(s)).toMatchObject({ top: reading, atEnd: false });
   expect(s.answerCard.fade).toEqual(fades(s));
   expect(s.answerCard.jump).not.toBeNull();
   await hush.capture("ask-card-reading");
+  // A wheel up on the way to the end wins over the trip, so once the trip is over the card sits where the wheel left it.
+  const over = (s: any) => s.motion.some((m: any) => m.view === "answerCard.scroll" && m.kind !== "scroll");
+  await hush.wheel(x, y, 0, { dy: 3, press: center(s.answerCard.jump) });
+  s = await hush.waitFor("the trip to the end over", over);
+  expect(scroll(s).atEnd).toBe(false);
+  expect(scroll(s).top).toBeLessThan(reading);
+  expect(s.answerCard.jump).not.toBeNull();
+  await hush.call("debug.motion", { clear: true });
   await hush.click(...center(s.answerCard.jump));
-  // The end counts from 4 pt short of it, so the wait also needs the bottom strip gone, which needs the scroll within a point of the end.
-  s = await hush.waitFor("back at the end", s => scroll(s).atEnd && s.answerCard.jump === null && s.answerCard.fade.bottom === 0);
+  s = await hush.waitFor("back at the end", s => over(s) && scroll(s).atEnd && s.answerCard.jump === null);
   expect(s.answerCard.fade).toEqual({ top: 1, bottom: 0 });
-  expect(jumpMotion(s)).toEqual([["answerCard.jump", "enter", 0.15], ["answerCard.jump", "exit", 0.1], ["answerCard.scroll", "scroll", 0.3]]);
+  expect(jumpMotion(s)).toEqual([["answerCard.jump", "exit", 0.1], ["answerCard.scroll", "scroll", 0.3], ["answerCard.scroll", "land", null]]);
   const end = scroll(s).top;
   writeFileSync(join(hush.dir, "ask/3/go"), "");
   s = await hush.waitFor("the long answer", s => s.answerCard.turns[1]?.state === "done" && s.lends.length === 0 && s.answerCard.inField);
@@ -1036,7 +1082,7 @@ test("the card's Stop ends a running job and leaves the card open for a follow-u
   // The hidden search field let go of the keys, so the composer has them.
   expect(s.answerCard.inField).toBe(true);
   await closePanel();
-});
+}));
 
 test("a chat acts in the tab the user asked from behind a glow and a pill, the user's own click, key, paste and reload there change nothing until Take over, their click on the outlined control is the OK, the chat's next step waits for Hand back, a follow-up acts again until the pill's Stop, and a stop while an OK waits leaves no outline", async () => {
   await hush.newTab(fixtures.url("/todo"));

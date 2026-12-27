@@ -332,8 +332,10 @@ struct FakeInput {
 
     // A mouse wheel's notches come as line scrolls with no phase, which is how the sidebar tells them from a trackpad.
     // Each notch hit-tests again, since a Space switch mid-spin swaps the row under the pointer as it does for a mouse.
-    func wheel(at point: NSPoint, dx: Double, dy: Double, count: Int) async throws -> JSON {
+    // A press clicks first in the same main thread turn, so no frame or timer of what it started runs before the first notch.
+    func wheel(at point: NSPoint, dx: Double, dy: Double, count: Int, pixels: Bool = false, press: NSPoint? = nil) async throws -> JSON {
         var hits: [String] = []
+        if let press { _ = try await click(at: press) }
         for index in 0..<max(1, count) {
             if index > 0 { try await Task.sleep(for: .milliseconds(30)) }
             guard let content = window?.contentView else {
@@ -344,7 +346,7 @@ struct FakeInput {
                 throw ControlFailure("wheel_failed", "nothing at \(point) takes a scroll")
             }
             hits.append(String(describing: type(of: hit)))
-            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2,
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: pixels ? .pixel : .line, wheelCount: 2,
                                    wheel1: Int32(dy.rounded()),
                                    wheel2: Int32(dx.rounded()), wheel3: 0) else {
                 throw ControlFailure("wheel_failed", "CGEvent refused a scroll event")

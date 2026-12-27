@@ -442,34 +442,51 @@ enum Motion {
     }
 
     // A scroll moves content that stays on screen, so it eases in and out instead of using the entrance curve.
+    // The returned call stops the scroll where it is, and done never runs after it.
     static func scroll(_ clip: NSClipView, to point: NSPoint, name: String, duration: CFTimeInterval,
-                       done: @escaping @MainActor () -> Void) {
+                       done: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
         let reduced = reduced
         record(Entry(view: name, kind: "scroll", duration: reduced ? nil : duration, scale: nil, reduced: reduced))
         guard !reduced else {
             clip.setBoundsOrigin(point)
             (clip.superview as? NSScrollView)?.reflectScrolledClipView(clip)
-            return done()
+            done()
+            return {}
         }
-        var landed = false
+        var over = false
+        func finish(_ kind: String) {
+            over = true
+            record(Entry(view: name, kind: kind, duration: nil, scale: nil, reduced: false))
+        }
+        func jump(to point: NSPoint) {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                clip.animator().setBoundsOrigin(point)
+            }
+        }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             context.timingFunction = CAMediaTimingFunction(controlPoints: 0.645, 0.045, 0.355, 1)
             clip.animator().setBoundsOrigin(point)
         } completionHandler: {
             MainActor.assumeIsolated {
-                landed = true
+                guard !over else { return }
+                finish("land")
                 (clip.superview as? NSScrollView)?.reflectScrolledClipView(clip)
                 done()
             }
         }
         // AppKit scrolls on the screen's frames and none come with the display asleep, so an instant scroll takes over once the time is up.
         DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.1) {
-            guard !landed else { return }
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0
-                clip.animator().setBoundsOrigin(point)
+            MainActor.assumeIsolated {
+                guard !over else { return }
+                jump(to: point)
             }
+        }
+        return {
+            guard !over else { return }
+            finish("stop")
+            jump(to: clip.bounds.origin)
         }
     }
 

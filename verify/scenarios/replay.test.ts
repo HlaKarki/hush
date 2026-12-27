@@ -481,3 +481,31 @@ test("a saved script outlives its chats in the Cmd+T bar, where Return replays i
   s = await hush.waitFor("the bar closed", s => !s.commandBar?.shown);
   await expect(hush.chatMenu("ask:6", "Run as Script")).rejects.toMatchObject({ code: "no_item" });
 });
+
+test("a step that names a picture outside its script's folder is saved without one", async () => {
+  await hush.newTab(fixtures.url("/second"));
+  await hush.waitFor("the second tab", s => s.page?.title === "Second" && !s.answerCard.open);
+  await hush.key("e", "cmd");
+  await hush.waitFor("the empty panel", s => s.answerCard.open && s.answerCard.inField);
+  const turn = async (n: number, send: () => Promise<unknown>) => {
+    await hush.type("say Kept⏸ going");
+    await hush.key("return");
+    await hush.waitFor(`turn ${n} running`, s => run(s, "ask:7")?.state === "running" && run(s, "ask:7").session != null);
+    await send();
+    writeFileSync(join(hush.dir, "ask/7/go"), "");
+    return run(await hush.waitFor(`turn ${n} done`, s => run(s, "ask:7")?.turns === n && run(s, "ask:7").state === "done"), "ask:7").script;
+  };
+  const shot = readFileSync(await hush.capture("step-shot")).toString("base64");
+  const step = { tool: "execute", args: { task: "lent-1" }, to: fixtures.url("/second") };
+  const id = await turn(1, () => hush.call("run.step", { run: "ask:7", step, shot }));
+  expect(readdirSync(join(hush.dir, "scripts", id))).toEqual(["0.jpg"]);
+
+  writeFileSync(join(hush.dir, "beside.jpg"), "not a step's picture");
+  // Past its 200 frames a recording takes no more, and only a step with no frame falls back to the name it carries.
+  await turn(2, async () => {
+    for (let i = 1; i < 200; i++) await hush.call("run.step", { run: "ask:7", step });
+    for (const name of ["0.jpg", "../../beside.jpg"]) await hush.call("run.step", { run: "ask:7", step: { ...step, shot: name } });
+  });
+  expect({ late: saved(id).steps.slice(200).map((s: any) => s.shot ?? null), files: readdirSync(join(hush.dir, "scripts", id)).sort() })
+    .toEqual({ late: ["200.jpg", null], files: ["0.jpg", "200.jpg"] });
+});

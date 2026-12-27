@@ -49,5 +49,13 @@ public struct Recording: Equatable, Sendable {
         change(&frames[index])
     }
 
+    // A step comes over the socket with any name in shot, so a name that leaves the folder gives no file.
+    public static func shot(_ name: String, in folder: URL) -> URL? {
+        guard !name.contains("/") else { return nil }
+        let file = folder.appending(path: name)
+        let inside = file.resolvingSymlinksInPath().deletingLastPathComponent().path == folder.resolvingSymlinksInPath().path
+        return inside ? file : nil
+    }
+
     public var opening: Int { frames.lastIndex { $0.broke != nil } ?? 0 }
 }

@@ -2,6 +2,12 @@
 
 Notable changes to Hush, newest first. Hush has no version numbers yet, so each entry carries the date it reached `main`.
 
+## 2026-12-28
+
+### Fixed
+
+- Claude can read and click a page that has an element named `__hush`. It could do neither before.
+
 ## 2026-12-27
 
 ### Added

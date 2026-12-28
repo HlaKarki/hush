@@ -8,6 +8,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 
 - Claude can read and click a page that has an element named `__hush`. It could do neither before.
 - The copy button and time under an older Ask Claude answer now follow a scroll too, so they show under the turn the pointer is on without a move of the mouse. Text you selected stays selected when you press Copy under an answer.
+- When Claude acts on something it saw in a page, it acts on that very thing or looks again first. After a long pause, a reload or a frame that came and went, it could act on something else.
 
 ## 2026-12-27
 

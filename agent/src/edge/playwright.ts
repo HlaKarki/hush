@@ -21,6 +21,7 @@ export function pageSource(bundle = installedBundle()): string {
     return names[0]!;
   }, source => {
     if (typeof source !== "string" || !source.includes("InjectedScript: () => InjectedScript")) throw new Error("its source has no InjectedScript");
+    if (!source.includes("const result = (_b = (_a = this._lastAriaSnapshotForQuery) == null ? void 0 : _a.elements) == null ? void 0 : _b.get(selector);")) throw new Error("its source looks a ref up another way");
   }).value;
 }
 

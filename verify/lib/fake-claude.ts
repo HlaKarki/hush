@@ -168,7 +168,7 @@ type Call = (name: string, input: object) => Promise<string>;
 
 function refOf(text: string, control: string) {
   // A snapshot can mark a control [active] or [checked] before its ref.
-  const found = new RegExp(`${control}(?: \\[[a-z]+\\])* \\[ref=((?:f\\d+)?e\\d+)\\]`).exec(text);
+  const found = new RegExp(`${control}(?: \\[[a-z]+\\])* \\[ref=(\\w+)\\]`).exec(text);
   if (!found) throw new Error(`no ${control} in ${text}`);
   return found[1]!;
 }

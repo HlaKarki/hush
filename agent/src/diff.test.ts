@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { compareSnapshots } from "./diff";
-import { clipChange } from "./session";
+import { clip, clipChange } from "./session";
 
 const textOf = (change: ReturnType<typeof clipChange>) => change.kind === "none" ? "" : change.text;
 
@@ -218,13 +218,39 @@ test("a snapshot past the cap keeps the main landmark before the rest, and says 
   - navigation [ref=e2]:
     - link "Menu 0" [ref=e10]`);
   expect(text.split("switch \"Crawler Hints\"")).toHaveLength(2);
-  expect(text).toEndWith(`\n[400 of ${dashboard.length} characters shown, so read a part with locator.ariaSnapshot() in execute]`);
-  expect(text.lastIndexOf("\n")).toBe(400);
+  const shown = text.lastIndexOf("\n");
+  expect(text.slice(shown)).toBe(`\n[${shown} of ${dashboard.length} characters shown, so read a part with locator.ariaSnapshot() in execute]`);
+  expect(shown).toBeWithin(350, 401);
 });
 
-test("a snapshot past the cap with no main landmark, and a diff, cut where they reach the cap", () => {
+test("a snapshot past the cap with no main landmark, and a diff, keep the lines that fit whole", () => {
   for (const change of [{ kind: "full", text: menus }, { kind: "diff", text: dashboard }] as const) {
-    expect(textOf(clipChange(change, 400))).toStartWith(`${change.text.slice(0, 400)}\n[`);
+    const whole = change.text.slice(0, change.text.lastIndexOf("\n", 400));
+    expect(textOf(clipChange(change, 400))).toStartWith(`${whole}\n[`);
   }
   expect(clipChange({ kind: "full", text: dashboard }, dashboard.length)).toEqual({ kind: "full", text: dashboard });
+});
+
+const buttons = Array.from({ length: 12 }, (_, n) => `- button "Row" [ref=k7q2e${n + 1}]`).join("\n");
+const paragraph = `- main [ref=k7q2e1]:\n  - paragraph [ref=k7q2e2]: ${"word ".repeat(30)}[ref=k7q2e34]`;
+
+test("a cut keeps a word that only looks like a ref unless it splits the word", () => {
+  const text = `${"word ".repeat(20)}image12 and more`, end = text.indexOf(" and");
+  expect(clip(text, end)).toBe(`${text.slice(0, end)}[9 more characters cut]`);
+  expect(clip(`${"word ".repeat(20)}spaceship`, 105)).toBe(`${"word ".repeat(20)}space[4 more characters cut]`);
+});
+
+test.each([
+  ["a snapshot", buttons],
+  ["a snapshot with a long line", paragraph],
+  ["a snapshot the code returned in an object", JSON.stringify({ buttons })],
+  ["a list of refs the code returned", JSON.stringify(buttons.match(/k7q2e\d+/g))],
+  ["refs on lines of a text in an object", JSON.stringify({ refs: buttons.match(/k7q2e\d+/g)!.join("\n") })],
+  ["refs between tabs of a text in an object", JSON.stringify({ refs: buttons.match(/k7q2e\d+/g)!.join("\t") })],
+  ["an error's text", "waiting for aria-ref=k7q2e12 ".repeat(8)],
+])("a cut of %s never ends in a part of a ref", (_, text) => {
+  const splits = (shown: string) => [...text.matchAll(/k7q2e\d+/g)].some(({ 0: ref, index }) => index < shown.length && shown.length < index + ref.length);
+  const caps = Array.from({ length: text.length - 60 }, (_, n) => n + 60);
+  const cuts = caps.flatMap(cap => [clip(text, cap), textOf(clipChange({ kind: "full", text }, cap))]);
+  expect(cuts.map(cut => cut.replace(/\n?\[\d+ (more|of) [^\]]*\]$/, "")).filter(splits)).toEqual([]);
 });

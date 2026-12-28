@@ -4,7 +4,9 @@ import { clearTimeout, copyShot, readShot, readUploads, setTimeout, sleep, uuid 
 import { Buffer } from "../buffer";
 import { ToolError } from "../session";
 import { URL } from "../url";
+import { givenRefs } from "./injected";
 import { Network, networkEvents, noRouting, urlMatches, type UrlMatch } from "./network";
+import { markOf, nextMark } from "./refs";
 
 class TimeoutError extends Error { name = "TimeoutError"; }
 
@@ -288,7 +290,10 @@ export class Page {
   address: string;
   private readonly listeners = new Map<string, Map<(value: any) => void, (value: any) => void>>();
   private frameInfos = new Map<string, FrameInfo>();
-  private frameSeq = 0;
+  // Every session on a tab shares Hush's one map of frame names, so a frame gets a name that no other session gives.
+  private readonly inputFrames = uuid();
+  // The documents that gave refs, by the mark in front of each ref. `frame` is set until the page loads again, and an action needs it.
+  private readonly documents = new Map<string, { frame?: string | null; iframe: string | null }>();
   private readonly views = new WeakMap<Wire, Page>();
   private toldFlat = false;
   private readonly bare: Page = this;
@@ -318,7 +323,10 @@ export class Page {
     if (event.type === "nav" && event.main !== false && (event.phase === "commit" || event.phase === "finish") && event.url) {
       this.address = event.url;
       // Hush forgets a document's frames at its commit, so their names start over too.
-      if (event.phase === "commit") this.frameInfos.clear();
+      if (event.phase === "commit") {
+        this.frameInfos.clear();
+        for (const document of this.documents.values()) document.frame = undefined;
+      }
       this.emit(event.phase === "commit" ? "domcontentloaded" : "load", this.proxy);
     } else if ((event.type === "url" || (event.type === "nav" && event.stayed)) && event.url) {
       this.address = event.url;
@@ -765,52 +773,114 @@ export class Page {
 
   // The ai snapshot with each iframe's own snapshot under its line, the way Playwright stitches frames.
   async ariaSnapshot(options: { mode?: "ai"; track?: string } = {}): Promise<string> {
-    return (await this.snapshotFrame(null, options.track ?? "hush")).join("\n");
+    return (await this.snapshotFrame(null, null, options.track ?? "hush")).join("\n");
   }
 
-  private async snapshotFrame(frame: string | null, track: string): Promise<string[]> {
-    const prefix = frame ?? "";
+  private async snapshotFrame(frame: string | null, iframe: string | null, track: string): Promise<string[]> {
     const snap = await this.hush(frame, `const node = document.body; if (!node) return { full: "", iframeRefs: [], iframeDepths: {} };
-      return __hush().incrementalAriaSnapshot(node, { mode: "ai", refPrefix: prefix, track });`, { prefix, track });
-    const lines: string[] = [];
+      const inj = __hush();
+      if (!inj.hushMark) for (const el of inj.querySelectorAll(inj.parseSelector("*"), document)) delete el._ariaRef;
+      const refPrefix = inj.hushMark ??= mark, snap = inj.incrementalAriaSnapshot(node, { mode: "ai", refPrefix, track }), given = ${givenRefs} ??= new Map();
+      for (const [ref, el] of given) if (!el.deref()) given.delete(ref);
+    // An agent from before marks can have left its own refs on the elements, so a script run without a mark takes them off first.
+      for (const [ref, el] of inj._lastAriaSnapshotForQuery.elements) if (!given.has(ref)) given.set(ref, new WeakRef(el));
+      return { ...snap, mark: refPrefix };`, { mark: nextMark(), track });
+    const document = { frame, iframe }, lines: string[] = [];
+    if (snap.mark) this.gave(snap.mark, document);
     for (const line of (snap.full as string).split("\n")) {
       const match = line.match(/^(\s*)- iframe (?:\[active\] )?\[ref=([^\]]*)\]/);
       if (!match || !(match[2]! in snap.iframeDepths)) { lines.push(line); continue; }
-      const child = await this.frameFor(frame, `aria-ref=${match[2]}`).catch(() => null);
-      const inner = child ? await this.snapshotFrame(child, track).catch(error => [`- <frame unreadable: ${error.message}>`]) : [];
+      const inside = `aria-ref=${match[2]}`;
+      const child = await this.frameFor(frame, inside).catch(() => null);
+      const inner = child ? await this.snapshotFrame(child, inside, track).catch(error => [`- <frame unreadable: ${error.message}>`]) : [];
+      // A page can hold more frames than it remembers documents, so a document stays newer than the frames read inside it.
+      this.gave(snap.mark, document);
       lines.push(inner.length ? line + ":" : line);
       for (const childLine of inner) lines.push(match[1] + "  " + childLine);
     }
     return lines;
   }
 
-  // A frame keeps its name while its iframe keeps its ref, so a child's refs stay stable from one snapshot to the next.
+  private gave(mark: string, document: { frame?: string | null; iframe: string | null }) {
+    this.documents.delete(mark);
+    this.documents.set(mark, document);
+    if (this.documents.size > mostDocuments) this.documents.delete(this.documents.keys().next().value!);
+  }
+
+  // The frame an action runs a selector in: the one that gave its first ref, or the page itself.
+  frameOf(selector: string): string | null {
+    const ref = refIn(selector);
+    if (!ref) return null;
+    const frame = this.documents.get(markOf(ref))?.frame;
+    if (frame === undefined) throw new Error(notCurrent(ref));
+    return frame;
+  }
+
+  // The same for a question, which gets undefined when an iframe around the ref left. A page load forgets every frame's name, so this looks each iframe up again.
+  async placeOf(selector: string): Promise<string | null | undefined> {
+    const ref = refIn(selector);
+    if (!ref) return null;
+    const gave = this.documents.get(markOf(ref));
+    if (!gave) throw new Error(notCurrent(ref));
+    if (gave.iframe === null) return null;
+    const parent = await this.placeOf(gave.iframe);
+    return parent === undefined ? undefined : this.frameAt(parent, gave.iframe, true).catch(ifLeft(undefined));
+  }
+
+  async stillShows(ref: string): Promise<boolean> {
+    const frame = await this.placeOf(`aria-ref=${ref}`);
+    return frame !== undefined && this.hush(frame, `return ${givenRefs}?.has(ref) === true`, { ref }).catch(ifLeft(false));
+  }
+
+  // What `prelude` takes to find a selector's elements, with the marks whose refs it may use.
+  lookup(selector: string, asks = false) {
+    const known = [...selector.matchAll(/aria-ref=(\w{4})/g)].map(match => match[1]!).filter(mark => asks ? this.documents.has(mark) : this.documents.get(mark)?.frame !== undefined);
+    return { selector, known, asks, gone: false };
+  }
+
   async frameFor(parent: string | null, selector: string): Promise<string> {
-    const key = `${parent ?? ""}|${selector}`;
-    const known = [...this.frameInfos.values()].find(frame => `${frame.parent ?? ""}|${frame.iframe}` === key);
-    const name = known?.name ?? `f${++this.frameSeq}`;
+    const name = await this.frameAt(parent, selector);
+    if (!name) throw new Error(`no frame behind ${selector}`);
+    return name;
+  }
+
+  // A frame keeps its name while its iframe keeps its ref, so a child's refs stay stable from one snapshot to the next.
+  async frameAt(parent: string | null, selector: string, asks = false): Promise<string | undefined> {
+    const known = [...this.frameInfos.values()].find(frame => frame.parent === parent && frame.iframe === selector);
+    const name = known?.name ?? uuid();
     const listed = await this.call("frames", {
-      parent: parent ?? undefined, names: [name], args: { selector },
-      body: `const inj = __hush(); const el = inj.querySelector(inj.parseSelector(selector), document, true);
+      parent: parent ?? undefined, names: [name], args: this.lookup(selector, asks),
+      body: `${prelude}
+        const el = find(true);
+        if (!el && left) return [];
         if (!el || !el.contentWindow) throw new Error("no iframe matches " + selector);
         return [window.webkit.createJSHandle(el.contentWindow)];`,
     });
-    if (!listed.length || !listed[0].url) throw new Error(`no frame behind ${selector}`);
+    if (!listed.length || !listed[0].url) return undefined;
     this.frameInfos.set(name, { name, parent, iframe: selector });
     return name;
   }
 
+  // Another document can be in a frame's iframe by now, so this puts the frame's name on the one that is there. It throws when an iframe left.
+  async findAgain(name: string): Promise<void> {
+    const info = this.frameInfos.get(name);
+    if (!info) throw new Error(`frame ${name} is gone`);
+    if (info.parent) await this.findAgain(info.parent);
+    await this.frameFor(info.parent, info.iframe);
+  }
+
   // Where a frame's points are in the view, frame by frame up to the top.
-  async toView(frame: string | null, points: Point[]): Promise<Point[]> {
+  async toView(frame: string | null, points: Point[], asks = false): Promise<Point[]> {
     if (!frame) return points;
     const info = this.frameInfos.get(frame);
     if (!info) throw new Error(`frame ${frame} is gone, so take a new snapshot`);
     const placed = await this.hush(info.parent, `${framePoints}
-      const inj = __hush(), el = inj.querySelector(inj.parseSelector(selector), document, true);
+      ${prelude}
+      const el = find(true);
       if (!el) throw new Error("no iframe matches " + selector);
-      return { flat, points: points.map(point => outOf(el, point)) };`, { selector: info.iframe, points });
+      return { flat, points: points.map(point => outOf(el, point)) };`, { ...this.lookup(info.iframe, asks), points });
     if (placed.flat) this.tellFlat();
-    return this.toView(info.parent, placed.points);
+    return this.toView(info.parent, placed.points, asks);
   }
 
   private tellFlat() {
@@ -822,9 +892,8 @@ export class Page {
   // A frame's own scroll leaves the page around it where it was, so each iframe above a control scrolls into view too.
   async revealFrame(frame: string | null) {
     for (let info = frame ? this.frameInfos.get(frame) : undefined; info; info = info.parent ? this.frameInfos.get(info.parent) : undefined) {
-      await this.hush(info.parent, `const inj = __hush();
-        inj.querySelector(inj.parseSelector(selector), document, true)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });`,
-        { selector: info.iframe });
+      await this.hush(info.parent, `${prelude} find(true)?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });`,
+        this.lookup(info.iframe, true));
     }
   }
 
@@ -847,7 +916,7 @@ export class Page {
     if (here?.flat) this.tellFlat();
     // A press on an iframe's border or padding stays with the page around it.
     if (here?.inside) {
-      const [inside] = await this.call("frames", { parent: frame ?? undefined, names: [series + depth], args: { spot },
+      const [inside] = await this.call("frames", { parent: frame ?? undefined, names: [`${this.inputFrames}-${series}${depth}`], args: { spot },
         body: `${reached} return el?.contentWindow ? [window.webkit.createJSHandle(el.contentWindow)] : [];` }).catch(() => []);
       if (inside?.main === false) return { ...await this.inputTarget(type, here.there, series, inside.name, depth + 1), spot };
     }
@@ -948,7 +1017,12 @@ class FrameScope {
 
   on(host: Page): FrameScope { return new FrameScope(host, this.selector, this.parent && this.parent.on(host)); }
 
-  async name(): Promise<string> { return this.host.frameFor(this.parent ? await this.parent.name() : null, this.selector); }
+  async name(): Promise<string> { return this.host.frameFor(this.parent ? await this.parent.name() : this.host.frameOf(this.selector), this.selector); }
+  // The same for a question, which gets undefined when a ref names the iframe and it left.
+  async place(): Promise<string | undefined> {
+    const parent = this.parent ? await this.parent.place() : await this.host.placeOf(this.selector);
+    return parent === undefined ? undefined : this.host.frameAt(parent, this.selector, true);
+  }
   locator(selector: string) { return new Locator(this.host, selector, this); }
   getByRole(role: string, options: { name?: Text; exact?: boolean } = {}) { return this.locator(roleSelector(role, options)); }
   getByText(text: Text, options: { exact?: boolean } = {}) { return this.locator(`internal:text=${quoteText(text, options.exact)}`); }
@@ -976,9 +1050,39 @@ type EventWait = { timeout?: number; predicate?: (value: any) => unknown } | ((v
 type ClickOptions = { clickCount?: number; button?: string; modifiers?: string[]; position?: Point; timeout?: number; force?: boolean };
 type Files = string | string[] | FilePayload | FilePayload[];
 
+const snapshotAgain = "so take a new snapshot";
+const notCurrent = (ref: string) => `the ref ${ref} isn't from a current snapshot of this page, ${snapshotAgain}`;
+
 // Every check runs against the page as it is now and retries until the timeout, as Playwright's auto-wait does.
-const prelude = `const inj = __hush(); const parsed = inj.parseSelector(selector);
-  const find = strict => inj.querySelector(parsed, document, strict);`;
+// No wait brings a ref's element back, so an action throws at once for a ref it can't use, while a question goes on without the element.
+// WebKit still runs scripts in a frame that was clicked in after its iframe left, and only a missing defaultView shows that.
+const prelude = `const inj = __hush(), parsed = inj.parseSelector(selector), elements = new Map();
+  let left = gone;
+  const take = ref => {
+    const el = !known.includes(ref.slice(0, 4)) ? undefined : asks ? ${givenRefs}?.get(ref)?.deref() ?? null : inj._lastAriaSnapshotForQuery?.elements.get(ref);
+    if (el === undefined) throw new Error(\`${notCurrent("${ref}")}\`);
+    if (el?.isConnected && el.ownerDocument === document && document.defaultView) elements.set(ref, el);
+    else if (asks) left = true;
+    else throw new Error("the element with the ref " + ref + " left the page, ${snapshotAgain}");
+  };
+  const walk = ({ parts }) => { for (const { name, body } of parts) name === "aria-ref" ? take(body) : body?.parsed && walk(body.parsed); };
+  if (!gone) walk(parsed);
+  const under = query => {
+    const last = inj._lastAriaSnapshotForQuery;
+    inj._lastAriaSnapshotForQuery = { elements };
+    try { return query(); } finally { inj._lastAriaSnapshotForQuery = last; }
+  };
+  const find = strict => gone ? undefined : under(() => inj.querySelector(parsed, document, strict));
+  const all = () => gone ? [] : under(() => inj.querySelectorAll(parsed, document));`;
+
+// Hush puts its code before its words, and an error from inside the page has none.
+const codeOf = (error: Error) => /^([a-z][a-z0-9_]*): /.exec(error.message)?.[1];
+// WebKit's error for a frame that left has no code either and doesn't say so. Hush says no_frame once it forgot the frame's name.
+const frameMayHaveLeft = (error: Error) => !(error instanceof ToolError || error instanceof MissingError) && [undefined, "no_frame"].includes(codeOf(error));
+const refIn = (selector: string) => /^aria-ref=(\S+)/.exec(selector)?.[1];
+// A page can load forever, so it forgets the oldest documents past this many.
+const mostDocuments = 1000;
+const ifLeft = <T>(answer: T) => (error: Error): T => { if (frameMayHaveLeft(error)) return answer; throw error; };
 
 export class Locator {
   readonly proxy: Locator;
@@ -1007,34 +1111,52 @@ export class Locator {
     return next;
   }
 
-  // A ref like f1e3 lives in the frame Playwright numbered f1, so it resolves there.
   private async frame(): Promise<string | null> {
-    if (this.scope) return this.scope.name();
-    const ref = this.selector.match(/^aria-ref=(f\d+)e\d+$/);
-    return ref ? ref[1]! : null;
+    return this.scope ? this.scope.name() : this.host.frameOf(this.selector);
+  }
+
+  // For what only asks about the page, so an element that left with its document is no error here.
+  private async ask<T>(body: string, args: Record<string, unknown> = {}): Promise<{ frame: string | null; value: T }> {
+    const { host, scope } = this, ref = scope ? undefined : refIn(this.selector);
+    const look = async (frame: string | null | undefined) => ({
+      frame: frame ?? null,
+      value: await host.hush(frame ?? null, `${prelude}\n${body}`, { ...host.lookup(this.selector, true), ...args, gone: frame === undefined }) as T,
+    });
+    try {
+      return await look(scope ? await scope.place() : await host.placeOf(this.selector));
+    } catch (error: any) {
+      if (!ref || !frameMayHaveLeft(error) || error.message.includes(snapshotAgain) || await host.stillShows(ref)) throw error;
+      return look(undefined);
+    }
   }
 
   private async run<T>(body: string, args: Record<string, unknown> = {}): Promise<T> {
-    return await this.host.hush(await this.frame(), `${prelude}\n${body}`, { selector: this.selector, ...args });
+    const frame = await this.frame();
+    try {
+      return await this.host.hush(frame, `${prelude}\n${body}`, { ...this.host.lookup(this.selector), ...args });
+    } catch (error: any) {
+      if (!frame || this.scope || !frameMayHaveLeft(error) || error.message.includes(snapshotAgain)) throw error;
+      const left = await this.host.findAgain(frame).then(() => this.host.hush(frame, prelude, this.host.lookup(this.selector))).then(() => false, frameMayHaveLeft);
+      throw left ? new Error(notCurrent(refIn(this.selector)!)) : error;
+    }
   }
 
   // Retries a check that answers { wait: reason } until it answers anything else or the timeout passes.
-  private async retry<T>(action: string, body: string, args: Record<string, unknown> = {}, timeout = this.host.defaultTimeout): Promise<T> {
+  private async retry<T>(action: string, body: string, args: Record<string, unknown> = {}, timeout = this.host.defaultTimeout, asks = false): Promise<T> {
     const until = Date.now() + timeout;
     let last = "";
     for (;;) {
       let result: any;
       try {
-        result = await this.run(body, args);
+        result = asks ? (await this.ask(body, args)).value : await this.run(body, args);
       } catch (error: any) {
         // Hush's refusal on a lent tab won't lift while the action waits, so it ends the action at once.
         if (error instanceof ToolError || error instanceof MissingError) throw error;
-        // The session puts Hush's code before its words, and an error the page's own script threw has none.
-        const code = /^([a-z][a-z0-9_]*): /.exec(error.message)?.[1];
+        const code = codeOf(error);
         // A busy page frees up, and a frameLocator looks its frame up again on each try. No other refusal lifts by waiting.
         const lifts = !code || code === "timeout" || (code === "no_frame" && this.scope !== null);
         // A strict mode violation or a bad selector won't fix itself, so it ends the action at once.
-        if (!lifts || /strict mode violation|Unexpected token|Unknown engine|cannot be filled|is not an <input>/.test(error.message)) {
+        if (!lifts || error.message.includes(snapshotAgain) || /strict mode violation|Unexpected token|Unknown engine|cannot be filled|is not an <input>/.test(error.message)) {
           throw new Error(`locator.${action}: ${error.message}`);
         }
         result = { wait: error.message };
@@ -1150,7 +1272,7 @@ export class Locator {
     await this.retry("waitFor", `const el = find(true);
       const ok = state === "attached" ? !!el : state === "detached" ? !el : state === "visible" ? !!el && inj.elementState(el, "visible").matches
         : !el || !inj.elementState(el, "visible").matches;
-      return ok ? true : { wait: "element is not " + state };`, { state }, options.timeout);
+      return ok ? true : { wait: "element is not " + state };`, { state }, options.timeout, state === "hidden" || state === "detached");
   }
 
   async textContent(): Promise<string | null> { return this.retry("textContent", `const el = find(true); return el ? el.textContent : { wait: "no element matches" };`); }
@@ -1163,7 +1285,7 @@ export class Locator {
   async getAttribute(name: string): Promise<string | null> {
     return this.retry("getAttribute", `const el = find(true); return el ? el.getAttribute(name) : { wait: "no element matches" };`, { name });
   }
-  async isVisible(): Promise<boolean> { return this.run(`const el = find(true); return !!el && inj.elementState(el, "visible").matches;`); }
+  async isVisible(): Promise<boolean> { return (await this.ask<boolean>(`const el = find(true); return !!el && inj.elementState(el, "visible").matches;`)).value; }
   async isHidden(): Promise<boolean> { return !(await this.isVisible()); }
   async isEnabled(): Promise<boolean> {
     return this.retry("isEnabled", `const el = find(true); return el ? inj.elementState(el, "enabled").matches : { wait: "no element matches" };`);
@@ -1175,12 +1297,14 @@ export class Locator {
   async isChecked(): Promise<boolean> {
     return this.retry("isChecked", `const el = find(true); return el ? inj.elementState(el, "checked").matches : { wait: "no element matches" };`);
   }
-  async count(): Promise<number> { return this.run(`return inj.querySelectorAll(parsed, document).length;`); }
+  async count(): Promise<number> { return (await this.ask<number>(`return all().length;`)).value; }
   async all(): Promise<Locator[]> { return Array.from({ length: await this.count() }, (_, i) => this.nth(i)); }
-  async allInnerTexts(): Promise<string[]> { return this.run(`return inj.querySelectorAll(parsed, document).map(el => el.innerText);`); }
-  async allTextContents(): Promise<string[]> { return this.run(`return inj.querySelectorAll(parsed, document).map(el => el.textContent ?? "");`); }
+  async allInnerTexts(): Promise<string[]> { return (await this.ask<string[]>(`return all().map(el => el.innerText);`)).value; }
+  async allTextContents(): Promise<string[]> { return (await this.ask<string[]>(`return all().map(el => el.textContent ?? "");`)).value; }
   async ariaSnapshot(): Promise<string> {
-    return this.retry("ariaSnapshot", `const el = find(true); return el ? inj.ariaSnapshot(el, { mode: "default" }) : { wait: "no element matches" };`);
+    // Playwright forgets the page's refs at any snapshot, also one that gives none, so they go back in place after it.
+    return this.retry("ariaSnapshot", `const el = find(true); if (!el) return { wait: "no element matches" };
+      const last = inj._lastAriaSnapshotForQuery; try { return inj.ariaSnapshot(el, { mode: "default" }); } finally { inj._lastAriaSnapshotForQuery = last; }`);
   }
 
   // A handle reads undefined in another world and a node snapshot is a detached copy, so an event with a name only this call
@@ -1206,24 +1330,25 @@ export class Locator {
 
   // Hush's world shares the page's DOM but not its globals, so the function gets every element and none of the page's own variables.
   async evaluateAll<T>(fn: (els: Element[], arg: any) => T, arg?: unknown): Promise<T> {
-    return this.run(`const els = inj.querySelectorAll(parsed, document); return await (${fn.toString()})(els, arg);`, { arg: arg ?? null });
+    // With the ref's document gone the function would run in the page's own document or in one nobody sees, so it doesn't run at all.
+    return (await this.ask<T>(`if (gone || !document.defaultView) throw new Error("the element of this ref left the page, ${snapshotAgain}");
+      const els = all(); return await (${fn.toString()})(els, arg);`, { arg: arg ?? null })).value;
   }
 
   // Hush arms the stage in the document that holds the control, so the mark answers the control's frame, and a clear answers only for a control that held one.
   async mark(value: string | null): Promise<{ frame: string | null } | null> {
-    const frame = await this.frame();
-    const done = await this.run<boolean>(`const el = find(true); if (!el) return false;
+    const { frame, value: done } = await this.ask<boolean>(`const el = find(true); if (!el) return false;
       if (value !== null) { el.setAttribute("data-hush-stage", value); return true; }
       const held = el.hasAttribute("data-hush-stage"); el.removeAttribute("data-hush-stage"); return held;`, { value });
     return done ? { frame } : null;
   }
 
   async boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null> {
-    const frame = await this.frame();
-    const box = await this.run<any>(`const el = find(true); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height };`);
+    const { frame, value: box } = await this.ask<any>(`const el = find(true); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height };`);
     if (!box || !frame) return box;
     const right = box.x + box.width, bottom = box.y + box.height;
-    const corners = await this.host.toView(frame, [{ x: box.x, y: box.y }, { x: right, y: box.y }, { x: right, y: bottom }, { x: box.x, y: bottom }]);
+    const corners = await this.host.toView(frame, [{ x: box.x, y: box.y }, { x: right, y: box.y }, { x: right, y: bottom }, { x: box.x, y: bottom }], true).catch(ifLeft(null));
+    if (!corners) return null;
     const xs = corners.map(corner => corner.x), ys = corners.map(corner => corner.y);
     const x = Math.min(...xs), y = Math.min(...ys);
     return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };

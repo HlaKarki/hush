@@ -19,7 +19,7 @@ let hush: Hush;
 let mcp: Mcp;
 
 const away = (path: string) => fixtures.url(path).replace("127.0.0.1", "localhost");
-const refOf = (text: string, line: RegExp) => text.match(new RegExp(`${line.source}.*?\\[ref=(e\\d+)\\]`))?.[1];
+const refOf = (text: string, line: RegExp) => text.match(new RegExp(`${line.source}.*?\\[ref=(\\w+)\\]`))?.[1];
 // WebKit's page has no title while its alert holds the load, so it shows its address the way Chromium titles a page with none.
 const alertTitle = fixtures.url("/alert").replace("http://", "");
 const userTab = async () => {
@@ -102,11 +102,11 @@ test("execute returns the value with the page, URL and full snapshot after a nav
 
 test("a long page's snapshot is cut at 40,000 characters, and at 4,000 when the code returns a value", async () => {
   const bare = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/long"))})` });
-  expect(bare.text).toMatch(/\n\[40000 of \d+ characters shown/);
+  expect(bare.text).toMatch(/\n\[39\d{3} of \d+ characters shown/);
   await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/form"))})` });
   const valued = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/long"))}); return 7` });
   expect(valued.text).toStartWith(`value: 7\npage p1: Long\n`);
-  expect(valued.text).toMatch(/\n\[4000 of \d+ characters shown/);
+  expect(valued.text).toMatch(/\n\[39\d\d of \d+ characters shown/);
   expect(valued.text.length).toBeLessThan(4400);
   await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/form"))})` });
 });
@@ -256,6 +256,90 @@ test("a ref fill and a ref click each come back as only the snapshot lines that 
   expect(clicked.text).toContain("sent sam@example.edu");
   // A step's proof leaves out what it already showed, and a call for the snapshot alone gets the whole tree each time.
   for (let i = 0; i < 2; i++) expect((await mcp.tool("snapshot", { task: "form" })).text).toMatch(/^page p1\nsnapshot:\n[^]*textbox "Email"[^]*button "Send"/);
+});
+
+// Every button on this site tells the top page it was clicked, so a click that lands on the wrong one shows.
+const button = (label: string) => `<button onclick="top.clicked.push(this.textContent)">${label}</button>`;
+async function onSite(pages: Record<string, () => string>, test: (url: string) => Promise<void>) {
+  const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: req => new Response(`<!doctype html><script>if (top === window) window.clicked = []</script>${pages[new URL(req.url).pathname]?.() ?? ""}`,
+    { headers: { "content-type": "text/html" } }) });
+  try {
+    expect((await mcp.tool("task_start", { name: "refs", space: "general", allow: ["127.0.0.1"], url: site.url.href })).isError).toBe(false);
+    await test(site.url.href);
+  } finally {
+    await mcp.tool("task_end", { task: "refs" });
+    site.stop(true);
+  }
+}
+const inRefs = async (code: string) => {
+  const ran = await mcp.tool("execute", { task: "refs", code: `const refOf = async line => (await snapshot()).match(new RegExp(line + ".*?\\\\[ref=(\\\\w+)\\\\]"))[1];
+    const press = (locator, ref) => locator.click({ timeout: 2000 }).then(() => "clicked", error => error.message.replace(ref, "REF"));
+    const clicked = () => page.evaluate(() => clicked);
+    ${code}` });
+  expect(ran.isError, ran.text).toBe(false);
+  return JSON.parse(ran.text.split("\n")[0]!.slice("value: ".length));
+};
+// A click that waited names its timeout in front of the same words, so these match the whole text.
+const oldRef = expect.stringMatching(/^locator\.click: (Error: )?the ref REF isn't from a current snapshot of this page, so take a new snapshot$/);
+const leftPage = expect.stringMatching(/^locator\.click: (Error: )?the element with the ref REF left the page, so take a new snapshot$/);
+
+test.each([
+  ["a page that loaded again", "/", "await page.reload()"],
+  ["a page that loaded another address", "/", `await page.goto(new URL("/other", page.url()).href)`],
+  ["a frame that loaded again", "/framed", `await page.evaluate(() => new Promise(done => { const frame = document.querySelector("iframe"); frame.onload = () => done(); frame.contentWindow.location.reload(); }))`],
+  ["a frame whose element moved in the page", "/framed", `await page.evaluate(() => new Promise(done => { const frame = document.querySelector("iframe"); frame.onload = () => done(); document.body.prepend(frame); }))`],
+])("a ref from before fails at once and clicks nothing in %s", async (_, path, change) => {
+  let label = "Keep";
+  const page = () => button(label);
+  await onSite({ "/": page, "/other": page, "/frame": page, "/framed": () => `<iframe src="/frame"></iframe>` }, async url => {
+    const [ref] = await inRefs(`await page.goto(${JSON.stringify(new URL(path, url).href)}); return [await refOf('button "Keep"')]`);
+    label = "Delete all";
+    expect(await inRefs(`${change}; const said = await press(ref("${ref}"), "${ref}"); return [said, await clicked()]`)).toEqual([oldRef, []]);
+  });
+});
+
+// WebKit goes on running scripts in a frame that was clicked in after its iframe left, and in no other.
+test.each([["was clicked in", leftPage], ["was only read", oldRef]])("a ref in a frame that left fails a click at once, isn't visible and runs no code, when the frame %s", async (how, said) => {
+  await onSite({ "/": () => `<title>Framed</title><iframe src="/frame"></iframe>`, "/frame": () => button("Keep") }, async () => {
+    const got = await inRefs(`${how === "was clicked in" ? `await page.frameLocator("iframe").locator("button").click();` : ""} const keep = await refOf('button "Keep"'), before = (await clicked()).length;
+      await page.evaluate(() => document.querySelector("iframe").remove());
+      const said = await press(ref(keep), keep), visible = await ref(keep).isVisible();
+      const ran = await ref(keep).evaluateAll(() => { document.title = "ran"; }).then(() => "ran", error => error.message);
+      return { said, visible, ran, title: await page.title(), clicks: (await clicked()).length - before }`);
+    expect(got).toEqual({ said, visible: false, ran: expect.stringContaining("the element of this ref left the page, so take a new snapshot"), title: "Framed", clicks: 0 });
+  });
+});
+
+test("after a step back a ref from before works in a new snapshot, and one of the page in between fails", async () => {
+  await onSite({ "/": () => button("Keep"), "/between": () => button("Between") }, async () => {
+    expect(await inRefs(`const keep = await refOf('button "Keep"'); await page.goto(new URL("/between", page.url()).href); const between = await refOf('button "Between"');
+      await page.goBack(); await snapshot();
+      return [await press(ref(between), between), await press(ref(keep), keep), await clicked()]`)).toEqual([oldRef, "clicked", ["Keep"]]);
+  });
+});
+
+test("a ref of a button the page moved into its own iframe fails, and the button in its old place gets no click", async () => {
+  await onSite({ "/": () => `${button("Keep")}<iframe src="/frame"></iframe>`, "/frame": () => "" }, async () => {
+    expect(await inRefs(`const keep = await refOf('button "Keep"');
+      await page.evaluate(() => { const keep = document.querySelector("button"), other = keep.cloneNode(); other.textContent = "Delete all"; keep.replaceWith(other); frames[0].document.body.append(keep); });
+      return [await press(ref(keep), keep), await clicked()]`)).toEqual([leftPage, []]);
+  });
+});
+
+test("a ref still lands after a locator.ariaSnapshot(), and an old one inside another selector fails at once", async () => {
+  await onSite({ "/": () => `<main>${button("Keep")}</main>` }, async () => {
+    expect(await inRefs(`const keep = await refOf('button "Keep"'); await page.locator("main").ariaSnapshot();
+      const landed = [await press(ref(keep), keep), await clicked()];
+      await page.reload();
+      return [...landed, await press(page.locator("main").locator("aria-ref=" + keep), keep), await clicked()]`)).toEqual(["clicked", ["Keep"], oldRef, []]);
+  });
+});
+
+test("a frameLocator takes the ref of an iframe inside a frame", async () => {
+  await onSite({ "/": () => `<iframe src="/outer"></iframe>`, "/outer": () => `<iframe src="/inner" title="Inner"></iframe>`, "/inner": () => button("Keep") }, async () => {
+    expect(await inRefs(`const lines = (await snapshot()).split("\\n").filter(line => /- iframe/.test(line)), inner = /\\[ref=(\\w+)\\]/.exec(lines[1])[1];
+      const keep = page.frameLocator("aria-ref=" + inner).locator("button"); return [lines.length, await keep.isVisible(), await keep.textContent()]`)).toEqual([2, true, "Keep"]);
+  });
 });
 
 test("a goto a site's own redirect cancels ends on the page that replaced it, and one nothing replaces fails", async () => {
@@ -628,7 +712,7 @@ test("a saved password fills a sign-in for the agent, and no result shows a pass
   const framed = await run("execute", { task: "keys", code: `await page.goto(${JSON.stringify(fixtures.url("/password-framed"))});
     const field = page.frameLocator("iframe").locator("#p"); await field.fill("${typed[1]}"); return await field.inputValue()` });
   expect(framed.text).toStartWith("value: (hidden password)\n");
-  expect(framed.text).toMatch(/textbox "Password" (\[active\] )?\[ref=f\d+e\d+\]: \(hidden password\)/);
+  expect(framed.text).toMatch(/textbox "Password" (\[active\] )?\[ref=\w+\]: \(hidden password\)/);
   // Text goes wherever the focus is, so the page has to take its own autofocus before the frame's field gets any.
   const shaded = await run("execute", { task: "keys", code: `await page.goto(${JSON.stringify(fixtures.url("/hello"))}); await page.waitForFunction(() => document.activeElement.id === "box");
     await page.evaluate(src => new Promise(done => { const host = document.createElement("div"), f = document.createElement("iframe"); f.src = src; f.onload = () => done();

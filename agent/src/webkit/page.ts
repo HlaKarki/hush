@@ -1,7 +1,9 @@
 // A Playwright-shaped page for an engine with no CDP: the parts of the API execute code uses, built on Playwright's own
 // injected script in Hush's world and on trusted input Hush hands the web view.
-import { Buffer, clearTimeout, copyShot, readShot, readUploads, setTimeout, sleep, URL, uuid } from "#edge";
+import { clearTimeout, copyShot, readShot, readUploads, setTimeout, sleep, uuid } from "#edge";
+import { Buffer } from "../buffer";
 import { ToolError } from "../session";
+import { URL } from "../url";
 import { Network, networkEvents, noRouting, urlMatches, type UrlMatch } from "./network";
 
 class TimeoutError extends Error { name = "TimeoutError"; }

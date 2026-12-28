@@ -1,7 +1,8 @@
-import { clearTimeout, codeLine, setTimeout, sha256, URL, type Timer } from "#edge";
+import { clearTimeout, codeLine, setTimeout, sha256, type Timer } from "#edge";
 import type { SnapshotChange } from "./diff";
 import type { FailedLoad } from "./loads";
 import type { Used } from "./reads";
+import { URL } from "./url";
 
 export type TaskEvent =
   | { type: "page"; page: string }

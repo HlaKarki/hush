@@ -100,5 +100,6 @@ export function codeLine(stack: string): number | undefined {
   return line > 0 ? line : undefined;
 }
 
-const { URL, URLSearchParams, Buffer } = globalThis;
-export { Buffer, URL, URLSearchParams };
+// setGlobals puts the agent's own URL in the place of bun's, and that one asks here.
+const BunURL = globalThis.URL;
+export const asciiHost = (name: string): string | null => BunURL.parse(`http://${name}/`)?.hostname ?? null;

@@ -431,6 +431,8 @@ test("a screenshot lands in the task folder and comes back as an image", async (
   expect(shot.text).toBe(join(hush.dir, "tasks/form/shots/1.png"));
   expect(readFileSync(shot.text).subarray(1, 4).toString()).toBe("PNG");
   expect(shot.images).toHaveLength(1);
+  const code = "const shot = await page.screenshot(); return [shot instanceof Buffer, Buffer.isBuffer(shot), shot.toString('latin1', 1, 4), new URL('/x', page.url()).pathname]";
+  expect((await mcp.tool("execute", { task: "form", code })).text).toStartWith(`value: [true,true,"PNG","/x"]\n`);
 });
 
 test("a shot sent with no name takes the number after the task's last one, across a resume, and leaves the earlier pictures as they were", async () => {

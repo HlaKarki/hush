@@ -25,7 +25,7 @@ async function start() {
   const asked: { what: string; script: unknown }[] = [];
   // `busy` is a part of each body that Hush refuses because another session holds the task.
   const user = { held: false, gave: false, blind: false, deaf: false, busy: "", refused: 0 };
-  let push = (_: object) => {}, hangUp = () => {}, endWaiting = () => {}, stepEnded = false;
+  let push = (_: object) => {}, hangUp = () => {}, endWaiting = () => {}, answerSlow = () => {}, stepEnded = false;
   const answers: Record<string, (args: any) => unknown> = {
     hello: () => ({ protocol: 2, version: "kept", cdp: null, pid: 1 }),
     "task.start": args => ({ task: args.name, space: args.space, resumed: false, paused: null }),
@@ -34,6 +34,7 @@ async function start() {
     "wk.state": () => ({ url: "https://example.com/", loading: false }),
     "wk.fields": () => ({ values: asked.some(({ what }) => what === "types") ? ["hunter22"] : [], filled: false }),
     "task.handoff": () => ({ answer: "done" }),
+    "task.lent": () => ({ space: "general", mode: "act", page: "PB" }),
     "task.approve": () => ({ answer: "approved" }),
     "task.list": () => [{ name: "kept", answered: "Pay" }],
     "wk.js": args => (args.world === "page" ? 1 : args.args?.track ? { mark: args.args.mark, full: `- button [ref=${args.args.mark}e1]`, iframeRefs: [], iframeDepths: {} } : args.body.includes('return !!el && inj.elementState(el, "visible")') ? true : ""),
@@ -54,6 +55,10 @@ async function start() {
           socket.data.buffer = socket.data.buffer.slice(newline + 1);
           if (user.held && args.name === "kept" && (args.script === true || verb === "wk.input")) {
             socket.write(JSON.stringify({ id, ok: false, error: { code: "paused", message: "the user has this page" } }) + "\n");
+            continue;
+          }
+          if (verb === "wk.js" && args.args?.selector === "#slow") {
+            answerSlow = () => socket.write(JSON.stringify({ id, ok: true, result: true }) + "\n");
             continue;
           }
           if (user.busy && verb === "wk.js" && args.body.includes(user.busy)) {
@@ -92,6 +97,7 @@ async function start() {
     hangUp: () => hangUp(),
     nextWrite: () => new Promise<void>(done => { heard = done; }),
     push: (event: object) => push(event),
+    answerSlow: () => answerSlow(),
     execute: async (code: string, more: object = {}) =>
       ((await tools.call("execute", { task: "kept", code, ...more }, undefined, new Call())).content[0] as { text: string }).text,
   };
@@ -332,6 +338,48 @@ test("a dialog that a listener's wait hands to the script is the script's, so it
   await tools.close();
 });
 
+test.each([
+  ["call that is under way", `globalThis.keptPage = page; globalThis.kept = page.locator("#slow").press("a"); ready()`,
+    // Each title takes as long as a refusal, so the call fails before anything awaits it.
+    "for (let n = 0; n < 2; n++) await keptPage.title().catch(() => {}); await kept", undefined],
+  ["dialog that a wait handed over", `const dialog = page.waitForEvent("dialog"); ready(); globalThis.kept = await dialog; await kept.accept()`, "await kept.accept()", "dialog"],
+])("a kept %s fails at once after the user had its page, and nothing more of it reaches the page", async (_, keep, use, type) => {
+  const { asked, tools, user, push, execute, answerSlow } = await start();
+  const waits = running(), kept = execute(keep);
+  await waits;
+  if (type) push({ type, kind: "alert", message: "Hi" });
+  await kept;
+  asked.length = 0;
+  user.gave = true;
+  expect(await execute("return 1")).toStartWith("handed_back: ");
+
+  const ready = running();
+  const run = execute(`${untilReleased} ${use}`, { timeout_ms: 300 });
+  const release = await ready;
+  answerSlow();
+  release();
+  expect(await run).toStartWith(`page_stopped: the user had this page since the code that kept it ran, so take it again with use("p1")`);
+  expect(asked).toEqual([]);
+  await tools.close();
+});
+
+test("a lent tab's step says how many calls were still running when its code ended, and nothing when none was or it was stopped", async () => {
+  const { tools, execute } = await start();
+  const left = async (code: string, more: object = { task: "lent-1" }) => (await execute(code, more)).match(/^  \d+ calls? .*/m)?.[0];
+  const one = "  1 call was still running when the code ended. Nothing more is sent to the page for it, but what the page already got can still finish";
+  const two = "  2 calls were still running when the code ended. Nothing more is sent to the page for them, but what the page already got can still finish";
+  expect(await execute(`page.locator("#o").click(); return "sent"`, { task: "lent-1" })).toStartWith("value: sent\n");
+  expect(await left(`page.locator("#o").click(); return "sent"`)).toBe(one);
+  expect(await left(`await Promise.all([page.locator("#o").click(), Promise.reject(new Error("no"))])`)).toBe(one);
+  expect(await left(`page.mouse.move(1, 1); page.frameLocator("iframe").locator("p").innerText(); return 1`)).toBe(two);
+  expect(await left(`page.keyboard.press("a"); throw new Error("no")`)).toBe(one);
+  expect(await left(`(await page.locator("a").all()).concat(page.locator("b")).at(-1).page().waitForTimeout(9000)`)).toBe(one);
+  expect(await left(`await page.locator("#o").count(); await page.evaluate('"mine"'); return 1`)).toBeUndefined();
+  expect(await left(`await page.evaluate('"mine"').catch(() => {}); await page.waitForTimeout(9000)`, { task: "lent-1", timeout_ms: 5 })).toBeUndefined();
+  expect(await left(`page.waitForTimeout(50); return 1`, {})).toBeUndefined();
+  await tools.close();
+});
+
 test("a call that ends with its step on a lent tab leaves no field unread", async () => {
   const { tools, execute } = await start();
   expect(await execute(`void page.evaluate('"waits"').catch(() => {}); await page.evaluate('"mine"'); return 1`, { task: "lent-1" })).toStartWith("value: 1\n");
@@ -350,6 +398,28 @@ test.each([
   user.busy = busy;
   expect(await call(tool, tool === "approve" ? { summary: "Send", ref } : {})).toBe(`task_held: ${heldWords}`);
   expect(user.refused).toBe(1);
+  await tools.close();
+});
+
+test("what code leaves running on a lent tab ends with its step, a page it kept too", async () => {
+  const { asked, tools, push, execute } = await start();
+  const lent = { task: "lent-1" };
+  const ways = {
+    listener: `page.on("request", () => page.evaluate('"left"'))`,
+    timer: `setTimeout(() => page.evaluate('"left"').catch(() => {}), 0)`,
+    promise: `void page.waitForTimeout(0).then(() => page.evaluate('"left"')).catch(() => {})`,
+  };
+  const reached: Record<string, string[]> = {};
+  for (const [way, code] of Object.entries(ways)) {
+    asked.length = 0;
+    await execute(`${code}; globalThis.kept = page`, lent);
+    push({ task: "lent-1", page: "PB", type: "request", id: "1", url: "https://example.com/a", method: "GET" });
+    await execute(`await page.evaluate('"mine"')`, lent);
+    reached[way] = asked.map(({ what }) => what);
+  }
+  expect(reached).toEqual({ listener: ["mine"], timer: ["mine"], promise: ["mine"] });
+  expect(await execute(`await kept.evaluate('"kept"')`, lent)).toStartWith(`page_stopped: a lent tab's page works in one step only, so take it again with use("p1")`);
+  expect(await execute(`return await use("p1").evaluate('"again"')`, lent)).toStartWith("value: 1\n");
   await tools.close();
 });
 

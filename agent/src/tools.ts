@@ -213,8 +213,8 @@ const loose: Definition[] = [
       "don't need you to read the page between them in one call. In scope: page (the " +
       "current Page), context, pages() (each page's id and URL), use(id) (make a page current and return it), snapshot() " +
       "(the current page's full AI snapshot with refs), ref(id) (a Locator for a ref like k7q2e12), screenshot({ fullPage, " +
-      "ref }) (saves a PNG and returns its path). Return a value to see it. Every result shows the current page's URL, title " +
-      "and the snapshot lines that changed, cut to 4,000 characters when the code returns a value, plus events like new tabs and console errors. A tab the page opens becomes the current page. A dialog (alert, confirm, prompt, " +
+      "ref }) (saves a PNG and returns its path). Return a value to see it. On a lent tab a call still running when your " +
+      "code ends sends the page nothing more, but what the page already got can still finish. Every result shows the current page's URL, title and the snapshot lines that changed, cut to 4,000 characters when the code returns a value, plus events like new tabs and console errors. A tab the page opens becomes the current page. A dialog (alert, confirm, prompt, " +
       "beforeunload) that your own page.on('dialog') doesn't answer pauses the result: answer it with the dialog tool, " +
       "which returns the code's result. Upload with locator.setInputFiles(path) from ~/Downloads, ~/Desktop, ~/Documents " +
       "or a task's folder. A click of yours on an upload button opens no panel. Downloads save in the task's downloads folder, and a lent tab's in ~/Downloads, and come back " +
@@ -783,6 +783,7 @@ function eventLines(events: TaskEvent[]): string[] {
       case "missed": return event.through
         ? `  ${event.page}'s control at ${event.x}, ${event.y} is disabled and lets clicks through, so the click went to what is behind it. Read the page before the next step${repeats}`
         : `  ${event.page} didn't report the click at ${event.x}, ${event.y}, where the control was disabled, so read the page before the next step${repeats}`;
+      case "unawaited": return `  ${event.count} ${event.count === 1 ? "call was" : "calls were"} still running when the code ended. Nothing more is sent to the page for ${event.count === 1 ? "it" : "them"}, but what the page already got can still finish`;
       case "holding": return `  ${event.page} still has the ${event.button} mouse button down, so let go with use("${event.page}").mouse.up({ button: "${event.button}" })`;
       case "blocked": return `  blocked ${shownURL(event.url)}, which isn't on the allow list`;
       case "filled": return `  ${event.page} has a saved password for ${event.host} filled in, which stays hidden from you, so press the form's sign-in button rather than calling handoff`;

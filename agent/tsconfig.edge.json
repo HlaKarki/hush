@@ -1,0 +1,12 @@
+// Checks the agent with nothing of bun, node or the DOM in reach, so whatever only an engine like bun has is an error outside src/edge.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["esnext"],
+    "types": [],
+    "paths": { "#edge": ["./src/edge/edge.d.ts"] }
+  },
+  "include": ["src"],
+  // main.ts and replay.ts only call bun's start in src/edge, and a bundled agent holds neither.
+  "exclude": ["src/edge", "src/main.ts", "src/replay.ts", "src/**/*.test.ts"]
+}

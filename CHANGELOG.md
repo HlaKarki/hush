@@ -18,6 +18,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 - When you stop lending Claude a tab, or keep a page of a task that ended, the answer of a script Claude left waiting there no longer reaches Claude.
 - An Ask Claude chat stays where you scroll it while an answer comes in, by keys too. A scroll right after the button back to the end, or a very small one, was pulled back down.
 - An Ask Claude chat you read at its end stays at its end when the window gets shorter, and switching chats right after the button back to the end no longer moves the other chat.
+- The text of an Ask Claude chat holds still while the pointer moves over it. The copy button and time under an older answer pushed the rest of the chat down each time they showed. Now every turn keeps room for them, so the gaps between turns are larger and even. Text selected in an answer stays selected as the pointer moves, and an older turn that failed drops its Try again button when the next question is sent.
 - A damaged line in the log of recent history no longer empties your history. Hush skips that line, keeps every other page and leaves a copy of the damaged file beside it.
 - Pages Hush couldn't save, for example on a full disk, are saved with the next page that works. A quit before that still loses them.
 - Delete Browsing Data now also removes the copies Hush keeps of a damaged history file, since they hold old addresses.

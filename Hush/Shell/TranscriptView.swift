@@ -41,6 +41,55 @@ final class AnswerText: NSTextView {
         super.mouseDown(with: event)
     }
 
+    // An action row is a control that comes and goes with the pointer, so a copy, a drag or a service gets the text without it.
+    override func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard let words = selectionWithoutRows() else { return super.writeSelection(to: board, types: types) }
+        guard words.selectedRange().length > 0 else { return false }
+        return words.writeSelection(to: board, types: types)
+    }
+
+    private func selectionWithoutRows() -> NSTextView? {
+        guard let storage = textStorage else { return nil }
+        let words = NSMutableAttributedString()
+        var ranges: [NSValue] = [], found = false
+        for range in selectedRanges.map(\.rangeValue) {
+            let part = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: range))
+            var rows: [NSRange] = []
+            part.enumerateAttribute(AnswerCard.actionsLineKey, in: NSRange(location: 0, length: part.length)) { value, row, _ in
+                if value != nil { rows.append(row) }
+            }
+            found = found || !rows.isEmpty
+            for row in rows.reversed() {
+                let last = NSMaxRange(row) == part.length
+                let start = last ? max(0, row.location - 1) : row.location
+                part.deleteCharacters(in: NSRange(location: start, length: (last ? part.length : NSMaxRange(row) + 1) - start))
+            }
+            guard part.length > 0 else { continue }
+            ranges.append(NSValue(range: NSRange(location: words.length, length: part.length)))
+            words.append(part)
+            // Selected ranges that touch become one, so a newline keeps them apart.
+            words.append(NSAttributedString(string: "\n"))
+        }
+        guard found else { return nil }
+        let view = NSTextView(usingTextLayoutManager: false)
+        view.textStorage?.setAttributedString(words)
+        view.selectedRanges = ranges.isEmpty ? [NSValue(range: NSRange(location: 0, length: 0))] : ranges
+        return view
+    }
+
+    // A selection that starts or ends inside the line takes in the whole new one, since the old characters are gone.
+    func replace(_ line: NSRange, with fresh: NSAttributedString) {
+        let end = NSMaxRange(line), grown = fresh.length - line.length
+        let kept = selectedRanges.map(\.rangeValue).map { range in
+            let from = range.location >= end ? range.location + grown : min(range.location, line.location)
+            guard range.length > 0 else { return NSValue(range: NSRange(location: from, length: 0)) }
+            let to = NSMaxRange(range) <= line.location ? NSMaxRange(range) : max(NSMaxRange(range), end) + grown
+            return NSValue(range: NSRange(location: from, length: to - from))
+        }
+        textStorage?.replaceCharacters(in: line, with: fresh)
+        if selectedRanges != kept { selectedRanges = kept }
+    }
+
     func rect(for range: NSRange) -> NSRect? {
         guard let manager = layoutManager, let container = textContainer else { return nil }
         let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
@@ -92,12 +141,17 @@ extension AnswerCard {
         renderedLive = live
         renderedSecond = second
         // The newest ended turn carries the action row, so the turn that held it loses it when a later one ends.
+        // A retry appears once claude exits and goes with the tab or a newer question, so both turns render again for it too.
         let newest = transcript.lastIndex { $0.state != .running }
-        if newest != renderedNewest, let old = renderedNewest {
-            kept = min(kept, min(old, newest ?? old))
-            through = max(through, max(old, newest ?? old))
+        let retry = canRetry ? transcript.indices.last : nil
+        for (old, new) in [(renderedNewest, newest), (renderedRetry, retry)] where old != new {
+            for turn in [old, new].compactMap({ $0 }) {
+                kept = min(kept, turn)
+                through = max(through, turn)
+            }
         }
         renderedNewest = newest
+        renderedRetry = retry
         guard !fits || kept < pieces.count || kept < transcript.count else { return }
         let start = pieceStart(kept)
         // The pieces after the changed ones hold still, so only their place in the text moves.
@@ -130,6 +184,7 @@ extension AnswerCard {
         renderedLive = nil
         renderedSecond = nil
         renderedNewest = nil
+        renderedRetry = nil
     }
 
     // The clock reads while its turn runs and the panel shows it, and stops the moment either changes.
@@ -336,7 +391,28 @@ extension AnswerCard {
         guard found != hoveredTurn else { return }
         let old = hoveredTurn
         hoveredTurn = found
-        if let one = [old, found].compactMap({ $0 }).min() { invalidate(from: one, through: one + 1) }
+        for turn in [old, found].compactMap({ $0 }) where turn != renderedNewest { redrawActions(turn) }
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+
+    // An edit drops a selection it touches, so only the action row's line changes and the text view sets a selection over it again.
+    func redrawActions(_ index: Int) {
+        guard pieces.indices.contains(index), transcript.indices.contains(index) else { return }
+        let piece = NSMutableAttributedString(attributedString: pieces[index].text)
+        guard let line = actionsRange(in: piece) else { return }
+        let fresh = actionsLine(transcript[index], index: index, shown: index == hoveredTurn)
+        text.replace(NSRange(location: pieceStart(index) + line.location, length: line.length), with: fresh)
+        piece.replaceCharacters(in: line, with: fresh)
+        pieces[index].text = piece
+    }
+
+    func actionsRange(in piece: NSAttributedString) -> NSRange? {
+        var line: NSRange?
+        piece.enumerateAttribute(Self.actionsLineKey, in: NSRange(location: 0, length: piece.length)) { value, range, _ in
+            if value != nil { line = range }
+        }
+        return line
     }
 
     func toggleFold(_ index: Int) {
@@ -374,6 +450,14 @@ extension AnswerCard {
         guard let storage = text.textStorage else { return shapes }
         let whole = NSRange(location: 0, length: storage.length)
         func box(_ range: NSRange) -> NSRect { text.rect(for: range) ?? .zero }
+        for index in shapes.indices where pieces.indices.contains(index) {
+            let newline = index == 0 ? 0 : 1
+            shapes[index].frame = box(NSRange(location: pieceStart(index) + newline, length: pieces[index].text.length - newline))
+            guard transcript[index].state != .running else { continue }
+            // One glyph's box leaves out the spacing after its paragraph, which the box of a longer range takes in.
+            let end = actionsRange(in: pieces[index].text).map { $0.location - 1 } ?? pieces[index].text.length
+            shapes[index].lastLine = box(NSRange(location: pieceStart(index) + end - 1, length: 1))
+        }
         storage.enumerateAttribute(Self.workKey, in: whole) { value, range, _ in
             guard let index = (value as? NSNumber)?.intValue, shapes.indices.contains(index) else { return }
             shapes[index].work.frame = box(range)

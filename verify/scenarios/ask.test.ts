@@ -351,7 +351,7 @@ test("Cmd+E opens a panel beside the page whose field asks Claude about the show
   const secondLabel = s.answerCard.turns[1].actions.label;
   expect(secondLabel).toStartWith("Sonnet 5.5, ");
   expect(s.answerCard.turns[0].actions).toBeNull();
-  expect(s.answerCard.rendered).toBe([job, "\uFFFC Worked for 2s ›", "The page says hello",
+  expect(s.answerCard.rendered).toBe([job, "\uFFFC Worked for 2s ›", "The page says hello", " ",
     follow, "\uFFFC Worked for 2s ›", "Second", "Bold answer, see Second",
     "•\tone\u2028carries on", "•\tnested code", "2.\ttwo", "Space", "Tabs", "General", "12", "quoted", "let x = 1",
     `\uFFFC   ${secondLabel}`].join("\n"));
@@ -939,6 +939,111 @@ test("the card's Stop ends a running job and leaves the card open for a follow-u
   await field("down", edited);
   await hush.key("a", "cmd");
   await field("delete", "");
+  // The pointer shows an older turn's action row and moves no text: every turn keeps its top and height while the pointer
+  // goes from turn to turn, jumps from the last in view back to the first, and leaves.
+  const turns = (s: any) => s.answerCard.turns;
+  const places = (s: any) => turns(s).map((t: any) => [t.frame.y, t.frame.h]);
+  const rows = (s: any) => turns(s).flatMap((t: any, at: number) => t.actions ? [at] : []);
+  const leave = () => hush.hover(s.sidebar.card.x + 200, s.sidebar.card.y + 200);
+  const still = async () => {
+    await leave();
+    s = await hush.state();
+    const before = places(s), view = scroll(s).frame;
+    const newest = turns(s).findLastIndex((t: any) => t.state !== "running");
+    const offered = (over?: number) => turns(s).flatMap((t: any, at: number) =>
+      (at === newest || at === over) && (t.state === "done" || t.state === "stopped") ? [at] : []);
+    expect(rows(s)).toEqual(offered());
+    const seen = turns(s).flatMap((t: any, at: number) => {
+      const top = Math.max(t.frame.y, view.y), bottom = Math.min(t.frame.y + t.frame.h, view.y + view.h);
+      return bottom - top > 4 ? [{ at, y: (top + bottom) / 2 }] : [];
+    });
+    for (const { at, y } of [...seen, seen[0]]) {
+      await hush.hover(x, y);
+      s = await hush.state();
+      expect({ over: at, rows: rows(s), places: places(s) }).toEqual({ over: at, rows: offered(at), places: before });
+    }
+    await leave();
+    s = await hush.state();
+    expect({ rows: rows(s), places: places(s) }).toEqual({ rows: offered(), places: before });
+    return seen.map((turn: any) => turn.at);
+  };
+  const toTop = async () => {
+    await hush.wheel(x, y, 0, { dy: 200 });
+    s = await hush.waitFor("the first turn in view", s => scroll(s).top === 0);
+  };
+  const toEnd = async () => {
+    await hush.wheel(x, y, 0, { dy: -200 });
+    s = await hush.waitFor("the last turn in view", s => scroll(s).atEnd);
+  };
+  // These turns all end in a line of plain text, so the room from that line to the next question is one value.
+  // A newer question takes only a failure's Try again.
+  const heights = (s: any) => turns(s).map((t: any) => t.frame.h);
+  const even = (s: any, before: number[]) => {
+    const gaps = turns(s).slice(1).map((t: any, at: number) =>
+      Math.round((t.frame.y - turns(s)[at].lastLine.y - turns(s)[at].lastLine.h) * 100) / 100);
+    expect({ gaps, heights: heights(s).slice(0, before.length) }).toEqual({ gaps: gaps.map(() => gaps[1]), heights: before });
+  };
+  const answered = heights(await hush.state());
+  await hush.type("nothing");
+  await hush.key("return");
+  s = await hush.waitFor("a failed turn", s => turns(s)[3]?.failure?.retry != null && s.lends.length === 0 && s.answerCard.inField);
+  even(s, answered);
+  const { retry, details } = turns(s)[3].failure;
+  const failed = heights(s).with(3, turns(s)[3].frame.h - (details.y - retry.y));
+  await hush.type("say Half\u23F8\\nway");
+  await hush.key("return");
+  s = await hush.waitFor("the held answer", s => turns(s)[4]?.draft === "Half");
+  const held = s;
+  expect(scroll(s).atEnd).toBe(true);
+  // The first turn was stopped before it answered, so its row holds only a label.
+  expect(await still()).toEqual(expect.arrayContaining([2, 3, 4]));
+  await toTop();
+  expect(await still()).toEqual(expect.arrayContaining([0, 1]));
+  // Stopped, the newest turn offers its retry, and an older turn's row offers only its copy.
+  await hush.click(...center(s.answerCard.send.frame));
+  s = await hush.waitFor("the retry", s => turns(s)[4].actions?.retry != null && s.lends.length === 0);
+  even(s, failed);
+  even(held, failed);
+  expect(turns(held)[3].failure.retry).toBeNull();
+  await still();
+  await toEnd();
+  expect(await still()).toEqual(expect.arrayContaining([2, 3, 4]));
+  const before = places(s);
+  // The pointer changes no selection, and a copy holds no action row, shown or hidden.
+  const copies = async (want: string) => {
+    const got: string[] = [];
+    for (const go of [leave, ...[2, 3].map(at => () => hush.hover(...center(turns(s)[at].work.frame))), leave]) {
+      await go();
+      await hush.call("debug.clipboard", { text: "no selection" });
+      await hush.key("c", "cmd");
+      await hush.flags();
+      got.push((await hush.state()).clipboard);
+    }
+    expect(got).toEqual(got.map(() => want));
+  };
+  const words = center(turns(s)[2].lastLine), top = turns(s)[3].frame.y;
+  const next = s.answerCard.boxes.find((b: any) => b.kind === "question" && b.frame.y <= top && top < b.frame.y + b.frame.h).frame;
+  await hush.click(...words, "left", 2);
+  await copies("more");
+  await hush.click(turns(s)[2].work.frame.x + 1, words[1]);
+  await hush.click(next.x + next.w - 2, center(next)[1], "left", 1, ["shift"]);
+  await hush.flags();
+  await copies("more\nnothing");
+  await hush.hover(...center(turns(s)[2].work.frame));
+  s = await hush.waitFor("the older turn's row", s => turns(s)[2].actions?.copy != null);
+  expect(turns(s)[2].actions.retry).toBeNull();
+  await hush.capture("ask-older-row");
+  await hush.click(...center(turns(s)[2].actions.copy));
+  s = await hush.waitFor("the older turn's Copy", s => s.clipboard === "Done\nmore" && turns(s)[2].actions?.copied);
+  expect(places(s)).toEqual(before);
+  await leave();
+  await hush.click(...center(turns(s)[4].actions.retry));
+  s = await hush.waitFor("the retried question held", s => turns(s)[5]?.draft === "Half");
+  const ended = before.map(([, height]: number[]) => height);
+  even(s, ended);
+  writeFileSync(join(hush.dir, "ask/3/go"), "");
+  s = await hush.waitFor("the retried answer", s => turns(s)[5].state === "done" && turns(s)[5].answer === "Half\nway" && s.lends.length === 0);
+  even(s, ended);
   s = await remove("ask:3");
   await hush.click(...center(s.answerCard.close));
   s = await hush.waitFor("the card closed", s => !s.answerCard.shown);

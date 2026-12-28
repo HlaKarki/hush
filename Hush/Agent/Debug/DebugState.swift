@@ -828,7 +828,7 @@ extension AppController {
                     let shape = thread.indices.contains(index) ? thread[index] : AnswerCard.TurnShape()
                     return ["question": JSON(turn.question), "state": JSON(turn.state.rawValue), "answer": JSON(turn.answer),
                             "error": JSON(turn.error), "steps": .array(turn.steps.map { JSON($0) }),
-                            "draft": JSON(turn.draft),
+                            "draft": JSON(turn.draft), "frame": words(shape.frame), "lastLine": shape.lastLine.map(words) ?? .null,
                             "work": ["text": JSON(shape.work.text), "frame": words(shape.work.frame), "open": JSON(shape.work.open),
                                      "spins": JSON(turn.state == .running && !card.workIcon.isHidden && card.workIcon.spins),
                                      "page": shape.work.page.map(words) ?? .null],

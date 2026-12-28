@@ -81,12 +81,15 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     var renderedLive: String?
     var renderedSecond: Int?
     var renderedNewest: Int?
+    var renderedRetry: Int?
     var dirtyFrom: Int?
     var dirtyThrough: Int?
     var copiedTurn: Int?
     // The one timer the card runs, alive only while its panel shows a running turn's clock.
     var clock: Timer?
     struct TurnShape {
+        var frame = NSRect.zero
+        var lastLine: NSRect?
         var work: (text: String, frame: NSRect, open: Bool, page: NSRect?) = ("", .zero, false, nil)
         var sources: [(host: String, frame: NSRect)] = []
         var actions: (frame: NSRect, copy: NSRect?, retry: NSRect?, label: String?, copied: Bool)?
@@ -330,15 +333,13 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         self.canSend = canSend
         let isRunning = run.model.state == .running
         running = isRunning
-        // A retry appears once claude exits and goes with the tab, and a turn's row has to render again for it.
-        let retry = row.run?.canRetry == true
         let continues = row.run?.followUps == true
         let last = max(0, transcript.count - 1)
-        if (retry != canRetry || continues != followUps), !transcript.isEmpty {
+        if continues != followUps, !transcript.isEmpty {
             dirtyFrom = min(dirtyFrom ?? last, last)
             dirtyThrough = max(dirtyThrough ?? last, last)
         }
-        canRetry = retry
+        canRetry = row.run?.canRetry == true
         followUps = continues
         header.show(status: row.status, title: run.shownTitle, waiting: waiting)
         renderText()

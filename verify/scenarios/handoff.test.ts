@@ -317,6 +317,24 @@ test("an approval on a control in an open shadow root outlines it, and the user'
   expect((await mcp.tool("execute", { task: "mail", code: inShadow })).text.split("\n")[0]).toBe(before);
 });
 
+test("an approval outlines its control on a page whose form names its fields after its own members, and the user's real click on it is the OK and the send", async () => {
+  expect((await mcp.tool("execute", { task: "mail", code: compose("See you at 5") })).isError).toBe(false);
+  const ref = await sendRef();
+  expect((await mcp.tool("execute", { task: "mail", code: `await page.evaluate(() => document.body.insertAdjacentHTML("beforeend",
+    '<form name="querySelectorAll"><input type="hidden" name="shadowRoot"><input type="hidden" name="shadowRoot"></form>'))` })).isError).toBe(false);
+  const call = mcp.tool("approve", { task: "mail", summary: send, ref, wait_s: 30 });
+  let answer: any = null;
+  call.then(result => { answer = result });
+  await hush.waitFor("the approval", s => task(s, "mail")?.reason === "approval" || answer !== null);
+  expect(answer).toBeNull();
+  await hush.call("debug.notification", { task: "mail" });
+  const area = task(await hush.waitFor("the card", s => task(s, "mail")?.shownInCard), "mail").card.frame;
+  await panel("mail").click(area.x + area.w / 2, area.y + area.h * 0.75);
+  const answered = await Promise.race([call, Bun.sleep(10_000).then(() => { throw new Error("The user's click never answered the approve call") })]);
+  expect(answered.text).toStartWith(`approved: the user clicked it: ${send}\npage p1: Sent: See you at 5`);
+  await hush.waitFor("the task running", s => task(s, "mail")?.state === "running");
+});
+
 // The page moves its marked button into a closed shadow root, which no script of Hush's can reach but the agent's ref still holds.
 test("an approval on a control the page hides where the arm can't reach answers bad_ref and leaves no mark", async () => {
   const opened = await mcp.tool("execute", { task: "mail", code: `await page.goto(${JSON.stringify(fixtures.url("/shadow?hide"))}); await page.getByRole("button", { name: "Send" }).waitFor()` });

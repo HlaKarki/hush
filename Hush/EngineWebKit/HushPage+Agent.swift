@@ -257,7 +257,7 @@ extension HushPage: AgentDriven {
         guard let web else { return }
         attach(rig, to: web)
         // hush-agent's script does nothing in a document that has one, so another agent's leaves first.
-        if replaces { web.runQuietly("globalThis.__hushOff?.()", in: nil, in: AgentMessages.hushWorld) }
+        if replaces { web.runQuietly("\(PageDOM.own("__hushOff"))?.()", in: nil, in: AgentMessages.hushWorld) }
         // The user scripts reach the next document, so the one already showing gets them now.
         web.runQuietly(script, in: nil, in: AgentMessages.hushWorld)
         web.runQuietly(hook, in: nil, in: .page)
@@ -372,9 +372,9 @@ extension HushPage: AgentDriven {
         guard agentRig == nil, !closing else { return }
         for frame in await allFrames(upTo: .max) {
             guard agentRig == nil, let web else { return }
-            _ = try? await call("globalThis.hushUnstage?.(); return true", [:], frame: frame, world: AgentMessages.stageWorld, timeout: 3)
+            _ = try? await call("\(PageDOM.own("hushUnstage"))?.(); return true", [:], frame: frame, world: AgentMessages.stageWorld, timeout: 3)
             web.runQuietly(Self.stageSweep, in: frame, in: .defaultClient)
-            _ = try? await call("globalThis.__hushOff?.(); return true", [:], frame: frame, world: AgentMessages.hushWorld, timeout: 3)
+            _ = try? await call("\(PageDOM.own("__hushOff"))?.(); return true", [:], frame: frame, world: AgentMessages.hushWorld, timeout: 3)
         }
     }
 
@@ -387,18 +387,26 @@ extension HushPage: AgentDriven {
 
     // A control or a frame can sit in an open shadow root, which a selector on the document never reaches, so this walks into each one.
     private static let marks = """
-        const marks = (root, selector) => [...root.querySelectorAll(selector),
-          ...[...root.querySelectorAll("*")].flatMap(el => el.shadowRoot ? marks(el.shadowRoot, selector) : [])];
+        \(PageDOM.script)
+        const marks = (root, selector) => {
+          const found = [...dom.call(root, "querySelectorAll", selector)];
+          for (const el of dom.call(root, "querySelectorAll", "*")) {
+            const shadow = dom.get(el, "shadowRoot");
+            if (shadow) found.push(...marks(shadow, selector));
+          }
+          return found;
+        };
         """
 
     private static let stageSweep = """
         (() => {
           \(marks)
           for (const el of marks(document, "[data-hush-stage]")) {
-            el.style.removeProperty("outline");
-            el.style.removeProperty("outline-offset");
-            if (!el.getAttribute("style")) el.removeAttribute("style");
-            el.removeAttribute("data-hush-stage");
+            const style = dom.get(el, "style");
+            style.removeProperty("outline");
+            style.removeProperty("outline-offset");
+            if (!dom.call(el, "getAttribute", "style")) dom.call(el, "removeAttribute", "style");
+            dom.call(el, "removeAttribute", "data-hush-stage");
           }
           return true;
         })()
@@ -407,7 +415,8 @@ extension HushPage: AgentDriven {
     private static let leftBody = """
         \(marks)
         const listen = EventTarget.prototype.addEventListener;
-        return { url: location.href, hush: typeof globalThis.__hush, input: typeof globalThis.__hushInput, listen: typeof globalThis.__hushListen, off: typeof globalThis.__hushOff,
+        return { url: location.href, hush: typeof \(PageDOM.own("__hush")), input: typeof \(PageDOM.own("__hushInput")),
+                 listen: typeof \(PageDOM.own("__hushListen")), off: typeof \(PageDOM.own("__hushOff")),
                  marked: marks(document, "[data-hush-stage]").length,
                  handler: typeof window.webkit?.messageHandlers?.hush, approved: typeof window.webkit?.messageHandlers?.approved,
                  nativeListen: /\\[native code\\]/.test(Function.prototype.toString.call(listen)),
@@ -417,11 +426,11 @@ extension HushPage: AgentDriven {
     func agentLeftovers() async -> JSON {
         func read(_ value: Any?) -> JSON { do { return try ControlCodec.answer(value) } catch { return JSON(error.code) } }
         let frames = await eachFrame(Self.leftBody).map { read($0) }
-        let stage = try? await call("return { unstage: typeof globalThis.hushUnstage, approved: typeof window.webkit?.messageHandlers?.approved }",
+        let stage = try? await call("return { unstage: typeof \(PageDOM.own("hushUnstage")), approved: typeof window.webkit?.messageHandlers?.approved }",
                                     [:], frame: nil, world: AgentMessages.stageWorld, timeout: 3)
         let page = try? await call("""
             \(Self.marks)
-            return { hooked: typeof window.__hushHooked, console: typeof window.webkit?.messageHandlers?.hushConsole,
+            return { hooked: typeof \(PageDOM.own("__hushHooked")), console: typeof window.webkit?.messageHandlers?.hushConsole,
                      marked: marks(document, "[data-hush-stage]").length }
             """, [:], frame: nil, world: .page, timeout: 3)
         return ["rig": JSON(agentRig != nil), "navigation": JSON(onNavigation != nil), "network": JSON(web.map(PageNetwork.watched) ?? false), "occlusion": web.flatMap(PageOcclusion.detects).map { JSON($0) } ?? .null, "frames": .array(frames),
@@ -591,10 +600,11 @@ extension HushPage: AgentDriven {
         guard let rig = agentRig, let script = rig.lentScript, world === AgentMessages.hushWorld else {
             return try await call(body, arguments, frame: frame, world: world, timeout: timeout, gesture: gesture)
         }
-        let value = try await call("if (globalThis.__hush?.mark !== \"\(script.mark)\") return \"\(Self.missing)\";\n" + body, arguments, frame: frame, world: world, timeout: timeout, gesture: gesture)
+        let value = try await call("if (\(PageDOM.own("__hush"))?.mark !== \"\(script.mark)\") return \"\(Self.missing)\";\n" + body, arguments, frame: frame, world: world, timeout: timeout, gesture: gesture)
         guard value as? String == Self.missing else { return value }
         guard stillDrives(rig) else { throw Self.wentAway }
-        try await inject("globalThis.__hushOff?.();\n\(script.source)\nif (globalThis.__hush) globalThis.__hush.mark = \"\(script.mark)\";", frame: frame)
+        let own = PageDOM.own("__hush")
+        try await inject("\(PageDOM.own("__hushOff"))?.();\n\(script.source)\nif (\(own)) \(own).mark = \"\(script.mark)\";", frame: frame)
         guard stillDrives(rig), rig.lentScript?.mark == script.mark else { throw Self.wentAway }
         return try await call(body, arguments, frame: frame, world: world, timeout: timeout, gesture: gesture)
     }
@@ -618,7 +628,7 @@ extension HushPage: AgentDriven {
     private func listFrames(_ args: [String: JSON]) async throws -> JSON {
         guard #available(macOS 27.0, *) else { throw ControlFailure("not_on_engine", "frames need macOS 27's WKJSHandle") }
         let body = args["body"]?.string
-            ?? "return [...document.querySelectorAll('iframe, frame')].map(f => window.webkit.createJSHandle(f.contentWindow))"
+            ?? "return [...Document.prototype.querySelectorAll.call(document, 'iframe, frame')].map(f => window.webkit.createJSHandle(f.contentWindow))"
         let arguments = args["args"]?.objectValue?.mapValues(\.foundation) ?? [:]
         // A nested frame's parent may never have run a call of its own, so on a lent tab its script can still be missing.
         let value = try await lentCall(body, arguments, frame: try frame(["frame": args["parent"] ?? .null]), world: AgentMessages.hushWorld, timeout: 10)
@@ -676,36 +686,39 @@ extension HushPage: AgentDriven {
     }
 
     private static let scrollBody = """
+        \(PageDOM.script)
         const down = /Down|End/.test(way), line = /Line/.test(way);
         const flow = el => getComputedStyle(el).overflowY;
-        const html = document.documentElement, page = document.scrollingElement;
+        const html = dom.get(document, "documentElement"), page = dom.get(document, "scrollingElement"), body = dom.get(document, "body");
         // A body hands its overflow to the window while html sets none, so its own box never moves then.
-        const view = document.body && flow(html) === "visible" ? document.body : html;
+        const view = body && flow(html) === "visible" ? body : html;
         const rolls = el => el === page ? !/hidden|clip/.test(flow(view)) : el !== view && el !== html && /auto|scroll/.test(flow(el));
-        let el = document.elementFromPoint(x, y);
-        for (let inner; (inner = el?.shadowRoot?.elementFromPoint(x, y)) && inner !== el;) el = inner;
-        if (enter && el?.contentWindow && window.webkit?.createJSHandle) {
-          const box = el.getBoundingClientRect();
-          return { frame: window.webkit.createJSHandle(el.contentWindow), x: x - box.x - el.clientLeft, y: y - box.y - el.clientTop };
+        let el = dom.call(document, "elementFromPoint", x, y);
+        for (let shadow, inner; (shadow = dom.get(el, "shadowRoot")) && (inner = dom.call(shadow, "elementFromPoint", x, y)) && inner !== el;) el = inner;
+        const framed = dom.get(el, "contentWindow");
+        if (enter && framed && window.webkit?.createJSHandle) {
+          const box = dom.call(el, "getBoundingClientRect");
+          return { frame: window.webkit.createJSHandle(framed), x: x - box.x - el.clientLeft, y: y - box.y - el.clientTop };
         }
-        for (; el; el = el.assignedSlot ?? el.parentElement ?? el.getRootNode().host) {
+        for (; el; el = dom.get(el, "assignedSlot") ?? dom.get(el, "parentElement") ?? dom.get(dom.call(el, "getRootNode"), "host")) {
           if (!rolls(el)) continue;
-          const room = el.clientHeight, span = el.scrollHeight - room, style = getComputedStyle(el);
+          const room = dom.get(el, "clientHeight"), tall = dom.get(el, "scrollHeight"), span = tall - room, style = getComputedStyle(el);
           // A reversed column, as chats use, counts up from its end in negative numbers.
           const base = style.display.endsWith("flex") && style.flexDirection === "column-reverse" ? span : 0;
           // A new scroll stops one that still moves, so a step pressed then goes on from where that one was going.
-          const going = globalThis.hushScroll?.el === el && performance.now() < globalThis.hushScroll.until;
-          const from = (going ? globalThis.hushScroll.top : el.scrollTop) + base;
+          const last = \(PageDOM.own("hushScroll")), going = last?.el === el && performance.now() < last.until;
+          const from = (going ? last.top : dom.get(el, "scrollTop")) + base;
           if (down ? from > span - 1 : from < 1) continue;
-          const step = line ? 40 : /Page/.test(way) ? Math.max(room * 0.8, room - 40) : el.scrollHeight;
+          const step = line ? 40 : /Page/.test(way) ? Math.max(room * 0.8, room - 40) : tall;
           const top = Math.max(0, Math.min(span, from + (down ? step : -step))) - base;
           const smooth = going || !line;
           if (smooth) {
             globalThis.hushScroll = { el, top, until: performance.now() + 500 };
-            globalThis.hushScrolled ??= () => { delete globalThis.hushScroll; };
-            addEventListener("wheel", globalThis.hushScrolled, { capture: true, passive: true });
+            const stop = \(PageDOM.own("hushScrolled")) ?? (() => { delete globalThis.hushScroll; });
+            globalThis.hushScrolled = stop;
+            addEventListener("wheel", stop, { capture: true, passive: true });
           }
-          el.scrollTo({ top, behavior: smooth ? "smooth" : "instant" });
+          dom.call(el, "scrollTo", { top, behavior: smooth ? "smooth" : "instant" });
           return { moved: true };
         }
         return {};
@@ -738,18 +751,15 @@ extension HushPage: AgentDriven {
     }
 
     private static let fieldsBody = """
+        \(marks)
         const values = [];
         let filled = false;
-        const walk = root => {
-          for (const input of root.querySelectorAll("input")) {
-            const password = input.type === "password";
-            if (!password && !/\\b(current|new)-password\\b/i.test(input.autocomplete)) continue;
-            if (input.value) values.push(input.value);
-            try { if (password && input.matches(":autofill")) filled = true; } catch {}
-          }
-          for (const el of root.querySelectorAll("*")) if (el.shadowRoot) walk(el.shadowRoot);
-        };
-        walk(document);
+        for (const input of marks(document, "input")) {
+          const password = input.type === "password";
+          if (!password && !/\\b(current|new)-password\\b/i.test(input.autocomplete)) continue;
+          if (input.value) values.push(input.value);
+          try { if (password && input.matches(":autofill")) filled = true; } catch {}
+        }
         return { values, filled };
         """
 
@@ -769,17 +779,18 @@ extension HushPage: AgentDriven {
         \(marks)
         const el = marks(document, '[data-hush-stage="' + CSS.escape(mark) + '"]')[0];
         if (!el) return false;
-        const style = el.style;
+        const style = dom.get(el, "style");
         const before = ["outline", "outline-offset"].map(name => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
         style.setProperty("outline", "3px solid #ff8a00", "important");
         // A control that fills its frame or a clipping card would lose an outline drawn outside it, so that one goes inside unless it's too small to show one there.
-        const box = el.getBoundingClientRect(), view = document.documentElement;
+        const box = dom.call(el, "getBoundingClientRect"), view = dom.get(document, "documentElement"), body = dom.get(document, "body");
         let room = Math.min(box.left, box.top, view.clientWidth - box.right, view.clientHeight - box.bottom);
-        for (let up = el.parentElement ?? el.parentNode?.host; up && up !== document.body && up !== view; up = up.parentElement ?? up.parentNode?.host) {
+        const above = node => dom.get(node, "parentElement") ?? dom.get(dom.get(node, "parentNode"), "host");
+        for (let up = above(el); up && up !== body && up !== view; up = above(up)) {
           const css = getComputedStyle(up);
           if (css.overflowX === "visible" && css.overflowY === "visible") continue;
-          const clip = up.getBoundingClientRect(), left = clip.left + up.clientLeft, top = clip.top + up.clientTop;
-          room = Math.min(room, box.left - left, box.top - top, left + up.clientWidth - box.right, top + up.clientHeight - box.bottom);
+          const clip = dom.call(up, "getBoundingClientRect"), left = clip.left + dom.get(up, "clientLeft"), top = clip.top + dom.get(up, "clientTop");
+          room = Math.min(room, box.left - left, box.top - top, left + dom.get(up, "clientWidth") - box.right, top + dom.get(up, "clientHeight") - box.bottom);
           break;
         }
         style.setProperty("outline-offset", room < 5 && Math.min(box.width, box.height) >= 12 ? "-5px" : "2px", "important");
@@ -788,7 +799,7 @@ extension HushPage: AgentDriven {
         };
         // A page that leaves can come back from the back-forward cache, so the stage comes off before Hush hears it's lost.
         const lost = () => {
-          globalThis.hushUnstage?.();
+          \(PageDOM.own("hushUnstage"))?.();
           window.webkit.messageHandlers.approved.postMessage({ lost: mark });
         };
         window.addEventListener("click", listener, true);
@@ -798,8 +809,8 @@ extension HushPage: AgentDriven {
           window.removeEventListener("click", listener, true);
           window.removeEventListener("pagehide", lost);
           for (const [name, value, priority] of before) style.setProperty(name, value, priority);
-          if (!el.getAttribute("style")) el.removeAttribute("style");
-          el.removeAttribute("data-hush-stage");
+          if (!dom.call(el, "getAttribute", "style")) dom.call(el, "removeAttribute", "style");
+          dom.call(el, "removeAttribute", "data-hush-stage");
           delete globalThis.hushUnstage;
           delete globalThis.hushStaged;
         };
@@ -814,7 +825,7 @@ extension HushPage: AgentDriven {
         let rig = rig
         if args["check"]?.bool == true {
             guard let staged = rig.stage else { return ["armed": false] }
-            let value = try? await call("return globalThis.hushStaged", [:], frame: staged.frame, world: world, timeout: 3)
+            let value = try? await call("return \(PageDOM.own("hushStaged"))", [:], frame: staged.frame, world: world, timeout: 3)
             return ["armed": JSON(value as? String == staged.mark)]
         }
         if args["gone"]?.bool == true {
@@ -882,7 +893,7 @@ extension HushPage: AgentDriven {
     private func unstage() async {
         guard let staged = agentRig?.stage else { return }
         agentRig?.stage = nil
-        _ = try? await call("globalThis.hushUnstage?.(); return true", [:], frame: staged.frame, world: AgentMessages.stageWorld, timeout: 3)
+        _ = try? await call("\(PageDOM.own("hushUnstage"))?.(); return true", [:], frame: staged.frame, world: AgentMessages.stageWorld, timeout: 3)
     }
 
     // MARK: Input

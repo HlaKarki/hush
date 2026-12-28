@@ -749,6 +749,8 @@ test("the scroll keys and the trackpad move whatever scrolls in Claude's page, a
     ["an inner box", `<div id="box" style="position:fixed;inset:0;overflow:auto">${tall}</div>`, "document.getElementById('box')"],
     ["a frame", `<iframe id="box" style="position:fixed;inset:0;width:100%;height:100%;border:0" srcdoc="${tall}"></iframe>`,
       "document.getElementById('box').contentDocument.scrollingElement"],
+    ["a form whose fields are named after its own members",
+      `<form name="elementFromPoint"></form><form id="box" style="position:fixed;inset:0;overflow:auto"><input type="hidden" name="scrollTo">${tall}</form>`, "document.getElementById('box')"],
   ] as const) {
     await ran("moves", `await page.evaluate(() => { document.body.innerHTML = ${JSON.stringify(html)} }); await page.waitForFunction(() => ${box}?.scrollHeight > 5000)`);
     await hush.key("space");

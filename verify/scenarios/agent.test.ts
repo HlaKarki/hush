@@ -641,6 +641,33 @@ test("a saved password fills a sign-in for the agent, and no result shows a pass
   expect((await mcp.tool("task_end", { task: "keys" })).text).toBe("ended keys");
 });
 
+test("Hush lists a typed password and a frame on a page that names its elements after members of document or of a form", async () => {
+  await hush.call("task.start", { name: "names", space: "general", allow: ["127.0.0.1", "localhost"] });
+  await hush.call("wk.prepare", pageScripts());
+  const open = async (path: string) => {
+    const { targetID: page } = await hush.call("task.open", { name: "names", url: fixtures.url(path) });
+    await hush.waitFor(`${path} open`, s => s.tasks.find((t: any) => t.name === "names")?.pages.some((p: any) => p.url === fixtures.url(path) && p.title === "Password sign-in"), 5000);
+    return { name: "names", page };
+  };
+  const fill = (text: string) => `const field = document.querySelector("#p"); field.value = "${text}"; return field.value`;
+  const listed = async (args: object) => (await hush.call("wk.fields", args) as any).values;
+
+  const named = await open("/password?named=querySelectorAll");
+  await hush.call("wk.js", { ...named, body: fill("named-secret-51") });
+  expect(await listed(named)).toEqual(["named-secret-51"]);
+  await hush.call("wk.js", { ...named, body: `return await new Promise(done => { const f = document.createElement("iframe"); f.src = ${JSON.stringify(away("/password"))};
+    f.onload = () => done(1); document.body.append(f); })` });
+  expect(await hush.call("wk.frames", named)).toMatchObject([{ name: "f1", main: false }]);
+  await hush.call("wk.js", { ...named, frame: "f1", body: fill("framed-secret-52") });
+  expect((await listed(named)).sort()).toEqual(["framed-secret-52", "named-secret-51"]);
+
+  // Two fields of one name give their form a list in place of its own member.
+  const paired = await open("/password");
+  await hush.call("wk.js", { ...paired, body: `document.querySelector("form").insertAdjacentHTML("beforeend", '<input name="shadowRoot"><input name="shadowRoot">'); ${fill("paired-secret-53")}` });
+  expect(await listed(paired)).toEqual(["paired-secret-53"]);
+  await hush.call("task.end", { name: "names" });
+});
+
 test("tabs, popups and new pages from the task stay in it and become the current page", async () => {
   const tab = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/popup"))}); await Promise.all([context.waitForEvent("page"), page.click("#open")])` });
   expect(tab.isError).toBe(false);

@@ -36,8 +36,7 @@ extension AnswerCard {
         case .stopped:
             break
         }
-        // A failure carries its own Try again, so its row would say the same thing twice.
-        if turn.state == .done || turn.state == .stopped { appendActions(turn, index: index, newest: newest, to: out) }
+        if turn.state != .running { appendActions(turn, index: index, newest: newest, to: out) }
         // The ask sits under the running turn's work line, and its room holds its place in the thread.
         if index == transcript.count - 1, let need = needsYou {
             Self.ensureParagraph(out)
@@ -139,30 +138,43 @@ extension AnswerCard {
     }
 
     // The newest ended turn always shows its action row, and an older one only while the pointer sits over it.
+    // A hidden or empty row keeps its line, so no text moves as rows come and go and every turn ends with the same gap.
     func appendActions(_ turn: ClaudeRun.Turn, index: Int, newest: Int?, to out: NSMutableAttributedString) {
-        guard index == newest || index == hoveredTurn else { return }
+        // The work line and the steps carry spacing for an answer below them, which would widen the gap of a turn without one.
+        Self.space(out, after: 0)
         Self.ensureParagraph(out)
+        out.append(actionsLine(turn, index: index, shown: index == newest || index == hoveredTurn))
+    }
+
+    // The checkmark is shorter than the copy icon and a long label could wrap, so the line has one height and cuts the label.
+    func actionsLine(_ turn: ClaudeRun.Turn, index: Int, shown: Bool) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.paragraphSpacingBefore = 8
+        style.minimumLineHeight = Self.actionsHeight
+        style.maximumLineHeight = Self.actionsHeight
+        style.lineBreakMode = .byTruncatingTail
         let row = NSMutableAttributedString()
-        if turn.answer != nil {
-            let copyMark = copiedTurn == index ? "checkmark" : "doc.on.doc"
-            appendIcon(copyMark, key: "copy", style: style, to: row) { [weak self] in self?.copyAnswer(index) }
+        // A failure carries its own Try again, so its row would say the same thing twice.
+        if turn.state != .failed {
+            if turn.answer != nil {
+                let copyMark = copiedTurn == index ? "checkmark" : "doc.on.doc"
+                appendIcon(copyMark, key: "copy", style: style, to: row) { [weak self] in self?.copyAnswer(index) }
+            }
+            if index == transcript.count - 1 && canRetry {
+                if row.length > 0 { row.append(NSAttributedString(string: "  ", attributes: [.font: Self.metaFont])) }
+                appendIcon("arrow.clockwise", key: "retry", style: style, to: row) { [weak self] in self?.onRetry?() }
+            }
+            if let label = turn.actionsLabel {
+                let gap = row.length > 0 ? "   " : ""
+                row.append(NSAttributedString(string: gap + label, attributes: [
+                    .font: Self.metaFont, .foregroundColor: NSColor.secondaryLabelColor,
+                ]))
+            }
+            row.addAttribute(Self.actionsKey, value: index, range: NSRange(location: 0, length: row.length))
         }
-        if index == transcript.count - 1 && canRetry {
-            if row.length > 0 { row.append(NSAttributedString(string: "  ", attributes: [.font: Self.metaFont])) }
-            appendIcon("arrow.clockwise", key: "retry", style: style, to: row) { [weak self] in self?.onRetry?() }
-        }
-        if let label = turn.actionsLabel {
-            let gap = row.length > 0 ? "   " : ""
-            row.append(NSAttributedString(string: gap + label, attributes: [
-                .font: Self.metaFont, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style,
-            ]))
-        }
-        if row.length > 0 {
-            row.addAttributes([Self.actionsKey: index, .paragraphStyle: style], range: NSRange(location: 0, length: row.length))
-            out.append(row)
-        }
+        let line = shown && row.length > 0 ? row : NSMutableAttributedString(string: " ", attributes: [.font: Self.metaFont])
+        line.addAttributes([Self.actionsLineKey: index, .paragraphStyle: style], range: NSRange(location: 0, length: line.length))
+        return line
     }
 
     func appendIcon(_ symbol: String, key: String, style: NSParagraphStyle, to row: NSMutableAttributedString,
@@ -245,7 +257,11 @@ extension AnswerCard {
 
     static let actionsKey = NSAttributedString.Key("hushActions")
 
+    static let actionsLineKey = NSAttributedString.Key("hushActionsLine")
+
     static let actionKey = NSAttributedString.Key("hushAction")
+
+    static let actionsHeight = ceil(["doc.on.doc", "checkmark", "arrow.clockwise"].map { icon($0, color: .secondaryLabelColor).size.height }.max()!)
 
     static let failureDetailsKey = NSAttributedString.Key("hushFailureDetails")
 
@@ -352,6 +368,7 @@ extension AnswerCard {
                 continue
             case .table(let header, let rows):
                 if out.length > 0 {
+                    // A table's top margin shrinks its columns in AppKit, so the gap above it goes on the paragraph before it.
                     space(out, after: 10 + rule)
                     endParagraph(out)
                 }
@@ -465,7 +482,7 @@ extension AnswerCard {
         return block
     }
 
-    // A table's top margin shrinks its columns in AppKit, so the gap above a table is the paragraph before it.
+    // Paragraph spacing can't shrink a block's bottom margin, so a last paragraph in a block has its gap set on the block.
     static func space(_ text: NSMutableAttributedString, after gap: CGFloat) {
         let range = (text.string as NSString).paragraphRange(for: NSRange(location: text.length - 1, length: 0))
         let old = text.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle

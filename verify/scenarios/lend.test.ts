@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
-import { cover, drawn, occlusionArgs } from "../lib/frames";
+import { cover, drawn, occlusionArgs, settled } from "../lib/frames";
 import { Mcp } from "../lib/mcp";
 import { ControlClient } from "../../agent/src/control";
 import { pageScripts } from "../../agent/src/webkit/injected";
@@ -578,6 +578,7 @@ test("Stop Lending gives the tab back with nothing of hush-agent left in it, and
     expect(frame).toMatchObject({ hush: "undefined", input: "undefined", listen: "undefined", off: "undefined", handler: "undefined", approved: "undefined",
       nativeListen: true, nativeObserver: true });
   }
+  await settled(hush, { tab: lendTab(back).id }, "hidden");
   expect(await drawn(hush, { tab: lendTab(back).id })).toEqual({ frames: 0, visibility: "hidden" });
   await cover(hush, false);
 

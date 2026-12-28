@@ -4,7 +4,7 @@ import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { center, row } from "../lib/sidebar";
 import { instance, speakerPids } from "../lib/speaker";
-import { cover, drawn, occlusionArgs } from "../lib/frames";
+import { cover, drawn, occlusionArgs, settled } from "../lib/frames";
 
 // S34 Picture in Picture: a page's request floats its video in a panel that never takes focus and sits above every
 // app and desktop. Its buttons pause, play, close and go back to the tab. Leaving a tab or Space that plays a video with
@@ -93,6 +93,7 @@ test("a floating video plays on while the window is covered, and the panel's Pau
   // The user watches PiP while working in another app, which covers the window that holds the video's page.
   await cover(hush, true);
   try {
+    await settled(hush, { tab: videoTab }, "hidden");
     expect(await drawn(hush, { tab: videoTab })).toEqual({ frames: 0, visibility: "hidden" });
     const start = await time(page);
     await Bun.sleep(3000);

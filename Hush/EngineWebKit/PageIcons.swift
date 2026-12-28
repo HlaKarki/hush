@@ -71,7 +71,7 @@ extension HushPage {
         var fetching = false
     }
 
-    static let iconWorld = WKContentWorld.world(name: "hush-icons")
+    static let iconWorld = ScriptWorld.make("hush-icons")
     static let iconMessage = "hushIcons"
 
     // Chromium reads the icon links at the load's end and again on each change a script makes, so the head is watched after the load.

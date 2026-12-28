@@ -66,7 +66,7 @@ struct FaceError: LocalizedError {
 // The worker's sockets, run by WebKit's own WebSocket in a hidden page of the extension, since one in the worker freezes it.
 @MainActor
 final class FaceRelay: NSObject, WKScriptMessageHandler {
-    static let world = WKContentWorld.world(name: "hush-face")
+    static let world = ScriptWorld.make("hush-face")
     private static let source: String? = Bundle.main.url(forResource: "ChromeFaceRelay", withExtension: "js")
         .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 

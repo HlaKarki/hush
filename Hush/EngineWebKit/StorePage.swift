@@ -18,7 +18,7 @@ struct StoreView: Equatable {
 @MainActor
 final class StorePage: NSObject, WKScriptMessageHandlerWithReply {
     static let shared = StorePage()
-    static let world = WKContentWorld.world(name: "hush-store")
+    static let world = ScriptWorld.make("hush-store")
     private static let handler = "hushStore"
 
     private static let script: String? = Bundle.main.url(forResource: "StorePage", withExtension: "js")

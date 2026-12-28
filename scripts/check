@@ -40,6 +40,9 @@ print "== engine boundary"
 if ! absent '\bWK[A-Z][A-Za-z]+|import WebKit' Hush --glob '!Hush/EngineWebKit/**'; then
   print "WebKit names outside Hush/EngineWebKit"; exit 1
 fi
+if ! absent 'WKContentWorld(\.world)?\(|\.world\(name:' Hush --glob '!Hush/EngineWebKit/ScriptWorld.swift'; then
+  print "a script world made outside ScriptWorld lets the page's element names in, so make it there"; exit 1
+fi
 
 print "== page scripts"
 # A page's element names stand in for document's members and for a global Hush hasn't set, so page scripts read both through PageDOM.

@@ -668,6 +668,18 @@ test("Hush lists a typed password and a frame on a page that names its elements 
   await hush.call("task.end", { name: "names" });
 });
 
+test.each(["body", "title", "documentElement", "elementFromPoint"])("Claude reads and clicks the whole of a page with a form named %s", async name => {
+  const started = await mcp.tool("task_start", { name: "whole", space: "general", allow: ["127.0.0.1"], url: fixtures.url(`/form?named=${name}`) });
+  try {
+    expect(started.text).toContain('heading "Sign in"');
+    const step = await mcp.tool("execute", { task: "whole", code: `await page.click("button", { timeout: 3000 });
+      return [await page.title(), (await page.content()).includes("Terms and privacy"), await page.evaluate(() => document.querySelector("#out").textContent)]` });
+    expect(step.text).toStartWith('value: ["Form",true,"sent "]\n');
+  } finally {
+    await mcp.tool("task_end", { task: "whole" });
+  }
+});
+
 test("tabs, popups and new pages from the task stay in it and become the current page", async () => {
   const tab = await mcp.tool("execute", { task: "form", code: `await page.goto(${JSON.stringify(fixtures.url("/popup"))}); await Promise.all([context.waitForEvent("page"), page.click("#open")])` });
   expect(tab.isError).toBe(false);

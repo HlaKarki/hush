@@ -26,7 +26,7 @@ extension HushPage {
         // The shell gives the card back right after this, and a page reads its size as it leaves full screen, so the leave waits for that layout.
         // Chromium's own leave gives the page no activation, so the call runs quietly.
         DispatchQueue.main.async { [weak web] in
-            web?.callQuietly("window.__hushFullScreen?.leave()", in: nil, in: .page)
+            web?.callQuietly("\(PageDOM.own("__hushFullScreen"))?.leave()", in: nil, in: .page)
         }
     }
 
@@ -44,17 +44,21 @@ extension HushPage {
         (() => {
           const key = "__hushFullScreen";
           if (Object.prototype.hasOwnProperty.call(window, key)) return;
+          \(PageDOM.script)
           const isTop = window.top === window;
+          const root = () => dom.get(document, "documentElement");
+          const styleOf = el => dom.get(el, "style");
+          const shownAs = (el, selector) => dom.call(el, "matches", selector);
           let current = null, dressed = null;
           const dressing = [["position", "fixed"], ["inset", "0"], ["width", "100%"], ["height", "100%"], ["max-width", "none"],
             ["max-height", "none"], ["min-width", "0"], ["min-height", "0"], ["margin", "0"], ["transform", "none"],
             ["z-index", "2147483647"], ["box-sizing", "border-box"]];
-          const isFrame = el => el.localName === "iframe" || el.localName === "frame";
+          const isFrame = el => el instanceof HTMLIFrameElement || el instanceof HTMLFrameElement;
           const kept = ["color", "background-color", "overflow-x", "overflow-y", "padding-top", "padding-right", "padding-bottom", "padding-left",
             ...["top", "right", "bottom", "left"].flatMap(side => ["width", "style", "color"].map(part => "border-" + side + "-" + part))];
           const inline = el => {
-            const all = new Map();
-            for (let i = 0; i < el.style.length; i++) { const name = el.style[i]; all.set(name, [el.style.getPropertyValue(name), el.style.getPropertyPriority(name)]); }
+            const all = new Map(), style = styleOf(el);
+            for (let i = 0; i < style.length; i++) { const name = style[i]; all.set(name, [style.getPropertyValue(name), style.getPropertyPriority(name)]); }
             return all;
           };
           // A popover is in the top layer, so no ancestor's transform, clip or stacking context reaches it. An unknown popover value acts as manual.
@@ -62,18 +66,18 @@ extension HushPage {
           let sheet = null, sheetRoot = null;
           const lift = el => {
             try {
-              if (!(el instanceof HTMLElement) || typeof el.showPopover !== "function") return false;
-              if (el.matches(":modal") || el.hasAttribute("popover") || el.localName === "dialog") return false;
+              if (!(el instanceof HTMLElement) || typeof dom.get(el, "showPopover") !== "function") return false;
+              if (shownAs(el, ":modal") || dom.call(el, "hasAttribute", "popover") || el instanceof HTMLDialogElement) return false;
               const computed = getComputedStyle(el), before = kept.map(name => [name, computed.getPropertyValue(name)]);
-              el.setAttribute("popover", "hush");
-              el.showPopover();
-              if (!el.matches(":popover-open")) throw 0;
+              dom.call(el, "setAttribute", "popover", "hush");
+              dom.call(el, "showPopover");
+              if (!shownAs(el, ":popover-open")) throw 0;
               const changed = before.filter(([name, value]) => computed.getPropertyValue(name) !== value);
-              sheetRoot = el.getRootNode();
+              sheetRoot = dom.call(el, "getRootNode");
               sheet = new CSSStyleSheet();
               sheet.replaceSync(':where([popover="hush"]) {' + changed.map(([name, value]) => name + ":" + value).join(";") +
                 '} :where([popover="hush"])::backdrop { background: #000 }');
-              sheetRoot.adoptedStyleSheets = [...sheetRoot.adoptedStyleSheets, sheet];
+              dom.set(sheetRoot, "adoptedStyleSheets", [...dom.get(sheetRoot, "adoptedStyleSheets"), sheet]);
               return true;
             } catch {
               lower(el);
@@ -81,17 +85,17 @@ extension HushPage {
             }
           };
           const lower = el => {
-            if (el.getAttribute("popover") === "hush") el.removeAttribute("popover");
-            if (sheet) sheetRoot.adoptedStyleSheets = sheetRoot.adoptedStyleSheets.filter(one => one !== sheet);
+            if (dom.call(el, "getAttribute", "popover") === "hush") dom.call(el, "removeAttribute", "popover");
+            if (sheet) dom.set(sheetRoot, "adoptedStyleSheets", dom.get(sheetRoot, "adoptedStyleSheets").filter(one => one !== sheet));
             sheet = sheetRoot = null;
           };
           const dress = el => {
-            if (el === document.documentElement) return;
-            const undo = { attribute: el.getAttribute("style"), text: el.style.cssText, before: inline(el), lifted: false };
+            if (el === root()) return;
+            const style = styleOf(el), undo = { attribute: dom.call(el, "getAttribute", "style"), text: style.cssText, before: inline(el), lifted: false };
             undo.lifted = lift(el);
-            for (const [name, value] of dressing) el.style.setProperty(name, value, "important");
-            if (el.localName === "video") { el.style.setProperty("object-fit", "contain", "important"); el.style.setProperty("background", "#000", "important"); }
-            if (isFrame(el)) el.style.setProperty("border", "0", "important");
+            for (const [name, value] of dressing) style.setProperty(name, value, "important");
+            if (el instanceof HTMLVideoElement) { style.setProperty("object-fit", "contain", "important"); style.setProperty("background", "#000", "important"); }
+            if (isFrame(el)) style.setProperty("border", "0", "important");
             undo.after = inline(el);
             dressed = undo;
           };
@@ -99,26 +103,27 @@ extension HushPage {
           const undress = el => {
             const undo = dressed;
             dressed = null;
-            if (el === document.documentElement || !undo) return;
+            if (el === root() || !undo) return;
+            const style = styleOf(el);
             if (undo.lifted) lower(el);
             for (const [name, ours] of undo.after) {
               const was = undo.before.get(name);
               if (was && was[0] === ours[0] && was[1] === ours[1]) continue;
-              if (el.style.getPropertyValue(name) !== ours[0] || el.style.getPropertyPriority(name) !== ours[1]) continue;
-              if (was) el.style.setProperty(name, was[0], was[1]); else el.style.removeProperty(name);
+              if (style.getPropertyValue(name) !== ours[0] || style.getPropertyPriority(name) !== ours[1]) continue;
+              if (was) style.setProperty(name, was[0], was[1]); else style.removeProperty(name);
             }
-            if (el.style.cssText !== undo.text) return;
-            if (undo.attribute === null) el.removeAttribute("style"); else el.setAttribute("style", undo.attribute);
+            if (style.cssText !== undo.text) return;
+            if (undo.attribute === null) dom.call(el, "removeAttribute", "style"); else dom.call(el, "setAttribute", "style", undo.attribute);
           };
           // A page can remove the element or move it, which drops it from the top layer, so full screen ends or the popover comes back.
           const watch = new MutationObserver(() => {
             if (!current) return;
-            if (!current.isConnected) return void leave(true);
-            if (dressed?.lifted && !current.matches(":popover-open")) try { current.showPopover() } catch {}
+            if (!dom.get(current, "isConnected")) return void leave(true);
+            if (dressed?.lifted && !shownAs(current, ":popover-open")) try { dom.call(current, "showPopover") } catch {}
           });
           const fire = (el, name) => {
-            const target = el.isConnected ? el : document;
-            for (const type of [name, "webkit" + name]) target.dispatchEvent(new Event(type, { bubbles: true, composed: true }));
+            const target = dom.get(el, "isConnected") ? el : document;
+            for (const type of [name, "webkit" + name]) dom.call(target, "dispatchEvent", new Event(type, { bubbles: true, composed: true }));
           };
           const ask = what => new Promise(resolve => {
             if (isTop) {
@@ -138,7 +143,10 @@ extension HushPage {
             current = el;
             dress(el);
             watch.disconnect();
-            for (let root = el.getRootNode(); root; root = root.host?.getRootNode()) watch.observe(root, { childList: true, subtree: true });
+            for (let node = el, tree; node; node = dom.get(tree, "host")) {
+              tree = dom.call(node, "getRootNode");
+              watch.observe(tree, { childList: true, subtree: true });
+            }
             fire(el, "fullscreenchange");
             return true;
           };
@@ -153,7 +161,7 @@ extension HushPage {
             fire(el, "fullscreenchange");
           };
           async function request() {
-            if (!(this instanceof Element) || !this.isConnected) throw new TypeError("The element is not in a document");
+            if (!(this instanceof Element) || !dom.get(this, "isConnected")) throw new TypeError("The element is not in a document");
             if (navigator.userActivation && !navigator.userActivation.isActive) {
               fire(this, "fullscreenerror");
               throw new TypeError("Full screen needs a click or a key press");
@@ -175,10 +183,10 @@ extension HushPage {
             if (what === "left") { if (e.source === parent && current) leave(false); return; }
             const port = e.ports[0];
             if (!port) return;
-            const frame = [...document.querySelectorAll("iframe, frame")].find(f => f.contentWindow === e.source);
+            const frame = [...dom.call(document, "querySelectorAll", "iframe, frame")].find(f => f.contentWindow === e.source);
             if (!frame) return port.postMessage(false);
             if (what === "enter") {
-              const allowed = frame.hasAttribute("allowfullscreen") || /(^|;)\\s*fullscreen/.test(frame.getAttribute("allow") || "") || sameOrigin(frame);
+              const allowed = dom.call(frame, "hasAttribute", "allowfullscreen") || /(^|;)\\s*fullscreen/.test(dom.call(frame, "getAttribute", "allow") || "") || sameOrigin(frame);
               if (!allowed) return port.postMessage(false);
               enter(frame).then(ok => port.postMessage(ok));
             } else if (what === "exit") {
@@ -203,12 +211,12 @@ extension HushPage {
               const handlers = new WeakMap();
               Object.defineProperty(proto, name, { configurable: true, get() { return handlers.get(this)?.fn ?? null }, set(fn) {
                 const old = handlers.get(this);
-                if (old) this.removeEventListener(name.slice(2), old.listener);
+                if (old) dom.call(this, "removeEventListener", name.slice(2), old.listener);
                 handlers.delete(this);
                 if (typeof fn !== "function") return;
                 const listener = e => fn.call(this, e);
                 handlers.set(this, { fn, listener });
-                this.addEventListener(name.slice(2), listener);
+                dom.call(this, "addEventListener", name.slice(2), listener);
               } });
             }
           }

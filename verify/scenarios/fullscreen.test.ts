@@ -156,7 +156,7 @@ test("removing the full screen element ends full screen, in a shadow root too", 
 });
 
 test("a frame under a transformed row fills the window as an iframe", async () => {
-  const page = await nested("/fullscreen-frame", "Frame");
+  const page = await nested("/fullscreen-frame?named=querySelectorAll", "Frame");
   const before = await page.evaluate("window.attrs()");
   await goFull();
   await hush.waitFor("the frame full screen", s => s.page.title === "frame true");

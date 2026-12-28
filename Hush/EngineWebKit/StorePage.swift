@@ -30,7 +30,7 @@ final class StorePage: NSObject, WKScriptMessageHandlerWithReply {
 
     // The store builds its page after the commit, so a script that runs while the document loads waits for it.
     static var start: String? {
-        script.map { "(() => { const run = () => {\n\($0)\n}; if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run, { once: true }); else run(); })();" }
+        script.map { "(() => { \(PageDOM.script)\nconst run = () => {\n\($0)\n}; if (dom.get(document, 'readyState') === 'loading') dom.call(document, 'addEventListener', 'DOMContentLoaded', run, { once: true }); else run(); })();" }
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
@@ -76,6 +76,6 @@ extension HushPage {
     func showStore(_ id: String, _ view: StoreView) {
         guard let web, Self.storePage(web.url), let data = try? JSONSerialization.data(withJSONObject: view.body),
               let json = String(data: data, encoding: .utf8) else { return }
-        web.runQuietly("window.hushStore?.(\"\(id)\", \(json))", in: nil, in: StorePage.world)
+        web.runQuietly("\(PageDOM.own("hushStore"))?.(\"\(id)\", \(json))", in: nil, in: StorePage.world)
     }
 }

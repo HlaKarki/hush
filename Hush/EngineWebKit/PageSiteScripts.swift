@@ -53,15 +53,17 @@ extension HushPage {
     }
 
     private static let siteScript = """
+        \(PageDOM.script)
         const key = Symbol.for("hush.site");
+        const sheets = [...dom.get(document, "adoptedStyleSheets")];
         let sheet = document[key];
         if (text === null) {
-          if (sheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
+          if (sheet) dom.set(document, "adoptedStyleSheets", sheets.filter(s => s !== sheet));
           return "cleared";
         }
         if (!sheet) sheet = document[key] = new CSSStyleSheet();
         sheet.replaceSync(text);
-        if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        if (!sheets.includes(sheet)) dom.set(document, "adoptedStyleSheets", [...sheets, sheet]);
         return "applied";
         """
 
@@ -90,28 +92,30 @@ extension HushPage {
     }
 
     private static let elementProbe = """
-        const hit = document.elementFromPoint(x, y);
-        const top = node => !node || node === document.body || node === document.documentElement;
+        \(PageDOM.script)
+        const hit = dom.call(document, "elementFromPoint", x, y);
+        const body = dom.get(document, "body"), html = dom.get(document, "documentElement");
+        const top = node => !node || node === body || node === html;
         if (top(hit)) return null;
-        const only = sel => { try { return document.querySelectorAll(sel).length === 1 } catch { return false } };
+        const only = sel => { try { return dom.call(document, "querySelectorAll", sel).length === 1 } catch { return false } };
         const path = el => {
           const parts = [];
-          for (let node = el; !top(node); node = node.parentElement) {
-            const id = node.id && "#" + CSS.escape(node.id);
-            if (id && only(id)) { parts.unshift(id); break }
+          for (let node = el; !top(node); node = dom.get(node, "parentElement")) {
+            const id = dom.get(node, "id"), kind = dom.get(node, "localName");
+            if (id && only("#" + CSS.escape(id))) { parts.unshift("#" + CSS.escape(id)); break }
             let n = 1;
-            for (let sib = node.previousElementSibling; sib; sib = sib.previousElementSibling) if (sib.localName === node.localName) n++;
-            parts.unshift(CSS.escape(node.localName) + ":nth-of-type(" + n + ")");
+            for (let sib = dom.get(node, "previousElementSibling"); sib; sib = dom.get(sib, "previousElementSibling")) if (dom.get(sib, "localName") === kind) n++;
+            parts.unshift(CSS.escape(kind) + ":nth-of-type(" + n + ")");
           }
           if (!parts[0].startsWith("#")) parts.unshift("body");
           const selector = parts.join(" > ");
-          return document.querySelector(selector) === el ? selector : null;
+          return dom.call(document, "querySelector", selector) === el ? selector : null;
         };
         const chain = [];
-        for (let node = hit; !top(node) && chain.length < 8; node = node.parentElement) {
+        for (let node = hit; !top(node) && chain.length < 8; node = dom.get(node, "parentElement")) {
           const selector = path(node);
           if (!selector) break;
-          const r = node.getBoundingClientRect();
+          const r = dom.call(node, "getBoundingClientRect");
           chain.push({ selector, x: r.x, y: r.y, w: r.width, h: r.height });
         }
         return JSON.stringify(chain);

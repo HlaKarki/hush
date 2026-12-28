@@ -65,7 +65,7 @@ enum FindMark {
         const documents = [];
         const visit = doc => {
           documents.push(doc);
-          for (const frame of doc.querySelectorAll("iframe, frame")) {
+          for (const frame of dom.call(doc, "querySelectorAll", "iframe, frame")) {
             let inner = null;
             try { inner = frame.contentDocument; } catch {}
             if (inner) visit(inner);
@@ -78,9 +78,9 @@ enum FindMark {
     private static let focused = """
         let focused = document;
         for (;;) {
-          const element = focused.activeElement;
+          const element = dom.get(focused, "activeElement");
           let inner = null;
-          if (element && /^I?FRAME$/.test(element.tagName)) { try { inner = element.contentDocument; } catch {} }
+          if (/^I?FRAME$/.test(dom.get(element, "tagName"))) { try { inner = element.contentDocument; } catch {} }
           if (!inner) break;
           focused = inner;
         }
@@ -88,17 +88,19 @@ enum FindMark {
 
     // A click in the page leaves a selection there, and the next step then starts from the click as in Chromium.
     private static let prepareScript = """
+          \(PageDOM.script)
           \(focused)
-          const kept = globalThis.hushFindKept, selection = focused.getSelection();
-          if (kept && selection && !selection.rangeCount && kept.startContainer.isConnected && kept.startContainer.ownerDocument === focused) selection.addRange(kept);
+          const kept = \(PageDOM.own("hushFindKept")), start = kept?.startContainer, selection = dom.call(focused, "getSelection");
+          if (kept && selection && !selection.rangeCount && dom.get(start, "isConnected") && dom.get(start, "ownerDocument") === focused) selection.addRange(kept);
           if (fresh && selection && selection.rangeCount) selection.collapseToStart();
           return true;
         """
 
     // A find in progress has moved its match out of the selection already, so an empty selection leaves the kept match alone.
     private static let keepScript = """
+          \(PageDOM.script)
           \(focused)
-          const selection = focused.getSelection();
+          const selection = dom.call(focused, "getSelection");
           if (selection && selection.rangeCount) globalThis.hushFindKept = selection.getRangeAt(0).cloneRange();
           return true;
         """
@@ -107,25 +109,26 @@ enum FindMark {
     private static let markScript = """
           const fold = s => s.replace(/\\s+/g, " ").toLowerCase();
           const wanted = fold(text);
+          \(PageDOM.script)
           \(documents)
           \(focused)
-          const selection = focused.getSelection();
+          const selection = dom.call(focused, "getSelection");
           const current = selection && selection.rangeCount && fold(selection.toString()) === wanted ? selection.getRangeAt(0).cloneRange() : null;
           globalThis.hushFindKept = current;
           if (current) selection.removeAllRanges();
           let count = 0, index = -1;
           for (const doc of documents) {
-            const view = doc.defaultView;
+            const view = dom.get(doc, "defaultView");
             if (!view || !view.CSS || !view.CSS.highlights) continue;
             const ranges = [], seen = new Map();
             const shown = element => {
-              if (!seen.has(element)) seen.set(element, !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|TITLE)$/.test(element.tagName) && element.checkVisibility({ visibilityProperty: true }));
+              if (!seen.has(element)) seen.set(element, !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TEXTAREA|TITLE)$/.test(dom.get(element, "tagName")) && dom.call(element, "checkVisibility", { visibilityProperty: true }));
               return seen.get(element);
             };
-            const walk = doc.createTreeWalker(doc.body || doc.documentElement, NodeFilter.SHOW_TEXT);
+            const walk = dom.call(doc, "createTreeWalker", dom.get(doc, "body") || dom.get(doc, "documentElement"), NodeFilter.SHOW_TEXT);
             while (count < 1000 && walk.nextNode()) {
-              const node = walk.currentNode, data = node.data, lower = data.toLowerCase();
-              if (!node.parentElement || !shown(node.parentElement) || lower.length !== data.length) continue;
+              const node = walk.currentNode, data = node.data, lower = data.toLowerCase(), parent = dom.get(node, "parentElement");
+              if (!parent || !shown(parent) || lower.length !== data.length) continue;
               let folded = "";
               const at = [];
               for (let i = 0; i < lower.length; i++) {
@@ -135,7 +138,7 @@ enum FindMark {
                 at.push(i);
               }
               for (let i = folded.indexOf(wanted); i >= 0 && count < 1000; i = folded.indexOf(wanted, i + 1)) {
-                const range = doc.createRange();
+                const range = dom.call(doc, "createRange");
                 range.setStart(node, at[i]);
                 range.setEnd(node, at[i + wanted.length - 1] + 1);
                 const overlaps = doc === focused && current && range.compareBoundaryPoints(Range.END_TO_START, current) < 0 && range.compareBoundaryPoints(Range.START_TO_END, current) > 0;
@@ -157,15 +160,16 @@ enum FindMark {
         """
 
     private static let clearScript = """
+          \(PageDOM.script)
           \(documents)
           for (const doc of documents) {
-            const highlights = doc.defaultView && doc.defaultView.CSS && doc.defaultView.CSS.highlights;
+            const highlights = dom.get(doc, "defaultView")?.CSS?.highlights;
             if (highlights) { highlights.delete("\(all)"); highlights.delete("\(active)"); }
           }
-          const kept = globalThis.hushFindKept;
+          const kept = \(PageDOM.own("hushFindKept")), start = kept?.startContainer;
           if (end) {
             globalThis.hushFindKept = null;
-            const selection = kept && kept.startContainer.isConnected ? kept.startContainer.ownerDocument.getSelection() : null;
+            const selection = dom.get(start, "isConnected") ? dom.call(dom.get(start, "ownerDocument"), "getSelection") : null;
             if (selection && !selection.rangeCount) selection.addRange(kept);
           }
           return true;

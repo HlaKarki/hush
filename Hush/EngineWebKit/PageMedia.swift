@@ -23,7 +23,7 @@ struct PageMedia {
     // A muted element and a video with no audio track take no part, so a silent clip WebKit pauses out of sight shows no media bar.
     static let script = """
         (() => {
-          if (window.__hushMedia) return;
+          if (\(PageDOM.own("__hushMedia"))) return;
           const post = body => { try { window.webkit.messageHandlers.\(handler).postMessage(body); } catch {} };
           const none = { playing: null, previous: false, next: false };
           const handlers = {};
@@ -64,7 +64,7 @@ struct PageMedia {
             report();
           };
           const kinds = ["play", "playing", "pause", "ended", "emptied", "volumechange", "loadedmetadata", ...(tracked ? [] : ["timeupdate"])];
-          for (const kind of kinds) document.addEventListener(kind, seen, true);
+          for (const kind of kinds) EventTarget.prototype.addEventListener.call(document, kind, seen, true);
           const play = HTMLMediaElement.prototype.play;
           HTMLMediaElement.prototype.play = function () {
             // An element outside the document sends its events to nobody else, so it gets its own listeners.
@@ -143,7 +143,7 @@ extension HushPage {
 
     func controlMedia(_ control: MediaControl) {
         Log.line("media \(control.rawValue)")
-        web?.evaluateJavaScript("window.__hushMedia?.control(\"\(control.rawValue)\"); true", in: nil, in: .page) { _ in }
+        web?.evaluateJavaScript("\(PageDOM.own("__hushMedia"))?.control(\"\(control.rawValue)\"); true", in: nil, in: .page) { _ in }
     }
 
     fileprivate func mediaReported(playing: Bool?, previous: Bool, next: Bool) {

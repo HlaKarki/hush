@@ -7,6 +7,9 @@ import { linkScheme } from "./linkcatcher";
 // loads moves its title on once that paint is done, and the test waits for the new title.
 const onPaint = (from: string, to: string) => `<script>new PerformanceObserver(l => { if (document.title === ${JSON.stringify(from)} && l.getEntries().some(e => e.name === "first-contentful-paint")) document.title = ${JSON.stringify(to)} }).observe({ type: "paint", buffered: true })</script>`;
 
+// A form named after a member of document takes that member's place in every script world. ?named=a,b adds these to a page.
+const named = (...names: string[]) => names.map(name => `<form name="${name}"></form>`).join("");
+
 // A page that writes its scroll, typed text, history length, session cookie and the time it loaded into its title, so a scenario with no CDP
 // client can read them, and a title from before a launch tells a tab that sleeps from one that loaded.
 const keep = (name: string) => `<title>${name}</title><input id="box" style="position:fixed;left:0;top:0"><div style="height:6000px"></div><script>
@@ -135,7 +138,7 @@ const pages: Record<string, string> = {
     `<link rel="icon" sizes="192x192" href="/icon/800080.svg"><link rel="apple-touch-icon" href="/icon/ffa500.svg">`,
   "/late": `<title>Late</title><link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%23e33'/></svg>"><script>setTimeout(() => document.title = "Late title", 400)</script>`,
   "/paste": `<title>Paste</title><div id="box" contenteditable style="position:fixed;inset:0"></div>`,
-  "/find": `<title>Find</title><p>apple one</p><p>Apple two</p><p>pear</p><p>apple three</p>`,
+  "/find": `<title>Find</title><p>apple one</p><p>Apple two</p><p>pear</p><p>apple three</p>${named("querySelectorAll", "defaultView")}`,
   "/lend": `<title>clicks:0</title><h1>lent page</h1><button id="alert" style="position:fixed;left:0;top:0;width:100%;height:50%" onclick="alert('lent alert')">alert</button><button id="count" style="position:fixed;left:0;top:50%;width:100%;height:50%" onclick="document.title = 'clicks:' + ++clicks">count</button><script>let clicks = 0</script>`,
   "/login-two": `<title>Two sign-ins</title><iframe src="/auth-a"></iframe><iframe src="/auth-b"></iframe>`,
   "/login-framed": `<title>Framed sign-in</title><iframe src="/auth-frame"></iframe><script>setTimeout(() => location.href = "/hello", 3000)</script>`,
@@ -235,7 +238,7 @@ const pages: Record<string, string> = {
   "/tone": `<title>Tone</title><script>const ctx = new AudioContext(), osc = ctx.createOscillator(), gain = ctx.createGain();
     gain.gain.value = 0.001; osc.frequency.value = 40; osc.connect(gain).connect(ctx.destination); osc.start();</script>`,
   // A looping 30 s clip, quiet like /tone, which has no audio track in WebKit.
-  "/video": `<title>Video</title><video src="/clip.webm" loop style="width:320px;height:180px"></video><script>const v = document.querySelector("video");
+  "/video": `<title>Video</title><video src="/clip.webm" loop style="width:320px;height:180px"></video>${named("exitPictureInPicture")}<script>const v = document.querySelector("video");
     v.volume = 0.01; v.play().then(() => document.title = "Video playing", e => document.title = "Video " + e.name)</script>`,
   // Two clips, for a page that floats one video while the other floats.
   "/videos": `<title>Videos</title><video id="a" src="/clip.webm" loop style="width:320px;height:180px"></video><video id="b" src="/clip.webm" loop style="width:320px;height:180px"></video>
@@ -286,7 +289,7 @@ const pages: Record<string, string> = {
   "/kin": `<title>Kin</title><input id="t"><button id="peek" style="position:fixed;left:0;top:10%;width:100%;height:20%" onclick="window.open(location.origin.replace('127.0.0.1', 'localhost') + '/kin?' + location.search.slice(1) + '-peek')">peek</button><button id="tab" style="position:fixed;left:0;top:40%;width:100%;height:20%" onclick="window.open('/kin?' + location.search.slice(1) + '-tab')">tab</button><button id="window" style="position:fixed;left:0;top:70%;width:100%;height:20%" onclick="window.open('/kin?' + location.search.slice(1) + '-window', 'kin', 'width=480,height=360')">window</button><script>document.title = "Kin " + location.search.slice(1)</script>`,
   "/stall": `<title>Stalled</title><p>Stalled</p><script async src="/drip"></script>`,
   "/little": `<title>Little</title><a id="blank" href="/third" target="_blank" style="position:fixed;left:0;top:0;width:100%;height:50%;display:block">third in a new tab</a><button id="alert" style="position:fixed;left:0;top:50%;width:100%;height:50%" onclick="alert('little alert')">alert</button>`,
-  "/zap": `<title>Zap</title><div id="banner" style="position:fixed;left:0;right:0;top:0;height:100px;margin:0;background:#fc0;font:20px -apple-system">cookie banner</div><p style="margin:140px 40px 0;font:24px -apple-system">plain words</p><a id="link" href="/second" style="display:block;margin:40px;font:24px -apple-system">second page</a><section id="promo" style="margin:40px;padding:20px;background:#eef"><h2 style="margin:0 0 8px;font:20px -apple-system">promo title</h2><span style="font:18px -apple-system">promo words</span></section>`,
+  "/zap": `<title>Zap</title><div id="banner" style="position:fixed;left:0;right:0;top:0;height:100px;margin:0;background:#fc0;font:20px -apple-system">cookie banner</div><p style="margin:140px 40px 0;font:24px -apple-system">plain words</p><a id="link" href="/second" style="display:block;margin:40px;font:24px -apple-system">second page</a><section id="promo" style="margin:40px;padding:20px;background:#eef"><h2 style="margin:0 0 8px;font:20px -apple-system">promo title</h2><span style="font:18px -apple-system">promo words</span></section>${named("elementFromPoint", "adoptedStyleSheets")}`,
   "/capture": `<title>Capture</title><style>body{margin:0;background:#fff}#red{position:absolute;left:40px;top:40px;width:200px;height:100px;background:#f00}#dot{width:20px;height:20px;background:#00f}#green{position:absolute;left:300px;top:40px;width:200px;height:100px;background:#0f0}</style><div id=red><div id=dot></div></div><div id=green></div>`,
   "/boost": `<title>Boost</title><meta http-equiv="Content-Security-Policy" content="style-src 'none'; script-src 'none'"><h1>boost me</h1>`,
   "/jar": `<title>Jar</title><a id="blank" href="/third" target="_blank" style="position:fixed;left:0;top:0;width:100%;height:50%;display:block">third in a new tab</a><script>document.title = "Jar " + (document.cookie || "empty")</script>`,
@@ -538,7 +541,9 @@ export function serveFixtures() {
       // WebKit fetches a tab's icon outside the page's network and past the test's host map, so the icons sit on the server's own address.
       const own = url.pathname.startsWith("/icons-") ? pages[url.pathname]?.replaceAll(`"/icon/`, `"http://127.0.0.1:${server.port}/icon/`) : pages[url.pathname];
       // WebKit draws no frame of a ?held page until release() answers its stylesheet.
-      const body = url.searchParams.has("held") && own ? `${own}<link rel="stylesheet" href="/held">` : own;
+      const held = url.searchParams.has("held") && own ? `${own}<link rel="stylesheet" href="/held">` : own;
+      const names = url.searchParams.get("named")?.split(",");
+      const body = names && held ? held + named(...names) : held;
       // A restore reads a page from the cache when it can, which skips the hold, so a kept page answers with a header that keeps it out.
       const kept = url.pathname.startsWith("/keep-");
       const page = () => body ? new Response(`<!doctype html>${body}`, { headers: { "content-type": "text/html", ...(kept ? { vary: "*" } : {}) } })

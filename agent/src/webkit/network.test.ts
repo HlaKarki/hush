@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { urlMatcher, type UrlMatcher } from "../edge/playwright";
 import { Network, urlMatches } from "./network";
 import type { Page } from "./page";
 
@@ -20,6 +21,34 @@ test("a pattern matches a URL the way Playwright's own matcher does", () => {
 test("a match runs Playwright's matcher and loads none of its other code", () => {
   expect(urlMatches("**/{a,b}/*", "http://a/b/c")).toBe(true);
   expect(Object.keys(require.cache).filter(path => path.includes("playwright-core"))).toEqual([]);
+});
+
+// This loads the whole bundle, so it stays after the test that checks nothing did.
+test("the cut out matcher answers and fails as the one in Playwright's whole bundle does", () => {
+  const cut = urlMatcher();
+  const whole: UrlMatcher = require("playwright-core/lib/coreBundle").iso.urlMatches;
+  const urls = [
+    "http://a/", "http://a/b/c", "http://a/b/c.js?v=2", "https://ex.com/api?x=1", "https://ex.com/API?x=1#h", "https://ex.com/a,b/{c}", "https://ex.com/a%20b",
+    "https://user:pw@ex.com/x", "https://[::1]:80/x", "ws://a/b", "about:blank", "data:text/html,hi", "file:///tmp/a.html", "not a url", "",
+  ];
+  const matches = [
+    "", "*", "**", "**/*", "**/b/*", "**/*.{js,css}", "**/api?x=*", "**/api\\?x=1", "**/[ab]", "*.js", "*://a/**", "http://*/b/c", "{http,https}://a/b/c",
+    "http://a", "HTTP://A/b/c", "http://a:80/", "http://a/b/../b/c", "http://a/b/c#x", "/b/c", "b/c", "./c", "../c", "a,b", "\\", "$^+.|()", "about:*", "data:**", "file:///**",
+    "{a", "a}", "{a{b}}", new String("**/b/*"),
+    /b/, /B/i, /^http:\/\/a/, (url: URL) => url.searchParams.has("x"), () => { throw new TypeError("from the caller"); },
+    new URLPattern({ pathname: "/b/*" }), new URLPattern("https://ex.com/*"), undefined, null, 5, {},
+  ];
+  const said = (matcher: UrlMatcher, ...args: Parameters<UrlMatcher>) => {
+    try { return matcher(...args); } catch (error) { return `${(error as Error).name}: ${(error as Error).message}`; }
+  };
+  const table = (matcher: UrlMatcher) => [undefined, "http://a/b/", "https://ex.com", "not a base"].flatMap(base =>
+    matches.flatMap(match => urls.flatMap(url => [false, true].map(webSocket =>
+      `${match} on ${url} from ${base}${webSocket ? " as a socket" : ""}: ${said(matcher, base, url, match, webSocket)}`))));
+  const answers = table(whole);
+  expect(table(cut)).toEqual(answers);
+  for (const kind of [": true", ": false", "Error: Invalid glob pattern", "TypeError: from the caller", "url parameter should be"]) {
+    expect(answers.some(answer => answer.includes(kind))).toBe(true);
+  }
 });
 
 test("a redirect ends its first hop and links the next one, which takes the response", async () => {

@@ -24,13 +24,20 @@ export class Secrets {
   }
 }
 
-// A value reaches a result raw, inside JSON, in a URL or in a form body, so each of those spellings gets hidden.
+// A string inside an object that console prints, but for its quotes.
+const printed = (text: string) => text.replace(/[\0-\x1f\\\x7f-\x9f]/g, char =>
+  "\b\t\n\f\r\\".includes(char) ? JSON.stringify(char).slice(1, -1) : `\\x${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+
+// A value reaches a result or a logged line raw, inside JSON or a printed object, in a URL or in a form body, so each of those spellings gets hidden.
 export function scrub(text: string, secrets: Iterable<string>): string {
   const forms = new Set<string>();
   for (const secret of secrets) {
     if (secret.length < shortestSecret) continue;
     forms.add(secret);
     forms.add(JSON.stringify(secret).slice(1, -1));
+    forms.add(printed(secret));
+    // console escapes a single quote only when the text holds all three kinds.
+    forms.add(printed(secret).replaceAll("'", "\\'"));
     forms.add(encodeURIComponent(secret));
     forms.add(new URLSearchParams({ v: secret }).toString().slice(2));
   }

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { inspect } from "node:util";
 import { Secrets, scrub } from "./secrets";
 
 test("a password in a snapshot line comes back hidden", () => {
@@ -10,6 +11,12 @@ test("a password inside JSON, a URL or a form body comes back hidden", () => {
   expect(scrub(JSON.stringify({ value: secret }), [secret])).toBe(`{"value":"(hidden password)"}`);
   expect(scrub(`url: http://127.0.0.1/hello?password=${encodeURIComponent(secret)}`, [secret])).toBe("url: http://127.0.0.1/hello?password=(hidden password)");
   expect(scrub(new URLSearchParams({ user: "s4-user", password: secret }).toString(), [secret])).toBe("user=s4-user&password=(hidden password)");
+});
+
+test("a password inside an object that console prints comes back hidden, whatever quotes it holds", () => {
+  for (const secret of [`p'a"s\`s`, `p'a"s\${x}`, `p"a\\ss`, `p'a"\\ss`, `p'a\\ss`, "pa\tss", "pa\u0001\u007fss"]) {
+    expect(scrub(inspect({ value: secret }), [secret])).toMatch(/^{ value: (['"\`])\(hidden password\)\1 }$/);
+  }
 });
 
 test("the longer of two overlapping passwords is hidden whole", () => {

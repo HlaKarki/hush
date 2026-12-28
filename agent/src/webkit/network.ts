@@ -32,7 +32,7 @@ class WkRequest {
   private ended = false;
   private waiting: Array<(response: WkResponse | null) => void> = [];
 
-  constructor(private readonly line: Record<string, any>, readonly page: Page, private readonly from: WkRequest | null) {
+  constructor(private readonly line: Record<string, any>, private readonly from: WkRequest | null) {
     this.proxy = strict(this, "request");
   }
 
@@ -137,7 +137,7 @@ export class Network {
     switch (line.type) {
       case "request": {
         const from = line.from ? this.open.get(String(line.from)) ?? null : null;
-        const request = new WkRequest(line, this.page, from);
+        const request = new WkRequest(line, from);
         if (from) {
           // Playwright ends a redirected request as finished once the next hop starts, so this one ends the same way.
           this.open.delete(String(line.from));

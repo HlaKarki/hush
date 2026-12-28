@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +22,9 @@ import { Feed, MissingError, never, Page, settled, strict, WkDialog, type Locato
 type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; snapshot?: string; snapshotURL?: string; dialog?: Held; filledURL?: string };
 type Held = { dialog: WkDialog; kind: string; message: string };
 type Outcome = { value?: unknown; failure?: unknown };
-type Script = { from: number; refused?: ControlError; stopped?: true; bound: WeakSet<object>; wire: WebKitSession; context: Context };
+type Script = { from: number; refused?: ControlError; stopped?: true; over?: true; bound: WeakSet<object>; wire: ScriptWire; wires: Map<Entry, ScriptWire>; context: Context };
+// Who a call is for: a script, or a listener it left on a page, which a takeover doesn't refuse. The session's own calls have none.
+type Asker = { script: Script; listener: boolean };
 type Work = (page: Page | undefined, context: Context) => Promise<unknown>;
 type HandBack = { page?: string; did?: string };
 // Hush says what the user did with an ask. An older one says nothing.
@@ -50,10 +51,9 @@ export class WebKitSession implements Wire {
   private queue: TaskEvent[] = [];
   private dropped = 0;
   private paused: Paused | undefined;
-  // Set for what a script itself sends. Once a takeover refuses one of its steps, none of the later ones reach the page.
-  private readonly scripts = new AsyncLocalStorage<Script>();
-  // Set for a script and for the page listeners it leaves behind, so a stop reaches both.
-  private readonly owners = new AsyncLocalStorage<Script>();
+  private readonly running: Script[] = [];
+  // The script whose listener hears an event right now.
+  hearing: Script | undefined;
   // Hush reports a new page before it answers the task.open that asked, so the report of a stopped script's page finds that script here.
   private readonly opening = new Set<{ script?: Script }>();
   private readonly clocks = new Set<Clock>();
@@ -181,39 +181,40 @@ export class WebKitSession implements Wire {
     return [...this.byId.values()].map(entry => ({ id: entry.id, url: entry.page.url(), current: entry === this.current }));
   }
 
-  get stopped(): boolean {
-    return this.owners.getStore()?.stopped === true;
+  // Only a script stops, and its calls come through its ScriptWire.
+  readonly stopped = false;
+
+  bind<T>(listener: (value: T) => void): (value: T) => void {
+    return listener;
   }
 
-  // Bun runs some callbacks, like an AbortSignal's or a MessagePort's, outside the script's async context, so what a script holds puts it back.
+  context() {
+    return undefined;
+  }
+
   private script(): Script {
-    const script = { from: this.handBacks, bound: new WeakSet() } as Script;
-    const as = <T>(work: () => T): T => this.owners.getStore() ? work() : this.owners.run(script, () => this.scripts.run(script, work));
-    script.wire = new Proxy<WebKitSession>(this, {
-      get: (session, key) => {
-        const value = as(() => Reflect.get(session, key));
-        return typeof value === "function" ? (...given: unknown[]) => as(() => value.apply(session, given)) : value;
-      },
-    });
+    const script = { from: this.handBacks, bound: new WeakSet(), wires: new Map() } as unknown as Script;
+    script.wire = new ScriptWire(this, script);
     script.context = new Context(script.wire).proxy;
     return script;
   }
 
-  private view(entry: Entry): Page {
-    const script = this.owners.getStore();
-    return script ? entry.page.as(script.wire) : entry.page.proxy;
+  newest(): Script | undefined {
+    return this.running.findLast(script => !script.stopped);
   }
 
-  bind<T>(listener: (value: T) => void): (value: T) => void {
-    const script = this.owners.getStore();
-    if (!script) return listener;
-    const bound = (value: T) => {
-      if (script.stopped) return;
-      const own = value instanceof Page || value instanceof WkDialog ? value.as(script.wire) as T : value;
-      this.owners.run(script, () => listener(own));
-    };
-    script.bound.add(bound);
-    return bound;
+  handle(agent: string): string {
+    const entry = this.byAgent.get(agent);
+    return entry ? `use("${entry.id}")` : "context.newPage()";
+  }
+
+  // Each page gets its own wire, since a page can go to a later script while the rest stay.
+  private view(entry: Entry, asker?: Asker): Page {
+    if (!asker) return entry.page.proxy;
+    const { wires } = asker.script;
+    let wire = wires.get(entry);
+    if (!wire) wires.set(entry, wire = new ScriptWire(this, asker.script));
+    return entry.page.as(wire);
   }
 
   // A page keeps its listeners for as long as it is open, so a stopped script's go now with all they hold.
@@ -222,11 +223,11 @@ export class WebKitSession implements Wire {
     for (const { page } of this.byId.values()) page.drop(script.bound);
   }
 
-  async call(page: string, verb: string, args: Record<string, unknown> = {}, ms?: number): Promise<any> {
-    if (this.stopped) return never();
+  async call(page: string, verb: string, args: Record<string, unknown> = {}, ms?: number, asker?: Asker): Promise<any> {
+    if (asker?.script.stopped) return never();
     this.check();
-    this.refuseStopped();
-    const script = this.scripts.getStore();
+    this.refuseStopped(asker);
+    const script = asker?.listener ? undefined : asker?.script;
     try {
       // Hush lets only the Ask Claude chat that lent a tab act in it, so a lent tab's verbs say which chat is asking.
       return await this.control.call(`wk.${verb}`, withRun({ name: this.name, page, ...args, ...(script ? { script: true } : {}) }), ms ?? 15_000);
@@ -242,33 +243,28 @@ export class WebKitSession implements Wire {
     }
   }
 
-  context() {
-    return this.owners.getStore()?.context;
-  }
-
-  async newPage(): Promise<Page> {
+  async newPage(asker?: Asker): Promise<Page> {
     const seq = this.feed.seq;
-    if (this.stopped) return never();
-    this.refuseStopped();
-    const opening = { script: this.owners.getStore() };
+    if (asker?.script.stopped) return never();
+    this.refuseStopped(asker);
+    const opening = { script: asker?.script };
     this.opening.add(opening);
     const { targetID } = await this.control.call("task.open", { name: this.name, url: "about:blank" }).catch((error: unknown) => {
       if (!(error instanceof ControlError) || !stopsScript.has(error.code)) throw error;
-      const script = this.scripts.getStore();
-      if (script) script.refused = error;
+      if (asker && !asker.listener) asker.script.refused = error;
       throw new ToolError(error.code, error.reason);
     }).finally(() => this.opening.delete(opening));
-    const entry = this.track(targetID, true, !this.current || !this.stopped);
+    const entry = this.track(targetID, true, !this.current || !asker?.script.stopped);
     // The blank page's own load would end a goto that starts before it finishes, so the page is handed over loaded.
     await this.feed.wait(e => e.page === targetID && e.type === "nav" && e.phase === "finish", 2000, seq).catch(() => {});
-    return this.view(entry);
+    return this.view(entry, asker);
   }
 
-  async nextPage(after: number, ms: number): Promise<Page> {
+  async nextPage(after: number, ms: number, asker?: Asker): Promise<Page> {
     const event = await this.feed.wait(e => e.type === "page" && this.byAgent.has(e.page!), ms, after).catch(() => {
       throw new Error(`waitForEvent: Timeout ${ms}ms exceeded while waiting for event "popup"`);
     });
-    return this.view(this.byAgent.get(event.page!)!);
+    return this.view(this.byAgent.get(event.page!)!, asker);
   }
 
   dialogFor(page: Page): Promise<WkDialog> {
@@ -295,7 +291,7 @@ export class WebKitSession implements Wire {
     }
     const script = this.script();
     if (call?.cancelled) throw new Cancelled();
-    const run = this.owners.run(script, () => this.scripts.run(script, () => this.run(code, timeoutMs, script)));
+    const run = this.run(code, timeoutMs, script);
     const paused: Paused = { run, script, code: String(code), from: this.current?.page.url() ?? null, started: performance.now(), claimed: true };
     return this.follow(paused, call);
   }
@@ -385,12 +381,13 @@ export class WebKitSession implements Wire {
       late(this.ranPast(timeoutMs));
     });
     this.clocks.add(clock);
+    this.running.push(script);
     this.pace();
     try {
       const run = typeof code === "string" ? new AsyncFunction(...helperNames, code) : code as InstanceType<typeof AsyncFunction>;
       const { wire, context } = script;
       return { value: await Promise.race([ranOut, run(
-        this.current && this.view(this.current),
+        this.current && this.view(this.current, { script, listener: false }),
         context,
         () => wire.pages(),
         (id: string) => wire.use(id),
@@ -404,6 +401,8 @@ export class WebKitSession implements Wire {
     } finally {
       clock.stop();
       this.clocks.delete(clock);
+      this.running.splice(this.running.indexOf(script), 1);
+      script.over = true;
     }
   }
 
@@ -476,22 +475,22 @@ export class WebKitSession implements Wire {
     return [...this.byId.values()].find(entry => entry.dialog);
   }
 
-  async snapshot(options: { page?: string; full?: boolean; cap?: number } = {}): Promise<{ page: string; change: SnapshotChange; text: string }> {
+  async snapshot(options: { page?: string; full?: boolean; cap?: number } = {}, asker?: Asker): Promise<{ page: string; change: SnapshotChange; text: string }> {
     const entry = this.pick(options.page);
     this.refuseDialog(entry);
-    const text = await capture(entry.page);
-    await this.collect(entry);
+    const text = await capture(this.view(entry, asker));
+    await this.collect(entry, asker);
     const url = entry.page.url();
     const before = options.full || entry.snapshotURL !== url ? undefined : entry.snapshot;
     // The next result compares with the last text a caller got, and nobody reads a stopped script's.
-    if (!this.stopped) Object.assign(entry, { snapshot: text, snapshotURL: url });
+    if (!asker?.script.stopped) Object.assign(entry, { snapshot: text, snapshotURL: url });
     return { page: entry.id, change: clipChange(compareSnapshots(before, text), options.cap ?? toolSnapshotCap), text };
   }
 
-  async collect(only?: Entry) {
+  async collect(only?: Entry, asker?: Asker) {
     for (const entry of only ? [only] : [...this.byId.values()]) {
       if (entry.dialog || entry.page.closed) continue;
-      const fields = await within(1500, entry.page.call("fields") as Promise<{ values: string[]; filled: boolean }>,
+      const fields = await within(1500, this.view(entry, asker).call("fields") as Promise<{ values: string[]; filled: boolean }>,
         () => new Error("the fields took over 1.5 s")).catch(() => null);
       if (!fields) continue;
       this.secrets.add(fields.values);
@@ -544,13 +543,13 @@ export class WebKitSession implements Wire {
     return { url, title, shot };
   }
 
-  async screenshot(options: ShotOptions): Promise<string> {
+  async screenshot(options: ShotOptions, asker?: Asker): Promise<string> {
     const entry = this.pick(options.page);
     this.refuseDialog(entry);
     mkdirSync(this.shotsDir, { recursive: true });
     const file = `${++this.shots}.png`;
-    const clip = options.ref ? await this.ref(options.ref, entry).clip() : undefined;
-    return (await entry.page.shot({ fullPage: !clip && (options.fullPage ?? false), clip }, file)).path;
+    const clip = options.ref ? await this.ref(options.ref, entry, asker).clip() : undefined;
+    return (await this.view(entry, asker).shot({ fullPage: !clip && (options.fullPage ?? false), clip }, file)).path;
   }
 
   async cdp(_method: string, _params: object = {}, _page?: string): Promise<unknown> {
@@ -628,9 +627,10 @@ export class WebKitSession implements Wire {
     this.owed = undefined;
   }
 
-  private refuseStopped() {
-    const script = this.scripts.getStore();
-    if (!script) return;
+  // Once a takeover refuses one of a script's steps, none of the later ones reach the page.
+  private refuseStopped(asker?: Asker) {
+    if (!asker || asker.listener) return;
+    const { script } = asker;
     if (script.from !== this.handBacks) script.refused ??= new ControlError("paused", "the user had this page and handed it back, so nothing ran");
     if (script.refused) throw new ToolError(script.refused.code, script.refused.reason);
   }
@@ -945,7 +945,6 @@ export class WebKitSession implements Wire {
   }
 
   setTimeouts(timeout?: number, navigation?: number) {
-    if (this.stopped) return;
     if (timeout !== undefined) this.defaultTimeout = timeout;
     if (navigation !== undefined) this.navigationTimeout = navigation;
     for (const entry of this.byId.values()) {
@@ -954,29 +953,29 @@ export class WebKitSession implements Wire {
     }
   }
 
-  allPages(): Page[] {
-    return [...this.byId.values()].map(entry => this.view(entry));
+  allPages(asker?: Asker): Page[] {
+    return [...this.byId.values()].map(entry => this.view(entry, asker));
   }
 
-  private use(id: string): Page {
+  use(id: string, asker: Asker): Page {
     const entry = this.pick(id);
-    if (!this.stopped) this.current = entry;
-    return this.view(entry);
+    if (!asker.script.stopped) this.current = entry;
+    return this.view(entry, asker);
   }
 
-  private ref(id: string, entry = this.pick()): Locator {
+  ref(id: string, entry = this.pick(), asker?: Asker): Locator {
     const want = this.replayRefs?.[id];
     if (!want) {
-      this.note(id, entry);
-      return this.view(entry).locator(`aria-ref=${id}`);
+      this.note(id, entry, asker);
+      return this.view(entry, asker).locator(`aria-ref=${id}`);
     }
     const found = entry.snapshot ? findRef(entry.snapshot, want) : null;
     if (!found) throw new ToolError("ref_gone", `the ${want.role}${want.name ? ` "${want.name}"` : ""} is gone`);
-    return this.view(entry).locator(`aria-ref=${found}`);
+    return this.view(entry, asker).locator(`aria-ref=${found}`);
   }
 
-  private note(id: string, entry: Entry) {
-    if (this.notes && !this.stopped && !this.notes.has(id)) this.notes.set(id, entry.snapshot ? describeRef(entry.snapshot, id) : null);
+  private note(id: string, entry: Entry, asker?: Asker) {
+    if (this.notes && !asker?.script.stopped &&!this.notes.has(id)) this.notes.set(id, entry.snapshot ? describeRef(entry.snapshot, id) : null);
   }
 
   private pick(id?: string): Entry {
@@ -1016,10 +1015,72 @@ export class WebKitSession implements Wire {
   }
 }
 
+// The task as one script holds it. Its pages, locators and listeners all carry one of these, so a stop finds the script however its code came to run.
+class ScriptWire implements Wire {
+  // The later script that heard this page's own script was stopped.
+  private told?: Script;
+  constructor(private readonly session: WebKitSession, private script: Script) {}
+
+  private asker(): Asker {
+    const { hearing } = this.session;
+    if (hearing) return { script: hearing, listener: true };
+    // The page of a script that ended goes to the one that runs now, so that one's stop reaches it too.
+    if (this.script.over && !this.script.stopped) this.script = this.session.newest() ?? this.script;
+    return { script: this.script, listener: this.script.over === true };
+  }
+
+  get feed() { return this.session.feed; }
+  get tasksRoot() { return this.session.tasksRoot; }
+  get defaultTimeout() { return this.session.defaultTimeout; }
+  get stopped() { return this.asker().script.stopped === true; }
+
+  bind<T>(listener: (value: T) => void): (value: T) => void {
+    const { session } = this, { script } = this.asker();
+    const bound = (value: T) => {
+      if (script.stopped) return;
+      const own = value instanceof Page || value instanceof WkDialog ? value.as(this) as T : value;
+      const outer = session.hearing;
+      session.hearing = script;
+      try {
+        listener(own);
+      } finally {
+        session.hearing = outer;
+      }
+    };
+    script.bound.add(bound);
+    return bound;
+  }
+
+  async call(page: string, verb: string, args?: Record<string, unknown>, ms?: number): Promise<any> {
+    const asker = this.asker(), now = this.session.newest();
+    // The stopped script can still hold this page, so a later one takes its own. It hears so once, since a loop that catches this would spin.
+    if (asker.script.stopped && now && this.told !== now) {
+      this.told = now;
+      throw new ToolError("page_stopped", `code that was stopped kept this page, so take it again with ${this.session.handle(page)}`);
+    }
+    return await this.session.call(page, verb, args, ms, asker);
+  }
+  context() { return this.asker().script.context; }
+  newPage() { return this.session.newPage(this.asker()); }
+  nextPage(after: number, ms: number) { return this.session.nextPage(after, ms, this.asker()); }
+  dialogFor(page: Page) { return this.session.dialogFor(page); }
+  log(entry: Record<string, unknown>) { this.session.log(entry); }
+  missed(page: string, at: { x: number; y: number }, through: boolean) { this.session.missed(page, at, through); }
+
+  pages() { return this.session.pages(); }
+  allPages() { return this.session.allPages(this.asker()); }
+  use(id: string) { return this.session.use(id, this.asker()); }
+  ref(id: string) { return this.session.ref(id, undefined, this.asker()); }
+  snapshot(options: { full?: boolean }) { return this.session.snapshot(options, this.asker()); }
+  screenshot(options: ShotOptions) { return this.session.screenshot(options, this.asker()); }
+  cdp(method: string, params?: object) { return this.session.cdp(method, params); }
+  setTimeouts(timeout?: number, navigation?: number) { if (!this.stopped) this.session.setTimeouts(timeout, navigation); }
+}
+
 // The parts of Playwright's BrowserContext that execute code reaches for.
 class Context {
   readonly proxy: Context;
-  constructor(private readonly session: WebKitSession) {
+  constructor(private readonly session: ScriptWire) {
     this.proxy = strict(this, "context");
   }
   pages() { return this.session.allPages(); }

@@ -1,31 +1,60 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const bundle = () => readFileSync(join(import.meta.dir, "../../node_modules/playwright-core/lib/coreBundle.js"), "utf8");
+export type UrlMatcher = (base: string | undefined, url: string, match: unknown, webSocket?: boolean) => boolean;
+export type Bundle = { text: string; version: string };
 
-// Playwright keeps the script it injects into a page as one string literal.
-export function pageSource(): string {
-  const text = bundle();
-  const start = text.indexOf("source3 = '");
-  if (start < 0) throw new Error("playwright-core's coreBundle.js has no injected script source, so the WebKit driver can't load");
-  const open = start + "source3 = ".length;
-  let end = open + 1;
-  for (; end < text.length; end++) {
-    if (text[end] === "\\") { end++; continue; }
-    if (text[end] === "'") break;
-  }
-  return new Function(`return ${text.slice(open, end + 1)}`)();
+export function installedBundle(): Bundle {
+  const folder = join(import.meta.dir, "../../node_modules/playwright-core");
+  return {
+    text: readFileSync(join(folder, "lib/coreBundle.js"), "utf8"),
+    version: JSON.parse(readFileSync(join(folder, "package.json"), "utf8")).version,
+  };
 }
 
-// The body of a function that returns Playwright's urlMatches. The matcher names helpers from other parts of the bundle, so the first line stands in for them.
-export function matcherSource(): string {
-  const text = bundle();
-  const mark = "\n// packages/isomorphic/urlMatch.ts\n";
-  const start = text.indexOf(mark);
-  const end = text.indexOf("\n// packages/", start + mark.length);
-  if (start < 0 || end < 0) throw new Error("playwright-core's coreBundle.js has no URL matcher where Hush reads it, so no URL pattern can match");
-  return `const isString = value => typeof value === "string" || value instanceof String, init_stringUtils = () => {}, __esm = files => Object.values(files)[0];
-${text.slice(start, end)}
-init_urlMatch();
-return urlMatches;`;
+// Playwright keeps the script it injects into a page as a string that one generated file sets.
+export function pageSource(bundle = installedBundle()): string {
+  return cut(bundle, "the script Hush runs in every page", "packages/playwright-core/src/generated/injectedScriptSource.ts", "", part => {
+    const names = [...part.matchAll(/^var (source\d*);$/gm)].map(found => found[1]!);
+    if (names.length !== 1) throw new Error(`it has ${names.length} source variables`);
+    return names[0]!;
+  }, source => {
+    if (typeof source !== "string" || !source.includes("InjectedScript: () => InjectedScript")) throw new Error("its source has no InjectedScript");
+    return source;
+  });
+}
+
+// The matcher names helpers from other files of the bundle, so these stand in for them.
+const helpers = `const isString = value => typeof value === "string" || value instanceof String, init_stringUtils = () => {};`;
+
+// Each pattern takes another way through the matcher, so a helper the cut leaves out fails here before any page needs it.
+const probes = [
+  "http://a/b", "**/b.{js,css}", "/b?c=*", "{http,https}://a/\\*", "about:blank", /b/, (url: URL) => url.pathname === "/b", new URLPattern({ pathname: "/b" }),
+];
+
+export function urlMatcher(bundle = installedBundle()): UrlMatcher {
+  return cut(bundle, "its URL matcher", "packages/isomorphic/urlMatch.ts", helpers, () => "urlMatches", matcher => {
+    if (typeof matcher !== "function") throw new Error("urlMatches is not a function");
+    for (const match of probes) {
+      for (const url of ["http://a/b", "not a url"]) {
+        if (typeof matcher(undefined, url, match) !== "boolean") throw new Error(`urlMatches gives no answer for ${match}`);
+      }
+    }
+    return matcher as UrlMatcher;
+  });
+}
+
+// Runs one file's part of the bundle, since loading all of it takes far longer, and gives `check` the value that `name` picks from the part.
+function cut<T>({ text, version }: Bundle, what: string, file: string, standIns: string, name: (part: string) => string, check: (value: unknown) => T): T {
+  try {
+    const parts = text.split(`\n// ${file}\n`);
+    if (parts.length !== 2) throw new Error(`it has ${parts.length - 1} parts named ${file}`);
+    const end = parts[1]!.indexOf("\n// packages/");
+    if (end < 0) throw new Error(`nothing marks the end of ${file}`);
+    const part = parts[1]!.slice(0, end);
+    const init = `init_${file.slice(file.lastIndexOf("/") + 1, -".ts".length)}`;
+    return check(new Function(`const __esm = files => Object.values(files)[0];\n${standIns}\n${part}\n${init}();\nreturn ${name(part)};`)());
+  } catch (error) {
+    throw new Error(`playwright-core ${version} doesn't hold ${what} the way Hush reads it: ${(error as Error).message}`, { cause: error });
+  }
 }

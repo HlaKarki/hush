@@ -1,5 +1,5 @@
 // WebKit gives Hush a load's address, method, kind, headers and status but no body and no hold on it, so these mirror only that much of Playwright.
-import { matcherSource } from "../edge/playwright";
+import { urlMatcher, type UrlMatcher } from "../edge/playwright";
 import { MissingError, strict, type Page } from "./page";
 
 export type UrlMatch = string | RegExp | ((url: URL) => boolean);
@@ -10,13 +10,11 @@ export const watchInstead = "watch loads with page.on(\"request\"), page.on(\"re
 export const noRouting = (what: string) =>
   new MissingError(`${what}() isn't available in Hush's WebKit engine, which can't stop, change or answer a request, so ${watchInstead}`);
 
-type Matcher = (base: string | undefined, url: string, match: UrlMatch) => boolean;
-let matcher: Matcher | undefined;
+let matcher: UrlMatcher | undefined;
 
-// Playwright keeps its URL matcher internal, so a Playwright update that moves it fails network.test.ts.
 export function urlMatches(match: UrlMatch | undefined, url: string): boolean {
   if (match === undefined) return true;
-  matcher ??= new Function(matcherSource())() as Matcher;
+  matcher ??= urlMatcher();
   return matcher(undefined, url, match);
 }
 

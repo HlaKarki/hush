@@ -220,10 +220,12 @@ test("a listener asks as itself, both beside a running script and after its own 
   };
   const request = { type: "request", id: "1", url: "https://example.com/a", method: "GET" };
   expect(await told(request)).toEqual([{ what: "heard", script: undefined }]);
-  const run = execute(`await new Promise(done => { globalThis.release = done }); await page.evaluate('"mine"')`);
+  const ready = running();
+  const run = execute(`${untilReleased} await page.evaluate('"mine"')`);
+  const release = await ready;
   push({ type: "dialog", kind: "alert", message: "Hi" });
   expect(await told(request)).toEqual([{ what: "dialog", script: undefined }, { what: "heard", script: undefined }]);
-  await execute("release()");
+  release();
   await run;
   expect(asked.at(-1)).toEqual({ what: "mine", script: true });
   await tools.close();

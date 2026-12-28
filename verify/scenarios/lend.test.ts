@@ -672,6 +672,32 @@ test("a tab lent, read through Hush's own verbs and given back keeps no activati
   await hush.key("w", "cmd");
 });
 
+// The page is up before the lend, so its element already answers to __hush when hush-agent's script gets there.
+test("Claude reads and clicks a lent page that has an element named __hush", async () => {
+  const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(
+    `<!doctype html><title>Taken</title><p id="__hush">words</p><button onclick="document.title = 'Pressed'">Press</button>`, { headers: { "content-type": "text/html" } }) });
+  try {
+    await hush.newTab(site.url.href);
+    const shown = await hush.waitFor("the page", s => s.page?.url === site.url.href && s.page.title === "Taken" && !s.page.loading);
+    const tab = shown.tabs.general.open.find((t: any) => t.url === site.url.href).id;
+    await hush.key("l", "cmd", "shift");
+    const lent = (await hush.waitFor("the lend", s => s.lends.length === 1)).lends[0].name;
+    const read = await mcp.tool("snapshot", { task: lent });
+    expect(read.isError).toBe(false);
+    expect(read.text).toContain("words");
+    await hush.menu(...center((row(await hush.state(), tab) as any).frame), "Allow Claude to Act");
+    await hush.waitFor("acting allowed", s => s.lends[0]?.mode === "actions");
+    const ref = /button "Press" \[ref=(e\d+)\]/.exec(read.text)?.[1];
+    const clicked = await mcp.tool("execute", { task: lent, code: `await ref(${JSON.stringify(ref)}).click(); return await page.title()` });
+    expect(clicked.text).toStartWith("value: Pressed\n");
+    await hush.key("l", "cmd", "shift");
+    await hush.waitFor("the lend gone", s => s.lends.length === 0);
+    await hush.key("w", "cmd");
+  } finally {
+    site.stop(true);
+  }
+});
+
 test("a lent tab names the data loads that failed while Claude read it, and none from before, and an unwatched tab has no load delegate", async () => {
   await hush.newTab(fixtures.url("/due"));
   const title = (s: any) => s.page?.url?.endsWith("/due") ? s.page.title : "";

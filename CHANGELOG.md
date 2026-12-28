@@ -13,6 +13,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 
 - Claude no longer opens a file on your Mac by its address. A task that may go anywhere could do that before. To show Claude a local page, open it in a tab and lend Claude the tab, or have Claude serve it on 127.0.0.1.
 - The code Claude runs on a page now gets Hush's own `URL` and `Buffer` in place of Bun's. They answer the same for addresses, text, base64 and hex. Some of what only Bun's had is gone. `Buffer` no longer reads or writes numbers, as `readUInt32BE` did, swaps bytes, handles UTF-16 or has `copyBytesFrom`, and such a call fails with an error that names it. Bun's file functions no longer take a `URL` as a path. A `URLSearchParams` sent as the body of a `fetch` no longer sets the form content type, so the code sets that header itself.
+- Once you have had a task's page, because you took it over, answered a sign-in or gave an OK, the code Claude runs next can't use a page object it kept from before. It gets an error that says you had the page and how to take it again.
 
 ### Fixed
 

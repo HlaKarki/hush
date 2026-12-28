@@ -18,10 +18,11 @@ export class Logged {
 
   get empty() { return !this.lines.length; }
 
-  take(): string {
+  take(): { text: string; count: number } {
     const text = (this.dropped ? `(${this.dropped} earlier lines left out)\n` : "") + this.lines.join("\n");
+    const count = this.dropped + this.lines.length;
     this.lines = [];
     this.size = this.dropped = 0;
-    return text;
+    return { text, count };
   }
 }

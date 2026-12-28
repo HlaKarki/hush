@@ -8,6 +8,8 @@ const cap = 500;
 // Every password a task's field held, kept in memory only, so each result can hide them all.
 export class Secrets {
   private seen = new Set<string>();
+  // The tasks whose code used a page since all their fields were last read.
+  readonly unread = new Set<{ readonly name: string; readonly gone: boolean }>();
 
   add(values: Iterable<string>) {
     for (const value of values) {

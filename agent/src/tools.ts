@@ -340,12 +340,14 @@ export class Tools {
   private readonly record: boolean;
 
   private readonly logged: Logged;
+  private readonly write: (text: string) => void;
   private calls = 0;
   private writing = Promise.resolve();
 
-  constructor(private readonly link: HushLink, options: { record?: boolean; logged?: Logged } = {}) {
+  constructor(private readonly link: HushLink, options: { record?: boolean; logged?: Logged; write?: (text: string) => void } = {}) {
     this.record = options.record ?? Boolean(config.run);
     this.logged = options.logged ?? new Logged();
+    this.write = options.write ?? log;
     link.onLost(() => {
       for (const session of this.sessions.values()) session.gone = true;
     });
@@ -372,13 +374,21 @@ export class Tools {
     }
   }
 
-  // No line says which task's code logged it, so every task's fields are read before the lines are hidden as a result is.
+  // No line says which task's code logged it, so every task's fields are read first, and one task that can't be read leaves out all the lines.
   private writeLogged(): Promise<void> {
     return this.writing = this.writing.then(async () => {
       if (this.logged.empty) return;
-      const text = this.logged.take();
-      await Promise.allSettled([...this.sessions.values()].map(session => session.gone ? undefined : session.collect()));
-      log(this.secrets.scrub(text));
+      const { text, count } = this.logged.take(), unread = new Set<string>();
+      await Promise.all([...this.sessions.values()].map(async session => {
+        if (!session.gone && !(await session.collect())) unread.add(session.name);
+      }));
+      for (const task of this.secrets.unread) {
+        if (!task.gone) continue;
+        unread.add(task.name);
+        this.secrets.unread.delete(task);
+      }
+      this.write(unread.size ? `hush-agent: left out ${count} logged ${count === 1 ? "line" : "lines"}, since the fields of ${unread.size === 1 ? "task" : "tasks"} ${[...unread].join(", ")} couldn't be read to hide ${unread.size === 1 ? "its" : "their"} passwords`
+        : this.secrets.scrub(text));
     });
   }
 

@@ -34,6 +34,15 @@ if rg -n '\bWK[A-Z][A-Za-z]+|import WebKit' Hush --glob '!Hush/EngineWebKit/**';
   print "WebKit names outside Hush/EngineWebKit"; exit 1
 fi
 
+print "== page scripts"
+# A page's named elements stand in for these members on document and on a form, so Hush's page scripts reach them through PageDOM.
+# pageCount and the rest after it are Swift's, on a PDF or a face's document. Hush writes the certificate and load error pages itself.
+members='querySelector(All)?|getRootNode|shadowRoot|assignedSlot|ownerDocument|localName|parent(Element|Node)|(previous|next)(Element)?Sibling|(get|set|has|remove)Attribute|getBoundingClientRect|checkVisibility|(element|elements)FromPoint|isContentEditable|adoptedStyleSheets'
+if rg -nP '(?<!Self\.)\bdocument\??(\.(?!(pageCount|printOperation|page|string|url|id)\b)\w|\[(?!key\]|Symbol))|(?<!prototype)\??\.('$members')\b|(?<!delete )\b(globalThis|window)\??\.(__)?hush\w*+(?! = )' \
+  Hush --glob '*.{swift,js}' --glob '!Hush/EngineWebKit/{CertWarning,LoadError}.swift' --glob '!Hush/Shell/BoostDrawer.swift'; then
+  print "a page script reads a name the page can take, so read it with PageDOM"; exit 1
+fi
+
 print "== quit checks"
 # A quit checked field by field hides the fields after the first that fails, so every scenario checks it through expectQuit.
 (cd verify && limit 30 bun lib/quitchecks.ts) | tail -12

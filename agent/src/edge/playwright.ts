@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { UrlMatcher } from "./edge";
 
-export type UrlMatcher = (base: string | undefined, url: string, match: unknown, webSocket?: boolean) => boolean;
+export type { UrlMatcher } from "./edge";
 export type Bundle = { text: string; version: string };
 
 export function installedBundle(): Bundle {

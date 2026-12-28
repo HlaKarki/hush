@@ -1,6 +1,4 @@
-import { randomUUID } from "node:crypto";
-
-const progressMs = Number(process.env.HUSH_AGENT_PROGRESS_MS) || 60_000;
+import { clearInterval, config, setInterval, uuid } from "#edge";
 
 export class Cancelled extends Error {
   constructor() {
@@ -11,24 +9,23 @@ export class Cancelled extends Error {
 
 // A tool call the client can cancel, and can ask to hear from while it waits on the user.
 export class Call {
-  readonly id = randomUUID();
-  private readonly cancel = new AbortController();
+  readonly id = uuid();
+  cancelled = false;
+  private readonly stops = new Set<() => void>();
   private progress = 0;
 
   constructor(private readonly report?: (progress: number) => void) {}
 
-  get cancelled() {
-    return this.cancel.signal.aborted;
-  }
-
   abort() {
-    this.cancel.abort();
+    if (this.cancelled) return;
+    this.cancelled = true;
+    for (const stop of this.stops) stop();
   }
 
   // Claude Code drops a stdio call that says nothing for 30 minutes, so a wait on the user reports progress.
   async wait<T>(work: Promise<T>, drop: () => void): Promise<T> {
     const report = this.report;
-    const timer = report && setInterval(() => report(++this.progress), progressMs);
+    const timer = report && setInterval(() => report(++this.progress), config.progressMs);
     let stop = () => {};
     const cancelled = new Promise<never>((_, reject) => {
       stop = () => {
@@ -36,13 +33,13 @@ export class Call {
         reject(new Cancelled());
       };
       if (this.cancelled) stop();
-      else this.cancel.signal.addEventListener("abort", stop, { once: true });
+      else this.stops.add(stop);
     });
     try {
       return await Promise.race([work, cancelled]);
     } finally {
       clearInterval(timer);
-      this.cancel.signal.removeEventListener("abort", stop);
+      this.stops.delete(stop);
     }
   }
 }

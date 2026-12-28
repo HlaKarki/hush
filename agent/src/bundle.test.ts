@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bundle } from "../bundle";
+import * as bun from "./edge/bun";
 
 const dir = mkdtempSync(join(tmpdir(), "hush-bundle-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -34,6 +35,14 @@ test("a bundle runs as one plain script, gives back what its entry handed over, 
   expect(Object.keys(globalThis)).toEqual(before);
 });
 
-test("the agent's own source reads no async context", async () => {
-  expect(await failure(join(import.meta.dir, "main.ts"))).not.toContain("node:async_hooks");
+test("the agent bundles whole over another edge, with nothing of bun's in it", async () => {
+  const edge = source("edge.ts", Object.keys(bun).map(name => name === "urlMatcher"
+    ? `export { urlMatcher } from "${join(import.meta.dir, "edge/playwright.ts")}";` : `export const ${name}: any = "stub ${name}";`).join("\n"));
+  const code = await bundle(source("agent.ts", `import { Server } from "${join(import.meta.dir, "serve.ts")}";
+import { play } from "${join(import.meta.dir, "player.ts")}";
+import { Tools } from "${join(import.meta.dir, "tools.ts")}";
+declare let handed: unknown;
+handed = { Server, play, Tools };`), edge);
+  expect(code).toContain("stub openPipe");
+  expect(code).toContain("urlMatches");
 });

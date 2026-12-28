@@ -1,9 +1,9 @@
-import { dirname, join } from "node:path";
-import { ControlClient, defaultSocket } from "./control";
+import { config, defaultSocket, tasksRoot } from "#edge";
+import { ControlClient } from "./control";
 
 // Hush lets only the chat that lent a tab act in it and scopes lists to a run, so a call says which run it is for.
 export function withRun(args: Record<string, unknown>): Record<string, unknown> {
-  return "run" in args ? args : { ...args, run: process.env.HUSH_RUN ?? null };
+  return "run" in args ? args : { ...args, run: config.run ?? null };
 }
 
 // Hush hands a task to the control connection that started it, so one connection lives as long as hush-agent does.
@@ -12,12 +12,12 @@ export class HushLink {
   private lostListeners = new Set<() => void>();
   private readonly socket: string;
 
-  constructor(fixed = process.env.HUSH_SOCKET, fallback = defaultSocket) {
+  constructor(fixed = config.socket, fallback = defaultSocket) {
     this.socket = fixed ?? fallback;
   }
 
   get tasksRoot(): string {
-    return join(dirname(this.socket), "tasks");
+    return tasksRoot(this.socket);
   }
 
   control(): Promise<ControlClient> {

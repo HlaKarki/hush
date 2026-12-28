@@ -1,3 +1,5 @@
+import { clearTimeout, now, setTimeout, type Timer } from "#edge";
+
 // A limit that counts only while it runs, so time spent held costs nothing of it.
 export class Clock {
   private left: number;
@@ -11,7 +13,7 @@ export class Clock {
 
   run() {
     if (this.over || this.timer) return;
-    this.since = performance.now();
+    this.since = now();
     this.timer = setTimeout(() => {
       this.stop();
       this.ring();
@@ -22,7 +24,7 @@ export class Clock {
     if (!this.timer) return;
     clearTimeout(this.timer);
     this.timer = undefined;
-    this.left = Math.max(0, this.left - (performance.now() - this.since));
+    this.left = Math.max(0, this.left - (now() - this.since));
   }
 
   stop() {

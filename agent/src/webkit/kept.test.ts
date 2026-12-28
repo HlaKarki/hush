@@ -75,7 +75,7 @@ test("a page an earlier script kept belongs to the script that uses it, so it st
   for (const kept of ["page", "context.pages()[0]", "page.locator('p').page()"]) {
     await execute(`globalThis.kept = ${kept}`);
     asked.length = 0;
-    expect(await execute(`for (;;) await kept.evaluate('"turn"')`, { timeout_ms: 200 })).toStartWith("timeout: ");
+    expect(await execute(`for (;;) await kept.evaluate('"turn"')`, { timeout_ms: 30 })).toStartWith("timeout: ");
     const turns = asked.length;
     expect(turns).toBeGreaterThan(1);
     expect(asked.every(({ script }) => script === true)).toBe(true);
@@ -101,7 +101,7 @@ test("every method of a page a stopped script kept fails with page_stopped, time
   const ready = running();
   const run = execute(`${untilReleased} return 1`);
   const release = await ready;
-  for (const [what, held] of Object.entries((globalThis as any).kept as Record<string, any>)) {
+  await Promise.all(Object.entries((globalThis as any).kept as Record<string, any>).map(async ([what, held]) => {
     const names = ["keyboard", "mouse"].includes(what) ? Object.keys(held)
       : Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(held))).filter(([name, { value }]) => name !== "constructor" && typeof value === "function").map(([name]) => name);
     expect(names.length).toBeGreaterThan(2);
@@ -110,7 +110,7 @@ test("every method of a page a stopped script kept fails with page_stopped, time
       const said = await Promise.all(names.map(async name => [name, await (async () => held[name]("a", "a"))().then(() => "nothing", error => error.message)]));
       expect(said).toEqual(names.map(name => [name, words]));
     }
-  }
+  }));
   release();
   expect(await run).toStartWith("value: 1\n");
   expect(asked).toEqual([]);

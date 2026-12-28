@@ -13,7 +13,11 @@ const hosts = ["example.com", "EXAMPLE.com:80", "a.b:443", "a.b:8080", "u:p@h", 
   "a_b.c", "h:99999", "h:", "a^b", "-x-"];
 const paths = ["", "/", "/a/b", "/a/../b", "/a/./b/", "/%2e%2e/x", "/a b", "/ü?q=ü", "/a\\b", "/x?y=1&z='2'#h h", "?q#f", "#f", "/a//b/..", "/{x}|^`", "/\"<>",
   "/a%zz", "/..", "x y ", "/c:/d", "/a?b?c#d#e", "/;p=1,2", "/\u{1f600}", "/a\tb\n"];
-const bases = [undefined, "http://base.org/one/two?x=1#y", "file:///C:/dir/file", "file:///dir/file", "about:blank", "foo://h/p/q", "https://user:pw@base.org:81/z"];
+const base = "http://base.org/one/two?x=1#y";
+// An address with a scheme of its own reads the same over any base but one of that scheme, so these bases meet only the heads that need one. A host reads the same over any base too.
+const otherBases = ["file:///C:/dir/file", "file:///dir/file", "about:blank", "foo://h/p/q", "https://user:pw@base.org:81/z"];
+const relativeHeads = ["HTTP:", "http:/", "file:", "foo:", "//", "/", "\\\\", "", "?", "#"];
+const fewHosts = ["example.com", "a.b:8080", "u:p@h", "a b", "", "localhost", "C:", "c|", "h:99999"];
 
 // What each side says of the same thing, an error with everything it holds.
 function said(read: () => unknown): string {
@@ -38,7 +42,8 @@ function differ<Row>(rows: Iterable<Row>, read: (kind: Kind, row: Row) => unknow
 
 test("every address reads as bun's own URL reads it, with and without a base", () => {
   function* rows() {
-    for (const base of bases) for (const head of heads) for (const host of hosts) for (const path of paths) yield [head + host + path, base] as const;
+    const sets = [...[undefined, base].map(over => [over, heads, hosts] as const), ...otherBases.map(over => [over, relativeHeads, fewHosts] as const)];
+    for (const [over, begun, named] of sets) for (const head of begun) for (const host of named) for (const path of paths) yield [head + host + path, over] as const;
   }
   expect(differ(rows(), ({ URL }, [input, base]) => parts(new URL(input, base)))).toEqual([]);
 });

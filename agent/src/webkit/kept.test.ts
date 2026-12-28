@@ -117,6 +117,13 @@ test("every method of a page a stopped script kept fails with page_stopped, time
   await tools.close();
 });
 
+test("a wait a stopped script left ends quietly while another script runs", async () => {
+  const { tools, execute } = await start();
+  await execute(`await page.waitForResponse("**/never", { timeout: 20 })`, { timeout_ms: 1 });
+  expect(await execute(`return await use("p1").waitForResponse("**/never", { timeout: 20 }).catch(error => error.message)`)).toContain("Timeout 20ms exceeded");
+  await tools.close();
+});
+
 test("a loop that catches every refusal still runs out of time", async () => {
   const { tools, user, execute } = await start();
   const loop = (page: string) => execute(`for (;;) { try { await ${page}.locator("p").click(); } catch {} }`, { timeout_ms: 30 });

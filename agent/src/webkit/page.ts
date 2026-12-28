@@ -381,7 +381,7 @@ export class Page {
   }
   addListener(name: string, listener: (value: any) => void) { return this.on(name, listener); }
   once(name: string, listener: (value: any) => void) {
-    const once = (value: unknown) => { this.off(name, once); listener(value); };
+    const once = (value: unknown) => { this.bare.off(name, once); listener(value); };
     return this.on(name, once);
   }
   off(name: string, listener: (value: any) => void) {
@@ -439,8 +439,9 @@ export class Page {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        this.off(event, listener);
-        this.off("close", closed);
+        // A stopped script's own page would throw here, inside a timer, so this goes to the page beneath it.
+        this.bare.off(event, listener);
+        this.bare.off("close", closed);
         end();
       };
       const listener = async (value: any) => {

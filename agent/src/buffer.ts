@@ -1,3 +1,4 @@
+import { hostBuffer } from "#edge";
 import { fromUtf8, toUtf8 } from "./utf8";
 
 type Codec = { read(text: string): ArrayLike<number>; write(bytes: Uint8Array): string };
@@ -49,9 +50,9 @@ const viewed = (value: unknown): unknown => ArrayBuffer.isView(value) ? new Uint
 const isArrayBuffer = (value: unknown): value is ArrayBuffer => /^\[object (?:Shared)?ArrayBuffer\]$/.test(Object.prototype.toString.call(value));
 
 function part(buffer: ArrayBuffer, offset: unknown, length: unknown): [ArrayBuffer, number, number] {
-  const start = integer(offset), left = buffer.byteLength - start;
-  const size = length === undefined ? left : Math.max(0, integer(length));
-  if (start >= 0 && left >= 0 && size <= left) return [buffer, start, size];
+  const start = Number(offset) || 0, left = buffer.byteLength - start;
+  const size = length === undefined ? left : Math.max(0, Number(length) || 0);
+  if (start >= 0 && left >= 0 && size <= left) return [buffer, integer(start), length === undefined ? buffer.byteLength - integer(start) : integer(size)];
   throw coded(new RangeError(`"${start < 0 || left < 0 ? "offset" : "length"}" is outside of buffer bounds`), "ERR_BUFFER_OUT_OF_BOUNDS");
 }
 
@@ -90,6 +91,10 @@ export class Buffer extends Uint8Array {
     throw wrongType("first", "of type string or an instance of Buffer, ArrayBuffer, or Array or an Array-like Object");
   }
 
+  // Files and random bytes a script reads with bun's modules come as bun's own Buffer, so that one counts too.
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return Function.prototype[Symbol.hasInstance].call(this, value) || this === Buffer && hostBuffer(value);
+  }
   static isBuffer(value: unknown): value is Buffer { return value instanceof Buffer; }
   static isEncoding(name: unknown): name is string {
     return typeof name === "string" && (Object.hasOwn(codecs, name.toLowerCase()) || missingCodecs.includes(name.toLowerCase()));
@@ -144,11 +149,14 @@ export class Buffer extends Uint8Array {
   override fill(value: any, offset?: any, end?: any, encoding?: any): this {
     const text = typeof value === "string";
     if (text && typeof offset === "string") [offset, end, encoding] = [undefined, undefined, offset];
+    // Bun reads nothing after an undefined offset, here and in write.
+    else if (offset === undefined) [end, encoding] = [undefined, undefined];
     else if (text && typeof end === "string") [end, encoding] = [undefined, end];
     if (text && typeof (encoding ?? "") !== "string") throw wrongType(`"encoding"`, "of type string");
     const from = checked("offset", offset === undefined ? 0 : offset), to = checked("end", end === undefined ? this.length : end, this.length);
+    const kind = codec(text ? encoding ?? "utf8" : "utf8");
     if (value === "" || !text && !ArrayBuffer.isView(value)) return super.fill(value, from, to);
-    const bytes = text ? codec(encoding ?? "utf8").read(value) : bytesIn("value", viewed(value));
+    const bytes = text ? kind.read(value) : bytesIn("value", viewed(value));
     if (!bytes.length) throw coded(new TypeError("The argument 'value' is invalid, since it holds no bytes"), "ERR_INVALID_ARG_VALUE");
     for (let at = from; at < to; at++) this[at] = bytes[(at - from) % bytes.length]!;
     return this;
@@ -157,9 +165,10 @@ export class Buffer extends Uint8Array {
   write(text: string, offset?: any, length?: any, encoding?: any): number {
     if (typeof text !== "string") throw wrongType(`"string"`, "of type string");
     if (typeof offset === "string") [offset, length, encoding] = [undefined, undefined, offset];
+    else if (offset === undefined) [length, encoding] = [undefined, undefined];
     else if (typeof length === "string") [length, encoding] = [undefined, length];
     const from = offset === undefined ? 0 : checked("offset", offset, this.length), left = this.length - from;
-    const room = offset === undefined || length === undefined ? left : checked("length", length, left);
+    const room = length === undefined ? left : checked("length", length, left);
     const kind = codec(encoding ?? "utf8"), bytes = kind.read(text);
     let size = Math.min(bytes.length, room);
     // Node leaves out a character that fits only in part.

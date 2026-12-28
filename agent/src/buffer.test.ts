@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import * as ours from "./buffer";
 
 type Kind = typeof ours.Buffer;
@@ -34,18 +36,23 @@ test("toString writes every encoding as bun's own Buffer does, whole or in part"
   same([[1], [1, 3], [0, 99], [2, 2]], (Buffer, [start, end]) => Buffer.from("héllo").toString("utf8", start, end));
 });
 
-test("isBuffer tells a Buffer from other bytes", () => {
+test("isBuffer and instanceof tell a Buffer, bun's own too, from other bytes", () => {
   const { Buffer } = ours;
-  expect([Buffer.from("a"), Buffer.from("ab").subarray(1), Buffer.alloc(1), new Uint8Array(1), "a", null].map(Buffer.isBuffer)).toEqual([true, true, true, false, false, false]);
+  const values = [Buffer.from("a"), Buffer.from("ab").subarray(1), Buffer.alloc(1), readFileSync(import.meta.path), randomBytes(2), new Uint8Array(1), "a", null];
+  const right = [true, true, true, true, true, false, false, false];
+  expect(values.map(Buffer.isBuffer)).toEqual(right);
+  expect(values.map(value => (value as unknown) instanceof Buffer)).toEqual(right);
+  class Part extends Buffer {}
+  expect([new Part(1), Buffer.alloc(1), randomBytes(1)].map(value => value instanceof Part)).toEqual([true, false, false]);
 });
 
 const bytesOf = (...bytes: number[]) => new Uint8Array(bytes);
 
 // Each supported name with the arguments it is called with, and for a method the text its Buffer starts as.
 const statics: Record<string, unknown[][]> = {
-  from: [[new ArrayBuffer(4), 5], [new ArrayBuffer(4), 1, 9], [new ArrayBuffer(4), -1], [new ArrayBuffer(4), "1", "2"], [new DataView(new ArrayBuffer(2))], [{ length: "2" }], [{ length: -1 }],
+  from: [[new ArrayBuffer(4), 5], [new ArrayBuffer(4), 1, 9], [new ArrayBuffer(4), -1], [new ArrayBuffer(4), "1", "2"], [new ArrayBuffer(2), 2.9, -2], [new ArrayBuffer(4), 1.5], [new ArrayBuffer(4), 0.5, 1.5], [new ArrayBuffer(4), 1.5, 2.5], [new ArrayBuffer(4), 1.5, 3], [new DataView(new ArrayBuffer(2))], [{ length: "2" }], [{ length: -1 }],
     [["1", "x", 2.7, null]], [{ type: "Buffer", data: "abc" }], [{ valueOf: () => "abc" }], [new Date(0)], ["a", 5], ["a", null], [Symbol("a")]],
-  alloc: [[3, "a"], [4, "6162", "hex"], [3, ""], [3, bytesOf()], [3, bytesOf(1, 2)], [3, "zz", "hex"], [2.5], [3, null], [3, true], [3, "a", "nope"], [2, 300], [2, -1], [-1], [NaN], ["3"], [0, "a"]],
+  alloc: [[3, "a"], [4, "6162", "hex"], [3, ""], [3, bytesOf()], [3, bytesOf(1, 2)], [3, "zz", "hex"], [2.5], [3, null], [3, true], [3, "a", "nope"], [3, "", "nope"], [2, 300], [2, -1], [-1], [NaN], ["3"], [0, "a"]],
   allocUnsafe: [[0], [-1], ["a"]], allocUnsafeSlow: [[0], [-1], ["a"]],
   byteLength: [["é"], ["é", "latin1"], ["é", "nope"], ["aGk=", "base64"], ["aG k", "base64"], ["aG==k", "base64url"], ["abc", "hex"], ["zz", "HEX"], [new Uint16Array(3)], [new ArrayBuffer(2)], [5]],
   compare: [[bytesOf(1), bytesOf(2)], [bytesOf(1, 2), bytesOf(1)], [bytesOf(1), bytesOf(1)], ["a", bytesOf(1)]],
@@ -59,11 +66,13 @@ const methods: Record<string, unknown[]> = {
   compare: ["abc", [bytesOf(98)], [bytesOf(120, 97, 98, 99), 1], [bytesOf(98), 0, 1, 1, 2], [bytesOf(98), 9], [bytesOf(98), 0, 0], [bytesOf(98), 0, 1, 2, 1], [bytesOf(98), 0, 9], [bytesOf(98), -1], [bytesOf(98), 0, 1, 0, 9], ["abc"]],
   slice: ["abcd", [-2], [1, -1], ["1"]], subarray: ["abcd", [1, 3]],
   fill: ["abcde", ["xy"], ["xy", 1], ["xy", 1, 4], ["7879", "hex"], ["é", 0, 5, "latin1"], ["x", 1, "latin1"], ["", 1], [bytesOf(1, 2), 1], [bytesOf()], [new Uint16Array([258])], [[5]], [{}], [1.7], [300],
-    ["x", -1], ["x", 0, 9], [1, 9], [1, 2, 1], [1, 1.5], [1, null], ["x", "nope"], ["x", 0, 5, 5]],
+    ["x", -1], ["x", 0, 9], [1, 9], [1, 2, 1], [1, 1.5], [1, null], ["x", "nope"], ["x", 0, 5, 5],
+    [1, undefined, 3], [1, undefined, 99], [1, undefined, null], [null, undefined, 2], [bytesOf(1, 2), undefined, 3], ["ab", undefined, 3], ["6162", undefined, "hex"], ["6162", undefined, undefined, "hex"], ["ab", null, 3], ["", "nope"], ["", undefined, "nope"]],
   indexOf: ["abéab", ["b"], ["b", 2], ["é"], ["zz"], ["", 1], ["", 99], ["", -2], [98], [98 + 256], [98.5], ["a", -2], [97, -99], ["6162", 1, "hex"], ["ab", "latin1"], ["a", NaN], ["a", 1.7], ["a", null], ["a", 0, "nope"], [bytesOf(98)], [{}]],
   lastIndexOf: ["abcab", ["a"], ["ab"], ["ab", 2], ["ab", -3], ["ab", -9], ["ab", 99], ["ab", null], ["ab", NaN], ["6162", undefined, "hex"], ["ab", "latin1"], [""], ["", 2], ["", -9], [97], [97, 2], [bytesOf(97, 98)], ["abcabc"], [{}]],
   includes: ["abc", ["b"], ["b", 2], ["6162", "hex"], [{}]],
-  write: ["......", ["aé日x"], ["abc", 1], ["abc", 1, 1], ["6162", "hex"], ["6162", 1, "hex"], ["é日", 2], ["\u{1f600}", 3], ["abc", 1, 2, "latin1"], ["ab", undefined, undefined, "latin1"], ["a", 6], ["a", 7], ["a", -1], ["a", 1.5], ["a", 0, 9], ["a", "nope"], [5]],
+  write: ["......", ["aé日x"], ["abc", 1], ["abc", 1, 1], ["6162", "hex"], ["6162", 1, "hex"], ["é日", 2], ["\u{1f600}", 3], ["abc", 1, 2, "latin1"], ["ab", undefined, undefined, "latin1"], ["a", 6], ["a", 7], ["a", -1], ["a", 1.5], ["a", 0, 9], ["a", "nope"], [5],
+    ["QQ==", undefined, "base64"], ["QQ==", undefined, 2, "base64"], ["QQ==", undefined, {}, "base64"], ["€", undefined, "latin1"], ["abc", undefined, 1], ["abc", undefined, 99], ["abc", undefined, "nope"], ["abc", null, 1], ["6162", 0, undefined, "hex"], ["6162", 0, null, "hex"], ["abc", 0, "nope"]],
   copy: ["abc", [], [2], [1, 1, 2], [9], [0, 2, 1], [0, 3], [0, 0, 9], ["1", NaN], [1.5], [Infinity], [-1], [0, 9], [0, -1], [0, 0, -1]],
   parent: [""], offset: [""],
 };

@@ -102,6 +102,7 @@ export function codeLine(stack: string): number | undefined {
   return line > 0 ? line : undefined;
 }
 
-// setGlobals puts the agent's own URL in the place of bun's, and that one asks here.
-const BunURL = globalThis.URL;
+// setGlobals puts the agent's own URL and Buffer in the place of bun's, and those ask here.
+const { URL: BunURL, Buffer: BunBuffer } = globalThis;
 export const asciiHost = (name: string): string | null => BunURL.parse(`http://${name}/`)?.hostname ?? null;
+export const hostBuffer = (value: unknown): boolean => BunBuffer.isBuffer(value);

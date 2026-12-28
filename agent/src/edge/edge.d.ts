@@ -52,3 +52,6 @@ export function pageSource(): string;
 
 // A host name with letters outside ASCII as a URL writes it, like xn--bcher-kva.de, or null when none is allowed.
 export function asciiHost(name: string): string | null;
+
+// Whether a value is the host's own Buffer, which an engine without one never has.
+export function hostBuffer(value: unknown): boolean;

@@ -177,6 +177,7 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
         text.isHorizontallyResizable = false
         text.autoresizingMask = [.width]
         text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        text.textContainer?.replaceLayoutManager(text.rows)
         text.textContainer?.widthTracksTextView = true
         scroll.documentView = text
         scroll.drawsBackground = false
@@ -388,6 +389,7 @@ final class AnswerCard: NSView, NSTextFieldDelegate, NSTextViewDelegate {
     // size made counts as the user's.
     @objc private func clipMoved() {
         placeFades()
+        text.needsLayout = true
         guard !placing, laid == sizes else { return }
         trip.set(0)
         following = atEnd

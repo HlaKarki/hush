@@ -4,8 +4,7 @@ import HushCore
 extension AnswerCard {
     // Each turn's text starts with the newline that ends the turn before it, so one turn can render again alone.
     // A turn is its question, one work line, its steps when folded open, then its answer, its sources and its action row.
-    func render(_ turn: ClaudeRun.Turn, index: Int, newest: Int?, after last: NSAttributedString?,
-                        width: CGFloat) -> NSAttributedString {
+    func render(_ turn: ClaudeRun.Turn, index: Int, after last: NSAttributedString?, width: CGFloat) -> NSAttributedString {
         let out = NSMutableAttributedString()
         if let last { out.append(Self.paragraphEnd(after: last)) }
         let style = NSMutableParagraphStyle()
@@ -36,7 +35,7 @@ extension AnswerCard {
         case .stopped:
             break
         }
-        if turn.state != .running { appendActions(turn, index: index, newest: newest, to: out) }
+        if turn.state != .running { appendActions(turn, index: index, to: out) }
         // The ask sits under the running turn's work line, and its room holds its place in the thread.
         if index == transcript.count - 1, let need = needsYou {
             Self.ensureParagraph(out)
@@ -137,17 +136,16 @@ extension AnswerCard {
         out.append(row)
     }
 
-    // The newest ended turn always shows its action row, and an older one only while the pointer sits over it.
-    // A hidden or empty row keeps its line, so no text moves as rows come and go and every turn ends with the same gap.
-    func appendActions(_ turn: ClaudeRun.Turn, index: Int, newest: Int?, to out: NSMutableAttributedString) {
+    // An empty row keeps its line too, so every turn ends with the same gap.
+    func appendActions(_ turn: ClaudeRun.Turn, index: Int, to out: NSMutableAttributedString) {
         // The work line and the steps carry spacing for an answer below them, which would widen the gap of a turn without one.
         Self.space(out, after: 0)
         Self.ensureParagraph(out)
-        out.append(actionsLine(turn, index: index, shown: index == newest || index == hoveredTurn))
+        out.append(actionsLine(turn, index: index))
     }
 
-    // The checkmark is shorter than the copy icon and a long label could wrap, so the line has one height and cuts the label.
-    func actionsLine(_ turn: ClaudeRun.Turn, index: Int, shown: Bool) -> NSAttributedString {
+    // A row can hold no icon and a long label could wrap, so the line has one height and cuts the label.
+    func actionsLine(_ turn: ClaudeRun.Turn, index: Int) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
         style.paragraphSpacingBefore = 8
         style.minimumLineHeight = Self.actionsHeight
@@ -157,12 +155,11 @@ extension AnswerCard {
         // A failure carries its own Try again, so its row would say the same thing twice.
         if turn.state != .failed {
             if turn.answer != nil {
-                let copyMark = copiedTurn == index ? "checkmark" : "doc.on.doc"
-                appendIcon(copyMark, key: "copy", style: style, to: row) { [weak self] in self?.copyAnswer(index) }
+                appendIcon(Self.copyIcon(copied: copiedTurn == index), key: "copy", style: style, to: row) { [weak self] in self?.copyAnswer(index) }
             }
             if index == transcript.count - 1 && canRetry {
                 if row.length > 0 { row.append(NSAttributedString(string: "  ", attributes: [.font: Self.metaFont])) }
-                appendIcon("arrow.clockwise", key: "retry", style: style, to: row) { [weak self] in self?.onRetry?() }
+                appendIcon(Self.icon("arrow.clockwise", color: .secondaryLabelColor), key: "retry", style: style, to: row) { [weak self] in self?.onRetry?() }
             }
             if let label = turn.actionsLabel {
                 let gap = row.length > 0 ? "   " : ""
@@ -172,14 +169,13 @@ extension AnswerCard {
             }
             row.addAttribute(Self.actionsKey, value: index, range: NSRange(location: 0, length: row.length))
         }
-        let line = shown && row.length > 0 ? row : NSMutableAttributedString(string: " ", attributes: [.font: Self.metaFont])
+        let line = row.length > 0 ? row : NSMutableAttributedString(string: " ", attributes: [.font: Self.metaFont])
         line.addAttributes([Self.actionsLineKey: index, .paragraphStyle: style], range: NSRange(location: 0, length: line.length))
         return line
     }
 
-    func appendIcon(_ symbol: String, key: String, style: NSParagraphStyle, to row: NSMutableAttributedString,
+    func appendIcon(_ image: NSImage, key: String, style: NSParagraphStyle, to row: NSMutableAttributedString,
                             action: @escaping () -> Void) {
-        let image = Self.icon(symbol, color: .secondaryLabelColor)
         let attachment = LinkAttachment(image: image)
         attachment.action = action
         let start = row.length
@@ -261,7 +257,7 @@ extension AnswerCard {
 
     static let actionKey = NSAttributedString.Key("hushAction")
 
-    static let actionsHeight = ceil(["doc.on.doc", "checkmark", "arrow.clockwise"].map { icon($0, color: .secondaryLabelColor).size.height }.max()!)
+    static let actionsHeight = ceil(["doc.on.doc", "arrow.clockwise"].map { icon($0, color: .secondaryLabelColor).size.height }.max()!)
 
     static let failureDetailsKey = NSAttributedString.Key("hushFailureDetails")
 
@@ -272,6 +268,17 @@ extension AnswerCard {
             .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
         return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
             ?? NSImage(size: NSSize(width: 11, height: 11))
+    }
+
+    static func copyIcon(copied: Bool) -> NSImage {
+        let copy = icon("doc.on.doc", color: .secondaryLabelColor)
+        guard copied else { return copy }
+        let check = icon("checkmark", color: .secondaryLabelColor), room = copy.size
+        return NSImage(size: room, flipped: false) { _ in
+            check.draw(in: NSRect(x: (room.width - check.size.width) / 2, y: (room.height - check.size.height) / 2,
+                                  width: check.size.width, height: check.size.height))
+            return true
+        }
     }
 
     static func mark(_ state: ClaudeRun.State) -> NSImage {

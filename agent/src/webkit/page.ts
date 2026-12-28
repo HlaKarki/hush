@@ -57,8 +57,10 @@ export class Feed {
 export interface Wire {
   readonly feed: Feed;
   readonly tasksRoot: string;
-  // The script asking now ran out of time or was cancelled, so nothing it does may land.
+  // The script asking now ran out of time, was cancelled, or ended before the user had the page, so nothing it does may land.
   readonly stopped: boolean;
+  // The wire of the listener that hears an event right now.
+  readonly ear?: Wire;
   // Ties a listener to the script that sets it, so it goes quiet when that script is stopped.
   bind<T>(listener: (value: T) => void): (value: T) => void;
   call(page: string, verb: string, args?: Record<string, unknown>, ms?: number): Promise<any>;
@@ -150,17 +152,26 @@ export async function settled<T>(wire: { readonly stopped: boolean }, wait: Prom
   }
 }
 
+type Method = (this: unknown, ...args: unknown[]) => unknown;
+const waits = (value: unknown): value is Method => typeof value === "function" && (value as { [Symbol.toStringTag]?: string })[Symbol.toStringTag] === "AsyncFunction";
+
 // Names the method code asked for that WebKit has no way to serve, rather than letting it read as undefined.
-export function strict<T extends object>(target: T, what: string, own: Partial<T> = {}): T {
+export function strict<T extends object>(target: T, what: string, own: Partial<T> = {}, enter?: (method: Method) => Method): T {
   return new Proxy(target, {
     get(object, key, receiver) {
       if (Object.hasOwn(own, key)) return own[key as keyof T];
-      if (typeof key === "symbol" || key in object || ["then", "toJSON", "constructor", "inspect", "asymmetricMatch", "$$typeof"].includes(key)) {
-        return Reflect.get(object, key, receiver);
-      }
+      const value = Reflect.get(object, key, receiver);
+      if (enter && waits(value)) return enter(value);
+      if (typeof key === "symbol" || key in object || ["then", "toJSON", "constructor", "inspect", "asymmetricMatch", "$$typeof"].includes(key)) return value;
       return () => { throw new MissingError(`${what}.${key}() isn't available in Hush's WebKit engine, which has no CDP, so do it another way or with page.evaluate`); };
     },
   });
+}
+
+// A click takes several calls to Hush, and the event is over after the first, so what a listener starts keeps the listener's wire to its end.
+function entered(host: Page, method: Method, through: (host: Page) => object): Method {
+  const { ear } = host.wire;
+  return ear ? (...args) => method.apply(through(host.as(ear)), args) : method;
 }
 
 async function poll(test: () => Promise<boolean>, timeout: number, what: string, said = timeout) {
@@ -256,6 +267,7 @@ export class Page {
   private frameSeq = 0;
   private readonly views = new WeakMap<Wire, Page>();
   private toldFlat = false;
+  private readonly bare: Page = this;
   readonly proxy: Page;
   readonly network: Network;
 
@@ -270,7 +282,8 @@ export class Page {
     let view = this.views.get(wire);
     if (!view) {
       const own: { wire: Wire; proxy?: Page } = { wire };
-      view = own.proxy = strict<Page>(this, "page", own);
+      const made: Page = own.proxy = strict<Page>(this.bare, "page", own, method => entered(made, method, host => host));
+      view = made;
       this.views.set(wire, view);
     }
     return view;
@@ -608,62 +621,72 @@ export class Page {
 
   // A getter, as mouse is, so the calls inside go through the view of the page that code asked.
   get keyboard() { return {
-    press: async (combo: string): Promise<void> => {
-      const parts = combo.split("+");
-      const key = parts.length > 1 && parts.at(-1) === "" ? "+" : parts.pop()!;
-      const mods = [...new Set(parts.filter(Boolean).map(part => modNames[part] ?? part.toLowerCase()))];
-      const [chars, code] = keys[key] ?? [key.length === 1 ? key : "", codeFor(key)];
-      // Playwright takes Meta+Z for the Z key alone, and adding Shift would turn that undo into a redo, so only a capital on its own gets one.
-      if (!mods.length && key.length === 1 && key !== key.toLowerCase()) mods.push("shift");
-      const all = mods.join() === "cmd" && key.toLowerCase() === "a";
-      const menuKey = all || (mods.includes("cmd") && menuKeys.includes(key.toLowerCase()));
-      const before = await this.inputTarget("keyup", null);
-      if (menuKey) await this.hush(before.frame, "globalThis.__hushInput.keydown = null").catch(() => {});
-      const lower = chars.toLowerCase();
-      const event = { kind: menuKey ? "shortcut" : "key", chars: mods.includes("shift") ? chars.toUpperCase() : lower, unmod: lower, code, mods };
-      const settled = await this.inputSettled(before, () => this.call("input", event).catch(error => { throw menuKey && /^bad_args: /.test(error.message) ? olderHush() : error; }));
-      if (!menuKey) return;
-      const claimed = await this.hush(before.frame, "return globalThis.__hushInput.keydown?.defaultPrevented ?? null").catch(() => null);
-      if (claimed) return;
-      if (all) return this.perform("selectAll:");
-      // A wait that ended with no record of the key lost its page to a navigation or a dialog, so nothing says the key went unclaimed.
-      if (claimed === null && settled) return;
-      throw new MissingError(`The page didn't claim ${combo}, and Hush runs no copy, cut, paste or undo for an agent. Read the page before you press it again, ` +
-        "read text with innerText() or inputValue(), and write it with insertText() or fill()");
-    },
-    type: async (text: string): Promise<void> => { for (const char of text) await this.keyboard.press(char === "\n" ? "Enter" : char); },
-    insertText: async (text: string) => {
-      await this.inputSettled(await this.inputTarget("input", null), () => this.call("input", { kind: "insert", text }));
-    },
+    press: (combo: string) => this.pressKey(combo),
+    type: (text: string) => this.typeKeys(text),
+    insertText: (text: string) => this.insertChars(text),
   }; }
+
+  private async pressKey(combo: string): Promise<void> {
+    const parts = combo.split("+");
+    const key = parts.length > 1 && parts.at(-1) === "" ? "+" : parts.pop()!;
+    const mods = [...new Set(parts.filter(Boolean).map(part => modNames[part] ?? part.toLowerCase()))];
+    const [chars, code] = keys[key] ?? [key.length === 1 ? key : "", codeFor(key)];
+    // Playwright takes Meta+Z for the Z key alone, and adding Shift would turn that undo into a redo, so only a capital on its own gets one.
+    if (!mods.length && key.length === 1 && key !== key.toLowerCase()) mods.push("shift");
+    const all = mods.join() === "cmd" && key.toLowerCase() === "a";
+    const menuKey = all || (mods.includes("cmd") && menuKeys.includes(key.toLowerCase()));
+    const before = await this.inputTarget("keyup", null);
+    if (menuKey) await this.hush(before.frame, "globalThis.__hushInput.keydown = null").catch(() => {});
+    const lower = chars.toLowerCase();
+    const event = { kind: menuKey ? "shortcut" : "key", chars: mods.includes("shift") ? chars.toUpperCase() : lower, unmod: lower, code, mods };
+    const settled = await this.inputSettled(before, () => this.call("input", event).catch(error => { throw menuKey && /^bad_args: /.test(error.message) ? olderHush() : error; }));
+    if (!menuKey) return;
+    const claimed = await this.hush(before.frame, "return globalThis.__hushInput.keydown?.defaultPrevented ?? null").catch(() => null);
+    if (claimed) return;
+    if (all) return this.perform("selectAll:");
+    // A wait that ended with no record of the key lost its page to a navigation or a dialog, so nothing says the key went unclaimed.
+    if (claimed === null && settled) return;
+    throw new MissingError(`The page didn't claim ${combo}, and Hush runs no copy, cut, paste or undo for an agent. Read the page before you press it again, ` +
+      "read text with innerText() or inputValue(), and write it with insertText() or fill()");
+  }
+
+  private async typeKeys(text: string): Promise<void> { for (const char of text) await this.pressKey(char === "\n" ? "Enter" : char); }
+
+  private async insertChars(text: string): Promise<void> {
+    await this.inputSettled(await this.inputTarget("input", null), () => this.call("input", { kind: "insert", text }));
+  }
 
   get mouse() { return {
     click: async (x: number, y: number, options: { clickCount?: number; button?: string } = {}) => this.clickAt({ x, y }, options.clickCount ?? 1, [], options.button),
     dblclick: async (x: number, y: number) => this.clickAt({ x, y }, 2),
     move: async (x: number, y: number, options: { steps?: number } = {}) => this.moveTo({ x, y }, options.steps),
-    down: async (options: { button?: string; clickCount?: number } = {}) => {
-      const button = mouseButton(options.button, "page.mouse.down");
-      const { x, y } = this.pointer;
-      this.pressIn((await this.inputTarget("mouseup", { x, y }, "held")).frame);
-      await this.call("input", { kind: "down", x, y, button, clicks: options.clickCount ?? 1 });
-      await this.seen();
-    },
-    up: async (options: { button?: string; clickCount?: number } = {}) => {
-      const { x, y, held } = this.pointer;
-      const button = mouseButton(options.button ?? held.at(-1)?.button, "page.mouse.up");
-      const { frame, seq } = held.find(press => press.button === button) ?? this.pointer;
-      const refused = () => this.wire.feed.since(seq, this.id).some(event => event.type === "drag_refused");
-      const before = await this.inputTargetIn(frame, "mouseup", { x, y });
-      await this.inputSettled(before, () => this.call("input", { kind: "up", x, y, button, clicks: options.clickCount ?? 1 }), refused);
-      if (refused()) {
-        throw new MissingError("the page began a native drag there (a draggable element, a link, an image or selected text), which Hush's WebKit engine "
-          + "can't carry since it would follow the user's own pointer, so the drop never came. Drag something the page moves with its own mouse handlers, "
-          + "or do what the drop does another way");
-      }
-    },
+    down: (options: { button?: string; clickCount?: number } = {}) => this.mouseDown(options),
+    up: (options: { button?: string; clickCount?: number } = {}) => this.mouseUp(options),
     // The web view takes no synthetic wheel, so the page scrolls itself.
     wheel: async (dx: number, dy: number) => { await this.hush(null, "window.scrollBy(dx, dy); return true", { dx, dy }); },
   }; }
+
+  private async mouseDown(options: { button?: string; clickCount?: number }): Promise<void> {
+    const button = mouseButton(options.button, "page.mouse.down");
+    const { x, y } = this.pointer;
+    this.pressIn((await this.inputTarget("mouseup", { x, y }, "held")).frame);
+    await this.call("input", { kind: "down", x, y, button, clicks: options.clickCount ?? 1 });
+    await this.seen();
+  }
+
+  private async mouseUp(options: { button?: string; clickCount?: number }): Promise<void> {
+    const { x, y, held } = this.pointer;
+    const button = mouseButton(options.button ?? held.at(-1)?.button, "page.mouse.up");
+    const { frame, seq } = held.find(press => press.button === button) ?? this.pointer;
+    const refused = () => this.wire.feed.since(seq, this.id).some(event => event.type === "drag_refused");
+    const before = await this.inputTargetIn(frame, "mouseup", { x, y });
+    await this.inputSettled(before, () => this.call("input", { kind: "up", x, y, button, clicks: options.clickCount ?? 1 }), refused);
+    if (refused()) {
+      throw new MissingError("the page began a native drag there (a draggable element, a link, an image or selected text), which Hush's WebKit engine "
+        + "can't carry since it would follow the user's own pointer, so the drop never came. Drag something the page moves with its own mouse handlers, "
+        + "or do what the drop does another way");
+    }
+  }
 
   // A full page prints as one PDF page, since a shot of the view leaves everything past the viewport white.
   async screenshot(options: { path?: string; fullPage?: boolean; clip?: { x: number; y: number; width: number; height: number } } = {}): Promise<Buffer> {
@@ -894,9 +917,11 @@ class FrameScope {
   readonly proxy: FrameScope;
 
   constructor(readonly host: Page, readonly selector: string, readonly parent: FrameScope | null) {
-    this.proxy = strict(this, "frameLocator");
+    this.proxy = strict<FrameScope>(this, "frameLocator", {}, method => entered(host, method, next => this.on(next)));
     return this.proxy;
   }
+
+  on(host: Page): FrameScope { return new FrameScope(host, this.selector, this.parent && this.parent.on(host)); }
 
   async name(): Promise<string> { return this.host.frameFor(this.parent ? await this.parent.name() : null, this.selector); }
   locator(selector: string) { return new Locator(this.host, selector, this); }
@@ -934,7 +959,7 @@ export class Locator {
   readonly proxy: Locator;
 
   constructor(readonly host: Page, readonly selector: string, readonly scope: FrameScope | null) {
-    this.proxy = strict(this, "locator");
+    this.proxy = strict<Locator>(this, "locator", {}, method => entered(host, method, next => new Locator(next, selector, scope && scope.on(next))));
     return this.proxy;
   }
 

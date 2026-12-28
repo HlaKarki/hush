@@ -645,8 +645,10 @@ test("a lend ends when Claude calls task_end or the user closes the tab", async 
 // WebKit's public script calls run as a click in the page, so Hush's own reads of a lent tab, the sweep that gives it back and
 // its leftovers read go without one. hush-agent's snapshot runs as a click, so this lend takes no snapshot.
 test("a tab lent, read through Hush's own verbs and given back keeps no activation from them", async () => {
-  await hush.newTab(fixtures.url("/activation"));
-  const title = (s: any) => s.page?.url?.endsWith("/activation") ? s.page.title : "";
+  // A form's name also stands in for a global nobody set, as __hushOff is until hush-agent's script runs.
+  const path = "/activation?named=querySelectorAll,__hushOff";
+  await hush.newTab(fixtures.url(path));
+  const title = (s: any) => s.page?.url?.endsWith(path) ? s.page.title : "";
   const polls = (s: any) => Number(title(s).split(" ").at(-1));
   await hush.waitFor("the page polling", s => /^Idle [1-9]/.test(title(s)));
   await hush.key("l", "cmd", "shift");
@@ -660,7 +662,7 @@ test("a tab lent, read through Hush's own verbs and given back keeps no activati
   expect(title(await hush.waitFor("three polls past the reads", s => polls(s) >= before + 3))).toStartWith("Idle ");
   await hush.key("l", "cmd", "shift");
   const back = await hush.waitFor("the lend gone", s => s.lends.length === 0);
-  const tab = back.tabs.general.open.find((t: any) => t.url.endsWith("/activation")).id;
+  const tab = back.tabs.general.open.find((t: any) => t.url.endsWith(path)).id;
   // The release runs after the lend leaves the list, and its sweep reads each frame a few ms after the rig goes.
   for (const end = Date.now() + 5000; (await hush.call("debug.agentLeft", { tab }) as any).rig && Date.now() < end;) await Bun.sleep(50);
   const after = polls(await hush.state());

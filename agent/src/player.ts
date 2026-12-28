@@ -1,6 +1,7 @@
 import { now } from "#edge";
 import { fitted } from "./args";
 import { HushLink } from "./link";
+import type { Logged } from "./logged";
 import { replayName, samePlace, type Script, type Step } from "./script";
 import type { Frame } from "./session";
 import { definitions, Tools, type ToolResult } from "./tools";
@@ -109,10 +110,10 @@ function place(url: string | null): string {
 }
 
 // Replays the saved script that `read` gives, and tells Hush how it ended.
-export async function play(read: () => string, run: string, emit: Emit) {
+export async function play(read: () => string, run: string, emit: Emit, logged: Logged) {
   const started = now();
   const link = new HushLink();
-  const tools = new Tools(link, { record: false });
+  const tools = new Tools(link, { record: false, logged });
   let outcome: Outcome;
   try {
     const script: Script = JSON.parse(read());

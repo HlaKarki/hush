@@ -5,6 +5,7 @@ import { ControlError } from "./control";
 import { foldRepeats } from "./events";
 import type { HushLink } from "./link";
 import { failedLine } from "./loads";
+import { Logged } from "./logged";
 import { historyText, lentAccess, tabsText, usedNote } from "./reads";
 import { actingTools, type Step } from "./script";
 import { Secrets } from "./secrets";
@@ -338,8 +339,13 @@ export class Tools {
   // An Ask Claude job's steps go to Hush, which saves them as the chat's script. A replay records nothing.
   private readonly record: boolean;
 
-  constructor(private readonly link: HushLink, options: { record?: boolean } = {}) {
+  private readonly logged: Logged;
+  private calls = 0;
+  private writing = Promise.resolve();
+
+  constructor(private readonly link: HushLink, options: { record?: boolean; logged?: Logged } = {}) {
     this.record = options.record ?? Boolean(config.run);
+    this.logged = options.logged ?? new Logged();
     link.onLost(() => {
       for (const session of this.sessions.values()) session.gone = true;
     });
@@ -354,13 +360,26 @@ export class Tools {
     const target = name === "task_start" ? args.name : args.task;
     // A field read can wait 1.5 s on a hidden page's renderer under load, so the idle clock holds from the call's start to its answer.
     const watched = typeof target === "string" && name !== "task_end" ? this.busy(target) : undefined;
+    this.calls++;
     try {
       // Hush has already closed the pages of a suspend on its way, so the call waits until the sleep is undone.
       if (typeof target === "string") await this.suspending.get(target);
       return await this.answer(name, args, target, refs, call);
     } finally {
       if (watched) this.done(watched);
+      // A step that still runs in another task can type a password its code logged already, so the last call to end writes the lines.
+      if (--this.calls === 0) void this.writeLogged();
     }
+  }
+
+  // No line says which task's code logged it, so every task's fields are read before the lines are hidden as a result is.
+  private writeLogged(): Promise<void> {
+    return this.writing = this.writing.then(async () => {
+      if (this.logged.empty) return;
+      const text = this.logged.take();
+      await Promise.allSettled([...this.sessions.values()].map(session => session.gone ? undefined : session.collect()));
+      log(this.secrets.scrub(text));
+    });
   }
 
   private async answer(name: string, args: Record<string, any>, target: any, refs?: Step["refs"], call?: Call): Promise<ToolResult> {
@@ -577,6 +596,7 @@ export class Tools {
 
   async close() {
     for (const watch of this.idle.values()) clearTimeout(watch.timer);
+    await this.writeLogged();
     await Promise.all([...this.sessions.values()].map(session => session.detach()));
     await this.link.close();
   }

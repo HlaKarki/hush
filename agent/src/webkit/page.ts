@@ -59,6 +59,8 @@ export interface Wire {
   readonly tasksRoot: string;
   // The script asking now ran out of time, was cancelled, or ended before the user had the page, so nothing it does may land.
   readonly stopped: boolean;
+  // What a script that uses this stopped wire's page or context hears, or nothing while no script runs.
+  refusal?(page?: string): Error | undefined;
   // The wire of the listener that hears an event right now.
   readonly ear?: Wire;
   // Ties a listener to the script that sets it, so it goes quiet when that script is stopped.
@@ -161,17 +163,36 @@ export function strict<T extends object>(target: T, what: string, own: Partial<T
     get(object, key, receiver) {
       if (Object.hasOwn(own, key)) return own[key as keyof T];
       const value = Reflect.get(object, key, receiver);
-      if (enter && waits(value)) return enter(value);
+      if (enter && typeof value === "function" && key !== "constructor") return enter(value as Method);
       if (typeof key === "symbol" || key in object || ["then", "toJSON", "constructor", "inspect", "asymmetricMatch", "$$typeof"].includes(key)) return value;
       return () => { throw new MissingError(`${what}.${key}() isn't available in Hush's WebKit engine, which has no CDP, so do it another way or with page.evaluate`); };
     },
   });
 }
 
+// A loop that catches a refusal which comes back at once leaves no turn for anything else, a time limit included, so each refusal takes this long.
+export const refusalPause = 10;
+
+// A loop that catches a throw may never wait, so after this many in one turn a method that only builds or reads answers as before.
+const throwsPerTurn = 100;
+let thrown = 0;
+function mayThrow(): boolean {
+  if (thrown === 0) setTimeout(() => { thrown = 0; }, 0);
+  return ++thrown <= throwsPerTurn;
+}
+
+// Any method of a page whose script was stopped fails before it starts. With no script running only the stopped code can be asking, so it waits for good.
+export function refused(wire: Wire, page: string | undefined, method: Method): Method | undefined {
+  if (!wire.stopped) return undefined;
+  const refusal = wire.refusal?.(page);
+  if (waits(method)) return refusal ? async () => { await sleep(refusalPause); throw refusal; } : never;
+  return refusal && mayThrow() ? () => { throw refusal; } : undefined;
+}
+
 // A click takes several calls to Hush, and the event is over after the first, so what a listener starts keeps the listener's wire to its end.
 function entered(host: Page, method: Method, through: (host: Page) => object): Method {
   const { ear } = host.wire;
-  return ear ? (...args) => method.apply(through(host.as(ear)), args) : method;
+  return refused(host.wire, host.id, method) ?? (ear && waits(method) ? (...args) => method.apply(through(host.as(ear)), args) : method);
 }
 
 async function poll(test: () => Promise<boolean>, timeout: number, what: string, said = timeout) {
@@ -234,7 +255,10 @@ export class WkDialog {
   private answer?: "accepted" | "dismissed";
   constructor(readonly host: Page, private readonly kind: string, private readonly text: string,
               private readonly fill: string, private readonly onAnswer: (how: "accepted" | "dismissed") => void) {}
-  as(wire: Wire): WkDialog { return strict<WkDialog>(this, "dialog", { host: this.host.as(wire) }); }
+  as(wire: Wire): WkDialog {
+    const host = this.host.as(wire);
+    return strict<WkDialog>(this, "dialog", { host }, method => refused(wire, host.id, method) ?? method);
+  }
   type() { return this.kind; }
   message() { return this.text; }
   defaultValue() { return this.fill; }

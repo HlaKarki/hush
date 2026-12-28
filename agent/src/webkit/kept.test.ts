@@ -93,6 +93,39 @@ test("code that takes a page a stopped script kept hears how to take it again, a
   await tools.close();
 });
 
+test("every method of a page a stopped script kept fails with page_stopped, time after time", async () => {
+  const { asked, tools, execute } = await start();
+  await execute(`globalThis.kept = { page, keyboard: page.keyboard, mouse: page.mouse, locator: page.locator("p"), frame: page.frameLocator("iframe"), context };
+    await new Promise(() => {})`, { timeout_ms: 1 });
+  const ready = running();
+  const run = execute(`${untilReleased} return 1`);
+  const release = await ready;
+  for (const [what, held] of Object.entries((globalThis as any).kept as Record<string, any>)) {
+    const names = ["keyboard", "mouse"].includes(what) ? Object.keys(held)
+      : Object.entries(Object.getOwnPropertyDescriptors(Object.getPrototypeOf(held))).filter(([name, { value }]) => name !== "constructor" && typeof value === "function").map(([name]) => name);
+    expect(names.length).toBeGreaterThan(2);
+    const words = what === "context" ? "code that was stopped kept this context, so use this script's own" : `code that was stopped kept this page, so take it again with use("p1")`;
+    for (const _ of ["once", "again"]) {
+      const said = await Promise.all(names.map(async name => [name, await (async () => held[name]("a", "a"))().then(() => "nothing", error => error.message)]));
+      expect(said).toEqual(names.map(name => [name, words]));
+    }
+  }
+  release();
+  expect(await run).toStartWith("value: 1\n");
+  expect(asked).toEqual([]);
+  await tools.close();
+});
+
+test("a loop that catches every refusal still runs out of time", async () => {
+  const { tools, user, execute } = await start();
+  const loop = (page: string) => execute(`for (;;) { try { await ${page}.locator("p").click(); } catch {} }`, { timeout_ms: 30 });
+  await execute(`globalThis.kept = page; await new Promise(() => {})`, { timeout_ms: 1 });
+  expect(await loop("kept")).toStartWith("timeout: ");
+  user.held = true;
+  expect(await loop("page")).toStartWith("timeout: ");
+  await tools.close();
+});
+
 test("a takeover stops what an ended script left running, for good and beside a later script, and its listener goes on", async () => {
   for (const seen of ["the takeover", "nothing until the hand back"]) {
     const { asked, tools, user, push, execute } = await start();

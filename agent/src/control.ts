@@ -23,6 +23,12 @@ const unreadable: Failure = {
   message: "Hush sent a reply the agent could not read, so what was asked may have run. Check before you do it again",
 };
 
+// Any call in flight can be the one Hush meant, so none of them may hear that Hush refused it.
+const unpinned = ({ code, message }: Failure): Failure => ({
+  code: unreadable.code,
+  message: `Hush refused a request without saying which (${code}: ${message}), so what was asked may have run. Check before you do it again`,
+});
+
 // Some call still waits for the answer in a line nobody can read, so that line reads as a failure, with a null id when it names no call.
 function parse(line: string): Reply | { event: Record<string, any> } {
   let value: any;
@@ -32,7 +38,7 @@ function parse(line: string): Reply | { event: Record<string, any> } {
   const id: number | null = Number.isInteger(value?.id) ? value.id : null;
   if (id !== null && value.ok === true) return { id, ok: true, result: value.result };
   if (value?.id === id && value.ok === false && typeof value.error?.code === "string" && typeof value.error.message === "string") {
-    return { id, ok: false, error: value.error };
+    return { id, ok: false, error: id === null ? unpinned(value.error) : value.error };
   }
   if (id === null && typeof value?.event === "object" && value.event !== null && !Array.isArray(value.event)) return { event: value.event };
   return { id, ok: false, error: unreadable };

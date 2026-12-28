@@ -175,7 +175,7 @@ test("an unreadable reply fails every call still waiting, after the answers that
   }
 });
 
-test("a failure that names no call fails every call sent before it with Hush's own code and words", async () => {
+test("a failure that names no call fails every call sent before it with Hush's words, and says it may have run", async () => {
   const path = fakeHush("nameless");
   fakes.get(path)!.say = ({ verb }) => {
     if (verb === "waiting") return "";
@@ -184,7 +184,7 @@ test("a failure that names no call fails every call sent before it with Hush's o
   const control = await ControlClient.connect(path);
   try {
     const calls = await Promise.allSettled(["waiting", "lost"].map(verb => control.call(verb, {}, patience)));
-    for (const call of calls) expect(call).toMatchObject({ status: "rejected", reason: { code: "too_large", reason: "a request line passed 1 MB" } });
+    for (const call of calls) expect(call).toMatchObject({ status: "rejected", reason: { code: "unreadable_reply", reason: expect.stringContaining("(too_large: a request line passed 1 MB), so what was asked may have run") } });
     expect(await control.call("next", {}, patience)).toEqual({});
   } finally {
     control.close();

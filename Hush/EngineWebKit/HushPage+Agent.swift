@@ -120,17 +120,9 @@ final class AgentRig: NSObject {
 @MainActor
 private final class AgentMessages: NSObject, WKScriptMessageHandler {
     static let shared = AgentMessages()
-    static let hushWorld: WKContentWorld = {
-        if #available(macOS 27.0, *) {
-            let conf = WKContentWorld.Configuration()
-            conf.jsHandleCreationEnabled = true
-            conf.isInspectable = false
-            return WKContentWorld(configuration: conf)
-        }
-        return .world(name: "hush")
-    }()
+    static let hushWorld = ScriptWorld.make("hush", handles: true)
     // Only Hush's own arm script runs here, so nothing the agent or the page sends can post an approval.
-    static let stageWorld = WKContentWorld.world(name: "hush-stage")
+    static let stageWorld = ScriptWorld.make("hush-stage")
 
     private let prepared = ControllerOnce()
     private let installed = NSMapTable<WKUserContentController, NSArray>.weakToStrongObjects()

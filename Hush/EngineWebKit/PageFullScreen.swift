@@ -53,7 +53,8 @@ extension HushPage {
           const dressing = [["position", "fixed"], ["inset", "0"], ["width", "100%"], ["height", "100%"], ["max-width", "none"],
             ["max-height", "none"], ["min-width", "0"], ["min-height", "0"], ["margin", "0"], ["transform", "none"],
             ["z-index", "2147483647"], ["box-sizing", "border-box"]];
-          const isFrame = el => el instanceof HTMLIFrameElement || el instanceof HTMLFrameElement;
+          const kind = el => dom.get(el, "localName");
+          const isFrame = el => kind(el) === "iframe" || kind(el) === "frame";
           const kept = ["color", "background-color", "overflow-x", "overflow-y", "padding-top", "padding-right", "padding-bottom", "padding-left",
             ...["top", "right", "bottom", "left"].flatMap(side => ["width", "style", "color"].map(part => "border-" + side + "-" + part))];
           const inline = el => {
@@ -67,7 +68,7 @@ extension HushPage {
           const lift = el => {
             try {
               if (!(el instanceof HTMLElement) || typeof dom.get(el, "showPopover") !== "function") return false;
-              if (shownAs(el, ":modal") || dom.call(el, "hasAttribute", "popover") || el instanceof HTMLDialogElement) return false;
+              if (shownAs(el, ":modal") || dom.call(el, "hasAttribute", "popover") || kind(el) === "dialog") return false;
               const computed = getComputedStyle(el), before = kept.map(name => [name, computed.getPropertyValue(name)]);
               dom.call(el, "setAttribute", "popover", "hush");
               dom.call(el, "showPopover");
@@ -94,7 +95,7 @@ extension HushPage {
             const style = styleOf(el), undo = { attribute: dom.call(el, "getAttribute", "style"), text: style.cssText, before: inline(el), lifted: false };
             undo.lifted = lift(el);
             for (const [name, value] of dressing) style.setProperty(name, value, "important");
-            if (el instanceof HTMLVideoElement) { style.setProperty("object-fit", "contain", "important"); style.setProperty("background", "#000", "important"); }
+            if (kind(el) === "video") { style.setProperty("object-fit", "contain", "important"); style.setProperty("background", "#000", "important"); }
             if (isFrame(el)) style.setProperty("border", "0", "important");
             undo.after = inline(el);
             dressed = undo;

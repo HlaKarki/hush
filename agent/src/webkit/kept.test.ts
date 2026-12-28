@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Call } from "../call";
 import { HushLink } from "../link";
 import { Tools } from "../tools";
@@ -28,7 +28,8 @@ async function start() {
     "task.pages": args => ({ targetIDs: [args.name === "kept" ? "PA" : "PB"] }),
     "task.act": () => ({ handed_back: user.gave && !(user.gave = false) }),
     "wk.state": () => ({ url: "https://example.com/", loading: false }),
-    "wk.fields": () => ({ values: [], filled: false }),
+    "wk.fields": () => ({ values: asked.some(({ what }) => what === "types") ? ["hunter22"] : [], filled: false }),
+    "task.list": () => [],
     "wk.js": args => (args.world === "page" ? 1 : args.body.includes("AriaSnapshot") ? { full: "", iframeRefs: [], iframeDepths: {} } : ""),
   };
   servers.push(Bun.listen<{ buffer: string }>({
@@ -58,7 +59,7 @@ async function start() {
   const tools = new Tools(new HushLink(path), { record: false });
   await tools.call("task_start", { name: "kept", space: "general", allow: ["*"] });
   return {
-    asked, tools, user,
+    asked, tools, user, path,
     push: (event: object) => push(event),
     execute: async (code: string, more: object = {}) =>
       ((await tools.call("execute", { task: "kept", code, ...more }, undefined, new Call())).content[0] as { text: string }).text,
@@ -165,6 +166,47 @@ test("another task's code on a page the user has is refused, as the page's own s
   expect(await execute(`return await kept.evaluate('"read"')`, { task: "other" })).toStartWith("paused: the user has this page");
   expect(asked).toEqual([]);
   await tools.close();
+});
+
+test("what a script logs goes to stderr with the passwords hidden, also one typed after its line, and stdout holds the protocol alone", async () => {
+  const code = `const said = "hunter22";
+    for (const name of ["log", "info", "debug", "warn", "error", "trace", "dir", "dirxml", "group", "groupCollapsed", "count", "time", "timeEnd", "write"]) console[name](said);
+    console.table([{ said }]); console.assert(false, said); console.profile?.(said);
+    await page.evaluate('"types"'); return 1`;
+  const task = { name: "logs", space: "general", allow: ["*"] };
+  const steps = [{ tool: "task_start", args: task, refs: {}, from: null, to: null }, { tool: "execute", args: { task: "logs", code }, refs: {}, from: null, to: null }];
+  const calls = steps.map(({ tool, args }, id) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: tool, arguments: args } }));
+  await Promise.all(["main.ts", "replay.ts"].map(async entry => {
+    const { tools, path } = await start();
+    const script = join(dirname(path), "script.json");
+    await Bun.write(script, JSON.stringify({ steps }));
+    const ran = Bun.spawn([process.execPath, join(import.meta.dir, "..", entry)], {
+      stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, HUSH_SOCKET: path, HUSH_SCRIPT: script, HUSH_RUN: undefined },
+    });
+    const out = ran.stdout.getReader(), lines: string[] = [];
+    let rest = "";
+    const answered = async (count: number) => {
+      while (lines.length < count) {
+        const { value, done } = await out.read();
+        if (done) return;
+        const parts = (rest + new TextDecoder().decode(value)).split("\n");
+        rest = parts.pop()!;
+        lines.push(...parts);
+      }
+    };
+    if (entry === "main.ts") for (const [at, call] of calls.entries()) {
+      ran.stdin.write(call + "\n");
+      await answered(at + 1);
+    }
+    ran.stdin.end();
+    await answered(Infinity);
+    const said = await new Response(ran.stderr).text();
+    expect(lines.map(line => typeof JSON.parse(line))).toEqual(lines.map(() => "object"));
+    expect(lines.join("\n")).toContain("value: 1");
+    expect(said.match(/\(hidden password\)/g)!.length).toBeGreaterThanOrEqual(13);
+    expect(said).not.toContain("hunter22");
+    await tools.close();
+  }));
 });
 
 test("a listener asks as itself, both beside a running script and after its own ended", async () => {

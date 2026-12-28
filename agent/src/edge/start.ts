@@ -2,24 +2,28 @@
 import { readFileSync } from "node:fs";
 import { setGlobals } from "../globals";
 import { HushLink } from "../link";
+import { Logged } from "../logged";
 import { play } from "../player";
 import { Server } from "../serve";
 import { Tools } from "../tools";
-import { config, log } from "./bun";
+import { config } from "./bun";
+import { setConsole } from "./console";
 import { encode } from "./encode";
 
 const print = (line: object, printed?: () => void) => void process.stdout.write(encode(line) + "\n", printed);
 
-// A stray rejection from page code never ends the process.
-function outlive(name: string) {
-  process.on("unhandledRejection", error => log(`${name}:`, error));
-  process.on("uncaughtException", error => log(`${name}:`, error));
+// A stray rejection from page code never ends the process. Its error can quote the page, so it waits with what the code logs.
+function ready(name: string): Logged {
+  const logged = new Logged();
+  setGlobals();
+  setConsole(logged);
+  process.on("unhandledRejection", error => console.error(`${name}:`, error));
+  process.on("uncaughtException", error => console.error(`${name}:`, error));
+  return logged;
 }
 
 export function startServer() {
-  setGlobals();
-  outlive("hush-agent");
-  const server = new Server(new Tools(new HushLink()), message => print(message));
+  const server = new Server(new Tools(new HushLink(), { logged: ready("hush-agent") }), message => print(message));
   // Bun's readline also splits on U+2028, which can sit inside a JSON string, so lines are split on \n here.
   let rest = "";
   process.stdin.setEncoding("utf8");
@@ -35,8 +39,7 @@ export function startServer() {
 }
 
 export async function startReplay() {
-  setGlobals();
-  outlive("hush-replay");
-  await play(() => readFileSync(process.env.HUSH_SCRIPT ?? "", "utf8"), config.run ?? "ask:0", line => new Promise(done => print(line, done)));
+  const logged = ready("hush-replay");
+  await play(() => readFileSync(process.env.HUSH_SCRIPT ?? "", "utf8"), config.run ?? "ask:0", line => new Promise(done => print(line, done)), logged);
   process.exit(0);
 }

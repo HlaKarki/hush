@@ -29,7 +29,9 @@ export const now = () => performance.now();
 export const uuid = (): string => randomUUID();
 export const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
-export const log = (...parts: unknown[]) => console.error(...parts);
+// setConsole gives script code another console, so this one keeps bun's.
+const { error: say } = console;
+export const log = (...parts: unknown[]) => say(...parts);
 export const raise = (error: unknown) => queueMicrotask(() => { throw error; });
 
 export const defaultSocket = join(homedir(), "Library/Application Support/Hush WebKit/control.sock");

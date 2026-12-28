@@ -846,7 +846,7 @@ extension AppController {
                                                     "buttons": [JSON(card.ask.deny.title), JSON(card.ask.allow.title)],
                                                     "roles": [JSON(card.ask.deny.role.rawValue), JSON(card.ask.allow.role.rawValue)],
                                                     "frame": shellFrame(card.ask), "allow": shellFrame(card.ask.allow), "deny": shellFrame(card.ask.deny)],
-                "live": JSON(card.live), "rendered": JSON(card.text.string), "canSend": JSON(card.canSend), "placeholder": card.field.isHidden ? .null : JSON(card.field.placeholderString),
+                "live": JSON(card.live), "rendered": JSON(card.text.string), "edits": JSON(card.text.rows.edits), "canSend": JSON(card.canSend), "placeholder": card.field.isHidden ? .null : JSON(card.field.placeholderString),
                 "text": JSON(card.field.stringValue), "inField": JSON(editing), "panel": shellFrame(card.panel), "frost": Self.frostState(card.panel), "field": card.field.isHidden ? .null : shellFrame(card.field),
                 "scroll": ["frame": shellFrame(card.scroll), "top": JSON(Double(card.scroll.documentVisibleRect.minY)),
                            "height": JSON(Double(card.text.frame.height)), "atEnd": JSON(card.atEnd),

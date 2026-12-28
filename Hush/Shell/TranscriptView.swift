@@ -5,8 +5,21 @@ import HushCore
 final class AnswerText: NSTextView {
     // The character under the pointer, so the card can show the turn's action row only while the user reads there.
     var onPointer: ((Int?) -> Void)?
+    let rows = RowLayout()
+    private var pointerInWindow: NSPoint?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    // The chat can move under a still pointer in the middle of a text edit, so the turn under it is found again in the next layout.
+    override func layout() {
+        super.layout()
+        pointer(pointerInWindow)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        pointer(nil)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -16,12 +29,13 @@ final class AnswerText: NSTextView {
     }
 
     override func mouseMoved(with event: NSEvent) { pointer(event.locationInWindow) }
-    override func mouseExited(with event: NSEvent) { onPointer?(nil) }
+    override func mouseExited(with event: NSEvent) { pointer(nil) }
 
     func pointer(_ inWindow: NSPoint?) {
+        pointerInWindow = inWindow
         guard let inWindow, !isHiddenOrHasHiddenAncestor else { onPointer?(nil); return }
         let point = convert(inWindow, from: nil)
-        guard bounds.contains(point), let storage = textStorage, storage.length > 0 else { onPointer?(nil); return }
+        guard visibleRect.contains(point), let storage = textStorage, storage.length > 0 else { onPointer?(nil); return }
         onPointer?(characterIndexForInsertion(at: point))
     }
 
@@ -30,7 +44,7 @@ final class AnswerText: NSTextView {
         let point = convert(event.locationInWindow, from: nil)
         let index = characterIndexForInsertion(at: point)
         guard let storage = textStorage, storage.length > 0 else { return super.mouseDown(with: event) }
-        for at in [index, index - 1] where at >= 0 && at < storage.length {
+        for at in [index, index - 1] where at >= 0 && at < storage.length && !rows.hides(at) {
             guard let attachment = storage.attribute(.attachment, at: at, effectiveRange: nil) as? LinkAttachment,
                   let action = attachment.action else { continue }
             if rect(for: NSRange(location: at, length: 1))?.contains(point) == true {
@@ -39,6 +53,8 @@ final class AnswerText: NSTextView {
             }
         }
         super.mouseDown(with: event)
+        // AppKit takes a selection drag's moves for itself, so the pointer's place comes from the release that ended it.
+        if let last = NSApp.currentEvent, last.type == .leftMouseUp { pointer(last.locationInWindow) }
     }
 
     // An action row is a control that comes and goes with the pointer, so a copy, a drag or a service gets the text without it.
@@ -97,6 +113,31 @@ final class AnswerText: NSTextView {
     }
 }
 
+// A text edit lays the whole chat out again, so a row that hides keeps its characters and only its drawing is left out.
+final class RowLayout: NSLayoutManager {
+    var shown: Set<Int> = []
+    private(set) var edits = 0
+
+    func hides(_ at: Int) -> Bool {
+        guard let turn = textStorage?.attribute(AnswerCard.actionsLineKey, at: at, effectiveRange: nil) as? Int else { return false }
+        return !shown.contains(turn)
+    }
+
+    override func drawGlyphs(forGlyphRange glyphs: NSRange, at origin: NSPoint) {
+        let range = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        textStorage?.enumerateAttribute(AnswerCard.actionsLineKey, in: range) { _, run, _ in
+            guard !hides(run.location) else { return }
+            super.drawGlyphs(forGlyphRange: glyphRange(forCharacterRange: run, actualCharacterRange: nil), at: origin)
+        }
+    }
+
+    override func processEditing(for storage: NSTextStorage, edited: NSTextStorageEditActions, range: NSRange, changeInLength: Int,
+                                 invalidatedRange: NSRange) {
+        edits += 1
+        super.processEditing(for: storage, edited: edited, range: range, changeInLength: changeInLength, invalidatedRange: invalidatedRange)
+    }
+}
+
 // NSTextView doesn't route an attachment's click to a link, so each icon runs its own action instead.
 final class LinkAttachment: NSTextAttachment {
     var action: (() -> Void)?
@@ -140,18 +181,23 @@ extension AnswerCard {
         }
         renderedLive = live
         renderedSecond = second
-        // The newest ended turn carries the action row, so the turn that held it loses it when a later one ends.
-        // A retry appears once claude exits and goes with the tab or a newer question, so both turns render again for it too.
-        let newest = transcript.lastIndex { $0.state != .running }
+        renderedNewest = transcript.lastIndex { $0.state != .running }
+        showRows()
+        // A retry appears once claude exits and goes with the tab or a newer question, so both turns change for it.
+        // A failed turn holds its retry in its own text, so only that one renders again as a whole.
         let retry = canRetry ? transcript.indices.last : nil
-        for (old, new) in [(renderedNewest, newest), (renderedRetry, retry)] where old != new {
-            for turn in [old, new].compactMap({ $0 }) {
+        let moved = renderedRetry == retry ? [] : [renderedRetry, retry].compactMap { $0 }
+        renderedRetry = retry
+        let same = kept
+        for turn in moved {
+            if turn < same, transcript[turn].state != .failed {
+                redrawActions(turn)
+            } else {
                 kept = min(kept, turn)
                 through = max(through, turn)
             }
         }
-        renderedNewest = newest
-        renderedRetry = retry
+        text.needsLayout = true
         guard !fits || kept < pieces.count || kept < transcript.count else { return }
         let start = pieceStart(kept)
         // The pieces after the changed ones hold still, so only their place in the text moves.
@@ -161,7 +207,7 @@ extension AnswerCard {
         let middle = NSMutableAttributedString()
         for index in kept..<max(kept, through + 1) where index < transcript.count {
             let before = index == 0 ? nil : index - 1 >= kept ? fresh.last?.text : pieces[index - 1].text
-            let piece = render(transcript[index], index: index, newest: newest, after: before, width: width)
+            let piece = render(transcript[index], index: index, after: before, width: width)
             fresh.append((transcript[index], piece))
             middle.append(piece)
         }
@@ -389,19 +435,29 @@ extension AnswerCard {
             found = index == pieceStart(at) && at > 0 ? at - 1 : at
         }
         guard found != hoveredTurn else { return }
-        let old = hoveredTurn
         hoveredTurn = found
-        for turn in [old, found].compactMap({ $0 }) where turn != renderedNewest { redrawActions(turn) }
-        needsLayout = true
-        layoutSubtreeIfNeeded()
+        showRows()
+    }
+
+    // The newest ended turn always shows its action row, and an older one only while the pointer sits over it.
+    private func showRows() {
+        let shown = Set([renderedNewest, hoveredTurn].compactMap { $0 })
+        let changed = text.rows.shown.symmetricDifference(shown)
+        text.rows.shown = shown
+        for turn in changed { if let row = actionsRange(of: turn) { text.rows.invalidateDisplay(forCharacterRange: row) } }
+    }
+
+    private func actionsRange(of index: Int) -> NSRange? {
+        guard pieces.indices.contains(index), let line = actionsRange(in: pieces[index].text) else { return nil }
+        return NSRange(location: pieceStart(index) + line.location, length: line.length)
     }
 
     // An edit drops a selection it touches, so only the action row's line changes and the text view sets a selection over it again.
-    func redrawActions(_ index: Int) {
+    private func redrawActions(_ index: Int) {
         guard pieces.indices.contains(index), transcript.indices.contains(index) else { return }
         let piece = NSMutableAttributedString(attributedString: pieces[index].text)
         guard let line = actionsRange(in: piece) else { return }
-        let fresh = actionsLine(transcript[index], index: index, shown: index == hoveredTurn)
+        let fresh = actionsLine(transcript[index], index: index)
         text.replace(NSRange(location: pieceStart(index) + line.location, length: line.length), with: fresh)
         piece.replaceCharacters(in: line, with: fresh)
         pieces[index].text = piece
@@ -434,13 +490,24 @@ extension AnswerCard {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(answer, forType: .string)
         copiedTurn = index
-        invalidate(from: index, through: index + 1)
+        markCopied(index)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if self.copiedTurn == index { self.copiedTurn = nil }
-                self.invalidate(from: index, through: index + 1)
+                self.markCopied(index)
             }
+        }
+    }
+
+    // The icon's two images share one size, so the mark changes by drawing alone too.
+    private func markCopied(_ index: Int) {
+        guard let row = actionsRange(of: index), let storage = text.textStorage else { return }
+        storage.enumerateAttribute(Self.actionKey, in: row) { value, range, _ in
+            guard value as? String == "copy", let icon = storage.attribute(.attachment, at: range.location, effectiveRange: nil) as? LinkAttachment
+            else { return }
+            icon.image = Self.copyIcon(copied: copiedTurn == index)
+            text.rows.invalidateDisplay(forCharacterRange: range)
         }
     }
 
@@ -473,7 +540,7 @@ extension AnswerCard {
             shapes[index].sources.append((ClaudeRun.sourceHost(source), box(range)))
         }
         storage.enumerateAttribute(Self.actionsKey, in: whole) { value, range, _ in
-            guard let index = (value as? NSNumber)?.intValue, shapes.indices.contains(index) else { return }
+            guard let index = (value as? NSNumber)?.intValue, shapes.indices.contains(index), !text.rows.hides(range.location) else { return }
             shapes[index].actionsShown = true
             shapes[index].actions = (box(range), nil, nil, transcript[index].actionsLabel, copiedTurn == index)
         }

@@ -389,7 +389,8 @@ export class Tools {
       }
       this.write(unread.size ? `hush-agent: left out ${count} logged ${count === 1 ? "line" : "lines"}, since the fields of ${unread.size === 1 ? "task" : "tasks"} ${[...unread].join(", ")} couldn't be read to hide ${unread.size === 1 ? "its" : "their"} passwords`
         : this.secrets.scrub(text));
-    });
+    // A failed write has nowhere to be told, and the next lines still have to go out.
+    }).catch(() => {});
   }
 
   private async answer(name: string, args: Record<string, any>, target: any, refs?: Step["refs"], call?: Call): Promise<ToolResult> {

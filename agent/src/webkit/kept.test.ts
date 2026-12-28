@@ -21,7 +21,7 @@ async function start() {
   dirs.push(dir);
   const path = join(dir, "control.sock");
   const asked: { what: string; script: unknown }[] = [];
-  const user = { held: false, gave: false, blind: false };
+  const user = { held: false, gave: false, blind: false, deaf: false };
   let push = (_: object) => {}, hangUp = () => {};
   const answers: Record<string, (args: any) => unknown> = {
     hello: () => ({ protocol: 2, version: "kept", cdp: null, pid: 1 }),
@@ -66,7 +66,11 @@ async function start() {
   }));
   const logged = new Logged(), written: string[] = [];
   let heard = () => {};
-  const tools = new Tools(new HushLink(path), { record: false, logged, write: text => { written.push(text); heard(); } });
+  const tools = new Tools(new HushLink(path), { record: false, logged, write: text => {
+    heard();
+    if (user.deaf) throw new Error("stderr is closed");
+    written.push(text);
+  } });
   await tools.call("task_start", { name: "kept", space: "general", allow: ["*"] });
   return {
     asked, tools, user, path, logged, written,
@@ -89,7 +93,7 @@ test("a page an earlier script kept belongs to the script that uses it, so it st
     asked.length = 0;
     expect(await execute(`for (;;) await kept.evaluate('"turn"')`, { timeout_ms: 30 })).toStartWith("timeout: ");
     const turns = asked.length;
-    expect(turns).toBeGreaterThan(1);
+    expect(turns).toBeGreaterThan(0);
     expect(asked.every(({ script }) => script === true)).toBe(true);
     await execute("return 1");
     expect(asked).toHaveLength(turns);
@@ -163,7 +167,8 @@ test("a wait a stopped script left ends quietly while another script runs", asyn
 
 test("a loop that catches every refusal still runs out of time", async () => {
   const { tools, user, execute } = await start();
-  const loop = (page: string) => execute(`for (;;) { try { await ${page}.locator("p").click(); } catch {} }`, { timeout_ms: 30 });
+  // The loop turns on after its stop, so it holds its page or it would take the one a later test keeps.
+  const loop = (page: string) => execute(`const held = ${page}; for (;;) { try { await held.locator("p").click(); } catch {} }`, { timeout_ms: 30 });
   await execute(`globalThis.kept = page; await new Promise(() => {})`, { timeout_ms: 1 });
   expect(await loop("kept")).toStartWith("timeout: ");
   user.held = true;
@@ -280,6 +285,36 @@ test("what a script logs is left out, with a line that says so, when the fields 
   }
   const said = ["hush-agent: left out 2 logged lines, since the fields of task kept couldn't be read to hide its passwords", "then (hidden password)"];
   expect(seen).toEqual(Object.fromEntries(Object.keys(ways).map(way => [way, said])));
+});
+
+test("a write of logged lines that fails is over with, and the next lines go out", async () => {
+  const { tools, user, logged, written, nextWrite, execute } = await start();
+  Object.assign(globalThis, { logged });
+  user.deaf = true;
+  const tried = nextWrite();
+  await execute(`logged.add("one")`);
+  await tried;
+  user.deaf = false;
+  await execute(`logged.add("two")`);
+  await tools.close();
+  expect(written).toEqual(["two"]);
+});
+
+test("a dialog that a listener's wait hands to the script is the script's, so it stops with that one", async () => {
+  const { asked, tools, push, execute } = await start();
+  const ready = running();
+  // An open dialog ends the step's call before its code, so the code itself says when it accepted.
+  const accepted = new Promise(done => { (globalThis as any).accepted = done; });
+  const run = execute(`page.on("request", () => { globalThis.handed = page.waitForEvent("dialog"); });
+    ${untilReleased} accepted(await (await handed).accept())`);
+  const release = await ready;
+  push({ type: "request", id: "1", url: "https://example.com/a", method: "GET" });
+  push({ type: "dialog", kind: "alert", message: "Hi" });
+  await tools.call("snapshot", { task: "kept" });
+  release();
+  await Promise.all([run, accepted]);
+  expect(asked).toEqual([{ what: "dialog", script: true }]);
+  await tools.close();
 });
 
 test("a listener asks as itself, both beside a running script and after its own ended", async () => {

@@ -19,7 +19,7 @@ import { Feed, MissingError, never, Page, refusalPause, refused, settled, strict
 type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; snapshot?: string; snapshotURL?: string; dialog?: Held; filledURL?: string };
 type Held = { dialog: WkDialog; kind: string; message: string };
 type Outcome = { value?: unknown; failure?: unknown };
-type Script = { from: number; refused?: ControlError; stopped?: true; over?: true; bound: WeakSet<object>; wire: ScriptWire; ear?: ScriptWire; wires: Map<Entry, ScriptWire>; context: Context };
+type Script = { from: number; refused?: ControlError; stopped?: true; over?: true; bound: WeakSet<object>; wire: ScriptWire; ear?: ScriptWire; wires: Map<Entry, ScriptWire>; context: Context; open: number };
 // Who a call is for. Only a listener that hears an event right now counts as one, so a takeover refuses what it does after an await, as it does
 // any other code a script left running. The session's own calls have none.
 type Asker = { script: Script; listener: boolean };
@@ -189,7 +189,7 @@ export class WebKitSession implements Wire {
   }
 
   private script(): Script {
-    const script = { from: this.handBacks, bound: new WeakSet(), wires: new Map() } as unknown as Script;
+    const script = { from: this.handBacks, bound: new WeakSet(), wires: new Map(), open: 0 } as unknown as Script;
     script.wire = new ScriptWire(this, script);
     script.context = new Context(script.wire).proxy;
     return script;
@@ -419,6 +419,11 @@ export class WebKitSession implements Wire {
       this.running.splice(this.running.indexOf(script), 1);
       live.delete(script);
       script.over = true;
+      // The next step on a lent tab can be another session's, so what this code left running stops here.
+      if (this.started.lent) {
+        if (script.open && !script.stopped) this.push({ type: "unawaited", count: script.open });
+        this.halt(script);
+      }
     }
   }
 
@@ -1064,14 +1069,28 @@ export class WebKitSession implements Wire {
 
 // The task as one script holds it. Its pages, locators and listeners all carry one of these, so a stop finds the script however its code came to run.
 class ScriptWire implements Wire {
-  constructor(private readonly session: WebKitSession, private script: Script, private readonly listener = false) {}
+  private inner?: ScriptWire;
+  constructor(private readonly session: WebKitSession, private script: Script, private readonly listener = false, readonly outside?: ScriptWire) {}
+
+  get within(): ScriptWire | undefined { return this.outside ? undefined : this.inner ??= new ScriptWire(this.session, this.script, this.listener, this); }
+
+  async counted<T>(call: () => Promise<T>): Promise<T> {
+    const { script } = this.asker();
+    script.open++;
+    try {
+      return await call();
+    } finally {
+      script.open--;
+    }
+  }
 
   get ear(): ScriptWire | undefined {
     const { hearing } = this.session;
-    return this.listener || !hearing ? undefined : hearing.ear ??= new ScriptWire(this.session, hearing, true);
+    return this.listener || this.outside || !hearing ? undefined : hearing.ear ??= new ScriptWire(this.session, hearing, true);
   }
 
   private asker(): Asker {
+    if (this.outside) return this.outside.asker();
     const { hearing } = this.session;
     if (this.listener) return { script: this.script, listener: true };
     if (hearing) return { script: hearing, listener: true };
@@ -1091,7 +1110,7 @@ class ScriptWire implements Wire {
   bind<T>(listener: (value: T) => void): (value: T) => void {
     const { session } = this, { script } = this.asker();
     // What a listener's wait hands back can be kept past the event, so it goes out on the script's own wire.
-    const wire = this.listener ? script.wire : this;
+    const wire = this.listener ? script.wire : this.outside ?? this;
     const bound = (value: T) => {
       if (script.stopped) return;
       const own = value instanceof Page || value instanceof WkDialog ? value.as(wire) as T : value;
@@ -1113,9 +1132,10 @@ class ScriptWire implements Wire {
     if (!live.size) return undefined;
     const { script } = this.asker();
     if (script.refused?.code === "task_closed") return new ToolError(script.refused.code, script.refused.reason);
-    const had = this.session.userHad(script);
-    if (!page) return new ToolError("page_stopped", `${had ? "the user had this task's pages since the code that kept this context ran" : "code that was stopped kept this context"}, so use this script's own`);
-    return new ToolError("page_stopped", `${had ? "the user had this page since the code that kept it ran" : "code that was stopped kept this page"}, so take it again with ${this.session.handle(page)}`);
+    const kept = page ? "page" : "context";
+    let why = this.session.started.lent ? `a lent tab's ${kept} works in one step only` : `code that was stopped kept this ${kept}`;
+    if (this.session.userHad(script)) why = page ? "the user had this page since the code that kept it ran" : "the user had this task's pages since the code that kept this context ran";
+    return new ToolError("page_stopped", `${why}, so ${page ? `take it again with ${this.session.handle(page)}` : "use this script's own"}`);
   }
 
   async call(page: string, verb: string, args?: Record<string, unknown>, ms?: number): Promise<any> {

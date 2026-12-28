@@ -65,6 +65,11 @@ export interface Wire {
   refusal?(page?: string): Error | undefined;
   // The wire of the listener that hears an event right now.
   readonly ear?: Wire;
+  // The same script's wire for the calls a method makes on its way, and the wire that one came from.
+  readonly within?: Wire;
+  readonly outside?: Wire;
+  // Counts a call the code made as open until it settles.
+  counted?<T>(call: () => Promise<T>): Promise<T>;
   // Ties a listener to the script that sets it, so it goes quiet when that script is stopped.
   bind<T>(listener: (value: T) => void): (value: T) => void;
   call(page: string, verb: string, args?: Record<string, unknown>, ms?: number): Promise<any>;
@@ -192,9 +197,19 @@ export function refused(wire: Wire, page: string | undefined, method: Method): M
 }
 
 // A click takes several calls to Hush, and the event is over after the first, so what a listener starts keeps the listener's wire to its end.
+// A method can call others, so its body runs on the wire within and only the call the code made counts.
 function entered(host: Page, method: Method, through: (host: Page) => object): Method {
-  const { ear } = host.wire;
-  return refused(host.wire, host.id, method) ?? (ear && waits(method) ? (...args) => method.apply(through(host.as(ear)), args) : method);
+  const no = refused(host.wire, host.id, method);
+  if (no || !waits(method)) return no ?? method;
+  const wire = host.wire.ear ?? host.wire, within = wire.within ?? wire;
+  if (within === host.wire) return method;
+  const run = (args: unknown[]) => method.apply(through(host.as(within)), args) as Promise<unknown>;
+  return (...args) => {
+    const call = wire.counted ? wire.counted(() => run(args)) : run(args);
+    // Code can keep a call and await it after it failed, so the failure must not count as unhandled until then.
+    call.catch(() => {});
+    return call;
+  };
 }
 
 async function poll(test: () => Promise<boolean>, timeout: number, what: string, said = timeout) {
@@ -311,7 +326,9 @@ export class Page {
     let view = this.views.get(wire);
     if (!view) {
       const own: { wire: Wire; proxy?: Page } = { wire };
-      const made: Page = own.proxy = strict<Page>(this.bare, "page", own, method => entered(made, method, host => host));
+      const made: Page = strict<Page>(this.bare, "page", own, method => entered(made, method, host => host));
+      // A page or a locator that a method hands back goes to the code, so it leaves on the wire whose calls count.
+      own.proxy = wire.outside ? this.as(wire.outside) : made;
       view = made;
       this.views.set(wire, view);
     }
@@ -777,12 +794,12 @@ export class Page {
   }
 
   private async snapshotFrame(frame: string | null, iframe: string | null, track: string): Promise<string[]> {
+    // An agent from before marks can have left its own refs on the elements, so a script run without a mark takes them off first.
     const snap = await this.hush(frame, `const node = document.body; if (!node) return { full: "", iframeRefs: [], iframeDepths: {} };
       const inj = __hush();
       if (!inj.hushMark) for (const el of inj.querySelectorAll(inj.parseSelector("*"), document)) delete el._ariaRef;
       const refPrefix = inj.hushMark ??= mark, snap = inj.incrementalAriaSnapshot(node, { mode: "ai", refPrefix, track }), given = ${givenRefs} ??= new Map();
       for (const [ref, el] of given) if (!el.deref()) given.delete(ref);
-    // An agent from before marks can have left its own refs on the elements, so a script run without a mark takes them off first.
       for (const [ref, el] of inj._lastAriaSnapshotForQuery.elements) if (!given.has(ref)) given.set(ref, new WeakRef(el));
       return { ...snap, mark: refPrefix };`, { mark: nextMark(), track });
     const document = { frame, iframe }, lines: string[] = [];
@@ -1298,7 +1315,10 @@ export class Locator {
     return this.retry("isChecked", `const el = find(true); return el ? inj.elementState(el, "checked").matches : { wait: "no element matches" };`);
   }
   async count(): Promise<number> { return (await this.ask<number>(`return all().length;`)).value; }
-  async all(): Promise<Locator[]> { return Array.from({ length: await this.count() }, (_, i) => this.nth(i)); }
+  async all(): Promise<Locator[]> {
+    const count = await this.count(), { host: { proxy }, scope } = this;
+    return Array.from({ length: count }, (_, i) => new Locator(proxy, `${this.selector} >> nth=${i}`, scope && scope.on(proxy)));
+  }
   async allInnerTexts(): Promise<string[]> { return (await this.ask<string[]>(`return all().map(el => el.innerText);`)).value; }
   async allTextContents(): Promise<string[]> { return (await this.ask<string[]>(`return all().map(el => el.textContent ?? "");`)).value; }
   async ariaSnapshot(): Promise<string> {

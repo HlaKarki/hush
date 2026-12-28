@@ -766,6 +766,18 @@ test.each(["a task's page", "a lent tab"])("on %s a question about a ref whose p
   });
 });
 
+test("a step on a lent tab leaves no listener behind, and says how many calls were still running when its code ended", async () => {
+  await onLentSite({ "/": "<title>Shown</title>" }, async (lent, url) => {
+    const step = (code: string) => mcp.tool("execute", { task: lent, code });
+    expect((await step(`page.on("load", () => page.evaluate(() => { window.left = 1; })); return 1`)).text).toStartWith("value: 1\n");
+    const next = await step(`await page.goto("${url}"); await page.waitForLoadState(); return await page.evaluate(() => window.left ?? "nothing")`);
+    const hung = await step("void page.evaluate(() => new Promise(() => {})).catch(() => {}); return 1");
+    expect({ left: next.text.split("\n")[0], stopped: hung.text.split("\n").filter(line => /still running|couldn't be read/.test(line)) }).toEqual({
+      left: "value: nothing", stopped: ["  1 call was still running when the code ended. Nothing more is sent to the page for it, but what the page already got can still finish"] });
+    expect(hung.text).toStartWith("value: 1\n");
+  });
+});
+
 test("a lent tab names the data loads that failed while Claude read it, and none from before, and an unwatched tab has no load delegate", async () => {
   await hush.newTab(fixtures.url("/due"));
   const title = (s: any) => s.page?.url?.endsWith("/due") ? s.page.title : "";

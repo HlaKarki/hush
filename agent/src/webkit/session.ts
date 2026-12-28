@@ -635,8 +635,12 @@ export class WebKitSession implements Wire {
   }
 
   // What a script left running can't be told from a later script that uses its page, so once the user had the page that page stays with the script that ended.
-  dead({ stopped, over, refused, from }: Script): boolean {
-    return stopped === true || (over === true && (refused !== undefined || from !== this.handBacks));
+  dead(script: Script): boolean {
+    return script.stopped === true || (script.over === true && this.userHad(script));
+  }
+
+  userHad({ refused, from }: Script): boolean {
+    return refused !== undefined || from !== this.handBacks;
   }
 
   // Once a takeover refuses one of a script's steps, or passes while it makes none, no later step of its code reaches the page, even after the script ended.
@@ -1076,8 +1080,11 @@ class ScriptWire implements Wire {
   // The script that asks can be another task's, so any that runs counts.
   refusal(page?: string) {
     if (!live.size) return undefined;
-    return new ToolError("page_stopped", page ? `code that was stopped kept this page, so take it again with ${this.session.handle(page)}`
-      : "code that was stopped kept this context, so use this script's own");
+    const { script } = this.asker();
+    if (script.refused?.code === "task_closed") return new ToolError(script.refused.code, script.refused.reason);
+    const had = this.session.userHad(script);
+    if (!page) return new ToolError("page_stopped", `${had ? "the user had this task's pages since the code that kept this context ran" : "code that was stopped kept this context"}, so use this script's own`);
+    return new ToolError("page_stopped", `${had ? "the user had this page since the code that kept it ran" : "code that was stopped kept this page"}, so take it again with ${this.session.handle(page)}`);
   }
 
   async call(page: string, verb: string, args?: Record<string, unknown>, ms?: number): Promise<any> {

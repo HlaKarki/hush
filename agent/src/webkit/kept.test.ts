@@ -29,7 +29,9 @@ async function start() {
     "task.act": () => ({ handed_back: user.gave && !(user.gave = false) }),
     "wk.state": () => ({ url: "https://example.com/", loading: false }),
     "wk.fields": () => ({ values: asked.some(({ what }) => what === "types") ? ["hunter22"] : [], filled: false }),
-    "task.list": () => [],
+    "task.handoff": () => ({ answer: "done" }),
+    "task.approve": () => ({ answer: "approved" }),
+    "task.list": () => [{ name: "kept", answered: "Pay" }],
     "wk.js": args => (args.world === "page" ? 1 : args.body.includes("AriaSnapshot") ? { full: "", iframeRefs: [], iframeDepths: {} } : ""),
   };
   servers.push(Bun.listen<{ buffer: string }>({
@@ -94,6 +96,31 @@ test("code that takes a page a stopped script kept hears how to take it again, a
   await tools.close();
 });
 
+test("a page kept from before the user had it fails and says so, and use takes it again", async () => {
+  const { asked, tools, user, execute } = await start();
+  const ways: Record<string, () => Promise<unknown>> = {
+    takeover: () => { user.gave = true; return execute("return 1"); },
+    handoff: () => tools.call("handoff", { task: "kept", message: "Sign in" }),
+    approval: () => tools.call("approve", { task: "kept", summary: "Pay", ref: "e1" }),
+  };
+  const said: Record<string, string[]> = {};
+  for (const [way, had] of Object.entries(ways)) {
+    await execute("globalThis.kept = { page, context }");
+    await had();
+    const heard = [];
+    for (const code of [`return await kept.page.evaluate('"kept"')`, "return kept.context.pages().length", `return await use("p1").evaluate('"again"')`]) heard.push((await execute(code)).split("\n")[0]!);
+    said[way] = heard;
+  }
+  const heard = [
+    `page_stopped: the user had this page since the code that kept it ran, so take it again with use("p1")`,
+    "page_stopped: the user had this task's pages since the code that kept this context ran, so use this script's own",
+    "value: 1",
+  ];
+  expect(said).toEqual({ takeover: heard, handoff: heard, approval: heard });
+  expect(asked.map(({ what }) => what)).toEqual(["again", "again", "again"]);
+  await tools.close();
+});
+
 test("every method of a page a stopped script kept fails with page_stopped, time after time", async () => {
   const { asked, tools, execute } = await start();
   await execute(`globalThis.kept = { page, keyboard: page.keyboard, mouse: page.mouse, locator: page.locator("p"), frame: page.frameLocator("iframe"), context };
@@ -154,7 +181,7 @@ test("a takeover stops what an ended script left running, for good and beside a 
     const ready = running();
     const run = execute(`${untilReleased} await page.evaluate('"next"')`);
     const release = await ready;
-    expect(await left()).toStartWith("code that was stopped kept this page");
+    expect(await left()).toStartWith("the user had this page since the code that kept it ran");
     push({ type: "request", id: "2", url: "https://example.com/a", method: "GET" });
     await tools.call("snapshot", { task: "kept" });
     release();

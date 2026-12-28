@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Call } from "../call";
 import { HushLink } from "../link";
+import { Logged } from "../logged";
 import { Tools } from "../tools";
 
 const dirs: string[] = [];
@@ -20,8 +21,8 @@ async function start() {
   dirs.push(dir);
   const path = join(dir, "control.sock");
   const asked: { what: string; script: unknown }[] = [];
-  const user = { held: false, gave: false };
-  let push = (_: object) => {};
+  const user = { held: false, gave: false, blind: false };
+  let push = (_: object) => {}, hangUp = () => {};
   const answers: Record<string, (args: any) => unknown> = {
     hello: () => ({ protocol: 2, version: "kept", cdp: null, pid: 1 }),
     "task.start": args => ({ task: args.name, space: args.space, resumed: false, paused: null }),
@@ -40,6 +41,7 @@ async function start() {
       open(socket) {
         socket.data = { buffer: "" };
         push = event => socket.write(JSON.stringify({ event: { task: "kept", page: "PA", ...event } }) + "\n");
+        hangUp = () => socket.end();
       },
       data(socket, chunk) {
         socket.data.buffer += chunk.toString();
@@ -51,6 +53,10 @@ async function start() {
             socket.write(JSON.stringify({ id, ok: false, error: { code: "paused", message: "the user has this page" } }) + "\n");
             continue;
           }
+          if (user.blind && verb === "wk.fields") {
+            socket.write(JSON.stringify({ id, ok: false, error: { code: "js", message: "no fields" } }) + "\n");
+            continue;
+          }
           if (verb === "wk.js" && args.world === "page") asked.push({ what: args.body.match(/"(.*)"/)[1], script: args.script });
           if (verb === "wk.dialog" || verb === "wk.input") asked.push({ what: args.text || "dialog", script: args.script });
           socket.write(JSON.stringify({ id, ok: true, result: answers[verb]?.(args) ?? {} }) + "\n");
@@ -58,10 +64,14 @@ async function start() {
       },
     },
   }));
-  const tools = new Tools(new HushLink(path), { record: false });
+  const logged = new Logged(), written: string[] = [];
+  let heard = () => {};
+  const tools = new Tools(new HushLink(path), { record: false, logged, write: text => { written.push(text); heard(); } });
   await tools.call("task_start", { name: "kept", space: "general", allow: ["*"] });
   return {
-    asked, tools, user, path,
+    asked, tools, user, path, logged, written,
+    hangUp: () => hangUp(),
+    nextWrite: () => new Promise<void>(done => { heard = done; }),
     push: (event: object) => push(event),
     execute: async (code: string, more: object = {}) =>
       ((await tools.call("execute", { task: "kept", code, ...more }, undefined, new Call())).content[0] as { text: string }).text,
@@ -241,6 +251,35 @@ test("what a script logs goes to stderr with the passwords hidden, also one type
     expect(said).not.toContain("hunter22");
     await tools.close();
   }));
+});
+
+test("what a script logs is left out, with a line that says so, when the fields that would hide its passwords can't be read", async () => {
+  const start1 = { name: "kept", space: "general", allow: ["*"] };
+  const ways: Record<string, (hush: Awaited<ReturnType<typeof start>>) => { fail(): unknown; mend(): unknown }> = {
+    "the read fails": ({ user }) => ({ fail() { user.blind = true; }, mend() { user.blind = false; } }),
+    "a dialog holds the page": ({ push }) => {
+      let close = () => {};
+      return {
+        fail() { push({ type: "dialog", kind: "alert", message: "Hi" }); return new Promise<void>(done => { close = done; }); },
+        mend() { push({ type: "dialog_closed" }); close(); },
+      };
+    },
+    "Hush is gone": ({ hangUp, tools }) => ({ fail: hangUp, mend: () => tools.call("task_start", start1) }),
+  };
+  const seen: Record<string, string[]> = {};
+  for (const [way, over] of Object.entries(ways)) {
+    const hush = await start(), { logged, written, tools, execute } = hush, { fail, mend } = over(hush);
+    Object.assign(globalThis, { logged, fail });
+    const wrote = hush.nextWrite();
+    await execute(`await page.evaluate('"types"'); logged.add("typed hunter22"); logged.add("two"); await fail()`);
+    await wrote;
+    await mend();
+    await execute(`logged.add("then hunter22")`);
+    await tools.close();
+    seen[way] = written;
+  }
+  const said = ["hush-agent: left out 2 logged lines, since the fields of task kept couldn't be read to hide its passwords", "then (hidden password)"];
+  expect(seen).toEqual(Object.fromEntries(Object.keys(ways).map(way => [way, said])));
 });
 
 test("a listener asks as itself, both beside a running script and after its own ended", async () => {

@@ -58,6 +58,7 @@ export class WebKitSession implements Wire {
   private readonly clocks = new Set<Clock>();
   // A script that was running when the user had the page stops too, even when another call heard of the hand back.
   private handBacks = 0;
+  private touches = 0;
   private owed: HandBack | undefined;
   // The page the last result showed, so a hand back can say it is gone.
   private seen: Entry | undefined;
@@ -229,6 +230,8 @@ export class WebKitSession implements Wire {
       throw error;
     }
     const script = asker?.listener ? undefined : asker?.script;
+    const touches = asker && verb !== "fields";
+    if (touches) this.touch();
     try {
       // Hush lets only the Ask Claude chat that lent a tab act in it, so a lent tab's verbs say which chat is asking.
       return await this.control.call(`wk.${verb}`, withRun({ name: this.name, page, ...args, ...(script ? { script: true } : {}) }), ms ?? 15_000);
@@ -241,6 +244,9 @@ export class WebKitSession implements Wire {
         throw new ToolError(error.code, error.reason);
       }
       throw new Error(`${error.code}: ${error.reason}`);
+    } finally {
+      // The answer can hold a field that a read made meanwhile came too early for.
+      if (touches) this.touch();
     }
   }
 
@@ -495,12 +501,27 @@ export class WebKitSession implements Wire {
     return { page: entry.id, change: clipChange(compareSnapshots(before, text), options.cap ?? toolSnapshotCap), text };
   }
 
-  async collect(only?: Entry, asker?: Asker) {
+  touch() {
+    this.touches++;
+    this.secrets.unread.add(this);
+  }
+
+  // False when a field that code could have read may be missing from the secrets.
+  async collect(only?: Entry, asker?: Asker): Promise<boolean> {
+    const touches = this.touches, touched = this.secrets.unread.has(this);
+    let read = true;
     for (const entry of only ? [only] : [...this.byId.values()]) {
-      if (entry.dialog || entry.page.closed) continue;
+      if (entry.page.closed) continue;
+      if (entry.dialog) {
+        if (touched) read = false;
+        continue;
+      }
       const fields = await within(1500, this.view(entry, asker).call("fields") as Promise<{ values: string[]; filled: boolean }>,
         () => new Error("the fields took over 1.5 s")).catch(() => null);
-      if (!fields) continue;
+      if (!fields) {
+        read = false;
+        continue;
+      }
       this.secrets.add(fields.values);
       const url = entry.page.url();
       if (fields.filled && entry.filledURL !== url) {
@@ -508,6 +529,8 @@ export class WebKitSession implements Wire {
         this.push({ type: "filled", page: entry.id, host: hostOf(url) });
       }
     }
+    if (read && !only && touches === this.touches) this.secrets.unread.delete(this);
+    return read;
   }
 
   async proof(cap = proofSnapshotCap): Promise<Proof> {
@@ -1067,6 +1090,7 @@ class ScriptWire implements Wire {
       const own = value instanceof Page || value instanceof WkDialog ? value.as(wire) as T : value;
       const outer = session.hearing;
       session.hearing = script;
+      session.touch();
       try {
         listener(own);
       } finally {

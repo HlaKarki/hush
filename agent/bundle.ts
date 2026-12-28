@@ -11,8 +11,6 @@ const runtimeCall = /\b(?:require|import)\(|\bimport\.meta\b|\bprocess\.|\bBun\.
 // One plain script with nothing of bun or node in it. The entry sets `handed`, which the script gives back when it runs,
 // and `edge` is the file that stands behind `#edge`.
 export async function bundle(entry: string, edge = join(root, "src/edge/host.ts")): Promise<string> {
-  // Bun names a module by its path from the current folder, so two builds match only from the same one.
-  process.chdir(root);
   const built = await Bun.build({
     entrypoints: [entry], format: "iife", target: "browser", banner: `(() => { "use strict"; let handed;`, footer: "return handed; })()",
     plugins: [{
@@ -48,6 +46,8 @@ async function main(kind: string | undefined, folder: string | undefined) {
   if ((kind !== "agent" && kind !== "page") || !folder) throw new Error("run it as bun agent/bundle.ts agent|page <folder>");
   if (!existsSync(join(root, "node_modules/playwright-core"))) throw new Error("agent/ has no packages, so run bun install in it");
   const into = resolve(folder);
+  // Bun names a module by its path from the current folder, so two builds match only from the same one.
+  process.chdir(root);
   const files: Record<string, string> = {};
   if (kind === "page") files["agent-page.json"] = pageFile();
   else {

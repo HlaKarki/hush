@@ -1256,6 +1256,7 @@ test("a waiting call goes with its agent, and fails when another session takes t
     expect((await settled(old, "the call of the session that lost the task")).text).toStartWith("task_held: another agent session holds task left");
     expect(notes(await hush.state(), "left")).toEqual([]);
     expect((await run("left", title)).text).toStartWith("task_held: ");
+    expect((await mcp.tool("snapshot", { task: "left" })).text).toStartWith("task_held: ");
     const mine = run("left", mark, taker);
     await waits("left");
     await hush.waitFor("the new call's notice", s => notes(s, "left").length === 1);

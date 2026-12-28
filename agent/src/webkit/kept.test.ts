@@ -14,6 +14,8 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+const heldWords = "another agent session holds task kept";
+
 // A stand-in Hush with one page for each task. `asked` holds the wk calls of code that reached a page, by the text of the evaluate or by the verb.
 // While `held` is true the user has task kept's page, and Hush refuses input and the calls that say a script asks.
 async function start() {
@@ -21,8 +23,9 @@ async function start() {
   dirs.push(dir);
   const path = join(dir, "control.sock");
   const asked: { what: string; script: unknown }[] = [];
-  const user = { held: false, gave: false, blind: false, deaf: false };
-  let push = (_: object) => {}, hangUp = () => {};
+  // `busy` is a part of each body that Hush refuses because another session holds the task.
+  const user = { held: false, gave: false, blind: false, deaf: false, busy: "", refused: 0 };
+  let push = (_: object) => {}, hangUp = () => {}, endWaiting = () => {}, stepEnded = false;
   const answers: Record<string, (args: any) => unknown> = {
     hello: () => ({ protocol: 2, version: "kept", cdp: null, pid: 1 }),
     "task.start": args => ({ task: args.name, space: args.space, resumed: false, paused: null }),
@@ -33,7 +36,7 @@ async function start() {
     "task.handoff": () => ({ answer: "done" }),
     "task.approve": () => ({ answer: "approved" }),
     "task.list": () => [{ name: "kept", answered: "Pay" }],
-    "wk.js": args => (args.world === "page" ? 1 : args.body.includes("AriaSnapshot") ? { full: "", iframeRefs: [], iframeDepths: {} } : ""),
+    "wk.js": args => (args.world === "page" ? 1 : args.args?.track ? { mark: args.args.mark, full: `- button [ref=${args.args.mark}e1]`, iframeRefs: [], iframeDepths: {} } : args.body.includes('return !!el && inj.elementState(el, "visible")') ? true : ""),
   };
   servers.push(Bun.listen<{ buffer: string }>({
     unix: path,
@@ -53,10 +56,22 @@ async function start() {
             socket.write(JSON.stringify({ id, ok: false, error: { code: "paused", message: "the user has this page" } }) + "\n");
             continue;
           }
+          if (user.busy && verb === "wk.js" && args.body.includes(user.busy)) {
+            user.refused++;
+            socket.write(JSON.stringify({ id, ok: false, error: { code: "task_held", message: heldWords } }) + "\n");
+            continue;
+          }
           if (user.blind && verb === "wk.fields") {
             socket.write(JSON.stringify({ id, ok: false, error: { code: "js", message: "no fields" } }) + "\n");
             continue;
           }
+          if (verb === "wk.js" && args.body.includes('"waits"')) {
+            endWaiting = () => socket.write(JSON.stringify({ id, ok: false, error: { code: "cancelled", message: "the step ended before this call did" } }) + "\n");
+            continue;
+          }
+          // Hush ends the call when the step goes, so its answer comes while the agent reads the fields for the last time.
+          if (verb === "task.unwait") stepEnded = true;
+          if (verb === "wk.fields" && stepEnded) endWaiting();
           if (verb === "wk.js" && args.world === "page") asked.push({ what: args.body.match(/"(.*)"/)[1], script: args.script });
           if (verb === "wk.dialog" || verb === "wk.input") asked.push({ what: args.text || "dialog", script: args.script });
           socket.write(JSON.stringify({ id, ok: true, result: answers[verb]?.(args) ?? {} }) + "\n");
@@ -314,6 +329,27 @@ test("a dialog that a listener's wait hands to the script is the script's, so it
   release();
   await Promise.all([run, accepted]);
   expect(asked).toEqual([{ what: "dialog", script: true }]);
+  await tools.close();
+});
+
+test("a call that ends with its step on a lent tab leaves no field unread", async () => {
+  const { tools, execute } = await start();
+  expect(await execute(`void page.evaluate('"waits"').catch(() => {}); await page.evaluate('"mine"'); return 1`, { task: "lent-1" })).toStartWith("value: 1\n");
+  expect([...(tools as any).secrets.unread].map(({ name }) => name)).toEqual([]);
+  await tools.close();
+});
+
+test.each([
+  ["snapshot", "its first call", "return"],
+  ["approve", "its first call", "return"],
+  ["approve", "its mark", "data-hush-stage"],
+])("%s on a page another session holds from %s on asks once and answers Hush's own words", async (tool, _, busy) => {
+  const { tools, user } = await start();
+  const call = async (name: string, args = {}) => ((await tools.call(name, { task: "kept", ...args })).content[0] as { text: string }).text;
+  const ref = /ref=(\w+)/.exec(await call("snapshot"))![1];
+  user.busy = busy;
+  expect(await call(tool, tool === "approve" ? { summary: "Send", ref } : {})).toBe(`task_held: ${heldWords}`);
+  expect(user.refused).toBe(1);
   await tools.close();
 });
 

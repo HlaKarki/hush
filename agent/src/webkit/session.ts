@@ -230,17 +230,19 @@ export class WebKitSession implements Wire {
       throw error;
     }
     const script = asker?.listener ? undefined : asker?.script;
-    const touches = asker && verb !== "fields";
+    let touches = asker && verb !== "fields";
     if (touches) this.touch();
     try {
       // Hush lets only the Ask Claude chat that lent a tab act in it, so a lent tab's verbs say which chat is asking.
       return await this.control.call(`wk.${verb}`, withRun({ name: this.name, page, ...args, ...(script ? { script: true } : {}) }), ms ?? 15_000);
     } catch (error) {
       if (!(error instanceof ControlError)) throw error;
+      // Hush ends a call with its step, so the code got no answer that could hold a field.
+      if (error.code === "cancelled") touches = false;
       if (error.code === "js") throw new Error(error.reason);
       if (error.code === "not_on_webkit") throw new MissingError(error.reason);
       if (stopsScript.has(error.code) && script) script.refused = error;
-      if (["paused", "read_only", "taken_back", "lent_tab", "lent_dialog", "size_refused", "unknown_task", "task_closed", "tab_asleep"].includes(error.code)) {
+      if (["paused", "read_only", "taken_back", "lent_tab", "lent_dialog", "size_refused", "unknown_task", "task_closed", "tab_asleep", "task_held"].includes(error.code)) {
         throw new ToolError(error.code, error.reason);
       }
       throw new Error(`${error.code}: ${error.reason}`);
@@ -773,12 +775,17 @@ export class WebKitSession implements Wire {
     const locator = this.ref(ref, entry);
     const missing = async (why: string) => new ToolError("bad_ref", `${ref} ${why}, so take a new snapshot and pass the ref of the control the user should click`,
       await this.proof(), await this.drain());
-    if (!(await locator.isVisible().catch(() => false))) throw await missing(`isn't a visible control on ${entry.id}`);
+    const unlessHeld = <T>(answer: T) => (error: unknown): T => {
+      if (error instanceof ToolError && error.code === "task_held") throw error;
+      return answer;
+    };
+    const visible = await locator.isVisible().catch(unlessHeld(false));
+    if (!visible) throw await missing(`isn't a visible control on ${entry.id}`);
     // Off before the mark, since taking an outline off the same control would take the new mark with it.
     await this.unstage();
     await locator.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
     const mark = uuid();
-    const marked = await locator.mark(mark).catch(() => null);
+    const marked = await locator.mark(mark).catch(unlessHeld(null));
     if (!marked) throw await missing(`is gone from ${entry.id}`);
     const unmarked = async (why: string) => {
       await locator.mark(null).catch(() => {});

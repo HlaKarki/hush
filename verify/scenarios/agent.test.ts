@@ -1680,6 +1680,32 @@ test("a script stopped by its timeout or by a cancel never acts on the page agai
   }
 });
 
+test("two tasks run code at once and one runs out of time, which stops that one alone", async () => {
+  const agent = await Mcp.start(join(hush.dir, "control.sock"));
+  try {
+    for (const task of ["cut", "beside"]) {
+      await startOn(agent, task, "/compose");
+      await agent.tool("execute", { task, code: countClicks });
+    }
+    const loop = (name: string, more = "true") => `globalThis.${name} = 0; while (${more}) { ${press1} ${name}++ }`;
+    const cut = agent.tool("execute", { task: "cut", code: loop("cutTurns"), timeout_ms: 1000 });
+    // This one goes on until it has turned 5 times past the other's stop.
+    const beside = agent.begin("execute", { task: "beside", code: loop("besideTurns", "!globalThis.stopAt || besideTurns < stopAt") + " return besideTurns >= stopAt" });
+    expect((await cut).text).toStartWith("timeout: the code ran past 1000 ms");
+    const clicks = async () => (await agent.tool("execute", { task: "cut", code: "return await page.evaluate(() => clicks)" })).text.split("\n")[0];
+    const landed = await clicks();
+    await agent.tool("execute", { task: "cut", code: "globalThis.stopAt = besideTurns + 5" });
+    expect((await within(beside.reply, "the task beside")).text).toStartWith("value: true\n");
+    expect(landed).toMatch(/^value: [1-9]/);
+    expect(await clicks()).toBe(landed);
+    for (const task of ["cut", "beside"]) expect((await agent.tool("task_end", { task })).isError).toBe(false);
+    expect(await agent.close()).toBe(0);
+    expect(agent.stderr).toBe("");
+  } finally {
+    agent.kill();
+  }
+});
+
 test("a stopped script leaves the pointer, the held button and the current page as they were, and every result names a button still down", async () => {
   const agent = await Mcp.start(join(hush.dir, "control.sock"));
   try {

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { outsideFolders, uploadFolders } from "./uploads";
+import { outsideFolders, uploadFolders } from "./edge/uploads";
 
 test("only files inside the user's folders or Hush's task folders may be uploaded", () => {
   const home = mkdtempSync(join(tmpdir(), "hush-uploads-"));

@@ -1,3 +1,4 @@
+import { URL } from "#edge";
 import { shownURL } from "./urls";
 
 export type FailedLoad = { method: string; url: string; status?: number; error?: string; kind: string; count: number; ago: number };

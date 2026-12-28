@@ -1,4 +1,4 @@
-import { pageSource } from "../edge/playwright";
+import { pageSource } from "#edge";
 
 // WebKit has no CDP, so a page runs Playwright's own injected script in Hush's world and gets its selectors,
 // actionability checks and ai snapshots.

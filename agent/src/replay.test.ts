@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { HushLink } from "./link";
-import { replay } from "./replay";
+import { replay } from "./player";
 import type { Script } from "./script";
 import type { Tools, ToolResult } from "./tools";
 

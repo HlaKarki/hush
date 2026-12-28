@@ -1,6 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { compile, config, now, prepare, readShot, setTimeout, shotNames, uuid } from "#edge";
 import { Cancelled, type Call } from "../call";
 import { Clock } from "../clock";
 import { ControlError, type ControlClient } from "../control";
@@ -9,13 +7,12 @@ import { withRun, type HushLink } from "../link";
 import { describeRef, findRef, type RefDesc } from "../script";
 import type { Secrets } from "../secrets";
 import {
-  AsyncFunction, ToolError, clip, clipChange, crashLine, describe, eventCap, failureCode, helperNames, hostOf, lastShot,
+  ToolError, clip, clipChange, crashLine, describe, eventCap, failureCode, helperNames, hostOf,
   proofSnapshotCap, render, sha12, stageLost, textCap, toolSnapshotCap, valueSnapshotCap, within,
   type Executed, type Frame, type Proof, type ShotOptions, type StartArgs, type Started, type TaskEvent,
 } from "../session";
 import { failedLoads, type FailedLoad } from "../loads";
 import { shownURL } from "../urls";
-import { pageScripts } from "./injected";
 import { noRouting, watchInstead } from "./network";
 import { Feed, MissingError, never, Page, settled, strict, WkDialog, type Locator, type Wire, type WkEvent } from "./page";
 
@@ -38,8 +35,6 @@ const frameWidth = 800;
 const frameBytes = 700_000;
 // A Space's profile once took 42 s to open on a Mac short of memory, so a start waits well past the control client's 15 s.
 const startLimit = 60_000;
-// Hush answers one ask within 600 s, so a longer wait asks again.
-const sliceMs = Number(process.env.HUSH_AGENT_SLICE_MS) || 600_000;
 
 // WebKit has no CDP, so each page of a task is driven through Hush's wk verbs and reports its changes on the control connection.
 export class WebKitSession implements Wire {
@@ -69,8 +64,7 @@ export class WebKitSession implements Wire {
   // Hush reports a crash by URL after it closed the page, so a page that closed leaves its id here for that report.
   private closedAt = new Map<string, string>();
   private timedOut: string[] = [];
-  private shots: number;
-  private readonly shotsDir: string;
+  private readonly shotName: () => string;
   private stop: () => void = () => {};
   defaultTimeout = 10_000;
   navigationTimeout = 25_000;
@@ -82,23 +76,21 @@ export class WebKitSession implements Wire {
   private constructor(readonly started: Started, private readonly link: HushLink, private readonly control: ControlClient,
                       allow: string[], private readonly secrets: Secrets) {
     this.allow = allow;
-    this.shotsDir = join(link.tasksRoot, started.task, "shots");
-    this.shots = lastShot(this.shotsDir);
+    this.shotName = shotNames(link.tasksRoot, started.task);
     // A hush-agent runs many tasks on one connection, so an ended task takes its listener off it.
     this.unclose = control.onClose(() => { this.gone = true; });
   }
 
   static async start(link: HushLink, args: StartArgs, secrets: Secrets): Promise<WebKitSession> {
     const control = await link.control();
-    const { script, hook } = pageScripts();
-    await control.call("wk.prepare", { script, hook });
+    await control.call("wk.prepare", prepare());
     // A task's first page reports itself while task.start still runs, so its lines wait here for the session.
     const early: Record<string, any>[] = [];
     let sink = (event: Record<string, any>) => { early.push(event); };
     const stop = control.onEvent(event => { if (event.task === args.name) sink(event); });
     try {
       const started: Started = await control.call("task.start", {
-        name: args.name, space: args.space, allow: args.allow, take: args.take ?? false, run: process.env.HUSH_RUN,
+        name: args.name, space: args.space, allow: args.allow, take: args.take ?? false, run: config.run,
       }, startLimit).catch((error: unknown) => {
         if (!(error instanceof ControlError) || error.code !== "timeout") throw error;
         throw new ToolError("still_opening", `Hush hasn't opened the ${args.space} Space's profile in ${startLimit / 1000} s, which happens when the Mac is ` +
@@ -123,8 +115,7 @@ export class WebKitSession implements Wire {
   static async lend(link: HushLink, name: string, secrets: Secrets): Promise<WebKitSession> {
     const control = await link.control();
     const lent = await lentInfo(control, name);
-    const { script, hook } = pageScripts();
-    await control.call("wk.prepare", { script, hook });
+    await control.call("wk.prepare", prepare());
     const started: Started = { task: name, space: lent.space, resumed: true, paused: null, lent: true };
     const session = new WebKitSession(started, link, control, [], secrets);
     session.stop = control.onEvent(event => { if (event.task === name) session.heard(event); });
@@ -292,7 +283,7 @@ export class WebKitSession implements Wire {
     const script = this.script();
     if (call?.cancelled) throw new Cancelled();
     const run = this.run(code, timeoutMs, script);
-    const paused: Paused = { run, script, code: String(code), from: this.current?.page.url() ?? null, started: performance.now(), claimed: true };
+    const paused: Paused = { run, script, code: String(code), from: this.current?.page.url() ?? null, started: now(), claimed: true };
     return this.follow(paused, call);
   }
 
@@ -364,13 +355,13 @@ export class WebKitSession implements Wire {
         throw new Cancelled();
       }
       this.log({ event: "execute", code: sha12(paused.code), from: paused.from, paused: true });
-      return { proof, events, ms: Math.round(performance.now() - paused.started), paused: true };
+      return { proof, events, ms: Math.round(now() - paused.started), paused: true };
     }
     return this.settle(paused, first, call);
   }
 
   private logCancelled(paused: Paused) {
-    this.log({ event: "execute", code: sha12(paused.code), from: paused.from, ms: Math.round(performance.now() - paused.started), ok: false, cancelled: true });
+    this.log({ event: "execute", code: sha12(paused.code), from: paused.from, ms: Math.round(now() - paused.started), ok: false, cancelled: true });
   }
 
   private async run(code: string | Work, timeoutMs: number, script: Script): Promise<Outcome> {
@@ -384,7 +375,7 @@ export class WebKitSession implements Wire {
     this.running.push(script);
     this.pace();
     try {
-      const run = typeof code === "string" ? new AsyncFunction(...helperNames, code) : code as InstanceType<typeof AsyncFunction>;
+      const run = typeof code === "string" ? compile(helperNames, code) : code as ReturnType<typeof compile>;
       const { wire, context } = script;
       return { value: await Promise.race([ranOut, run(
         this.current && this.view(this.current, { script, listener: false }),
@@ -419,7 +410,7 @@ export class WebKitSession implements Wire {
 
   private async settle(paused: Paused, { value, failure }: Outcome, call?: Call): Promise<Executed> {
     const script = paused.script, refused = script.refused;
-    const ms = Math.round(performance.now() - paused.started);
+    const ms = Math.round(now() - paused.started);
     if (refused && call) {
       const planned = this.current;
       // An older Hush refuses the wait too, so the script's own result stands.
@@ -463,7 +454,7 @@ export class WebKitSession implements Wire {
     if (this.paused === paused) this.paused = undefined;
     const { value } = outcome, failure = outcome.failure ?? paused.script.refused;
     this.push(failure ? { type: "finished", ok: false, error: describe(failure) } : { type: "finished", ok: true, value: render(value) });
-    this.log({ event: "execute", code: sha12(paused.code), from: paused.from, ms: Math.round(performance.now() - paused.started), ok: !failure, late: true, ...this.why(failure) });
+    this.log({ event: "execute", code: sha12(paused.code), from: paused.from, ms: Math.round(now() - paused.started), ok: !failure, late: true, ...this.why(failure) });
   }
 
   // The log keeps a hash of the code, so the error is the only trace of why a step failed.
@@ -537,7 +528,7 @@ export class WebKitSession implements Wire {
     const title = await within(2000, entry.page.title(), () => new Error("no title")).catch(() => "");
     const shot = await within(2000, (async () => {
       const taken = await entry.page.shot({ jpeg: 0.7, width: frameWidth }, `frame-${entry.agent}.jpg`);
-      const data = readFileSync(taken.path).toString("base64");
+      const data = readShot(taken.path);
       return data.length <= frameBytes ? data : null;
     })(), () => new Error("no shot")).catch(() => null);
     return { url, title, shot };
@@ -546,8 +537,7 @@ export class WebKitSession implements Wire {
   async screenshot(options: ShotOptions, asker?: Asker): Promise<string> {
     const entry = this.pick(options.page);
     this.refuseDialog(entry);
-    mkdirSync(this.shotsDir, { recursive: true });
-    const file = `${++this.shots}.png`;
+    const file = this.shotName();
     const clip = options.ref ? await this.ref(options.ref, entry, asker).clip() : undefined;
     return (await this.view(entry, asker).shot({ fullPage: !clip && (options.fullPage ?? false), clip }, file)).path;
   }
@@ -637,8 +627,9 @@ export class WebKitSession implements Wire {
 
   // With no waitS the ask waits as long as the user takes, and asking again tells them nothing new.
   private async ask(verb: string, args: Record<string, unknown>, waitS: number | undefined, call?: Call): Promise<any> {
-    const seconds = waitS ?? Math.max(1, sliceMs / 1000);
-    const id = randomUUID();
+    // Hush answers one ask within 600 s, so a longer wait asks again.
+    const seconds = waitS ?? Math.max(1, config.sliceMs / 1000);
+    const id = uuid();
     const asks = async () => {
       for (;;) {
         try {
@@ -737,7 +728,7 @@ export class WebKitSession implements Wire {
     // Off before the mark, since taking an outline off the same control would take the new mark with it.
     await this.unstage();
     await locator.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
-    const mark = randomUUID();
+    const mark = uuid();
     const marked = await locator.mark(mark).catch(() => null);
     if (!marked) throw await missing(`is gone from ${entry.id}`);
     const unmarked = async (why: string) => {

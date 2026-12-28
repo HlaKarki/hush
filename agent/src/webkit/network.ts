@@ -1,5 +1,5 @@
 // WebKit gives Hush a load's address, method, kind, headers and status but no body and no hold on it, so these mirror only that much of Playwright.
-import { urlMatcher, type UrlMatcher } from "../edge/playwright";
+import { Buffer, URLSearchParams, urlMatcher, type URL, type UrlMatcher } from "#edge";
 import { MissingError, strict, type Page } from "./page";
 
 export type UrlMatch = string | RegExp | ((url: URL) => boolean);

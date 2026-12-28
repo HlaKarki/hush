@@ -1,9 +1,6 @@
-import { createConnection, type Socket } from "node:net";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { clearTimeout, defaultSocket, openPipe, raise, setTimeout, type Pipe } from "#edge";
 
 const PROTOCOL_VERSIONS = [2];
-export const defaultSocket = join(homedir(), "Library/Application Support/Hush WebKit/control.sock");
 
 export class ControlError extends Error {
   // message starts with the verb for hush-verify's logs, so reason keeps Hush's words alone for agents.
@@ -46,20 +43,14 @@ function parse(line: string): Reply | { event: Record<string, any> } {
 
 export class ControlClient {
   hello!: Hello;
-  private buffer = "";
   private nextId = 1;
   private waiting = new Map<number, (reply: Reply) => void>();
   private eventListeners = new Set<(event: Record<string, any>) => void>();
 
-  private constructor(private readonly socket: Socket, readonly path: string) {
-    socket.setEncoding("utf8");
-    socket.on("data", (chunk: string) => {
-      this.buffer += chunk;
+  private constructor(private readonly pipe: Pipe, readonly path: string) {
+    pipe.onLines(lines => {
       const nameless: { error: Failure; before: number }[] = [];
-      let newline: number;
-      while ((newline = this.buffer.indexOf("\n")) >= 0) {
-        const line = this.buffer.slice(0, newline);
-        this.buffer = this.buffer.slice(newline + 1);
+      for (const line of lines) {
         const said = parse(line);
         if ("event" in said) this.tell(said.event);
         else if (said.id !== null) {
@@ -70,9 +61,8 @@ export class ControlClient {
       // Hush answers in any order, so a failure that names no call can belong to any call sent before it and all of those fail.
       for (const { error, before } of nameless) this.fail(error, before);
     });
-    socket.on("error", () => {});
     // Hush closes the socket while quitting, so calls still waiting would otherwise hang until their timeout.
-    socket.on("close", () => this.fail({ code: "closed", message: "control socket closed" }));
+    pipe.onClose(() => this.fail({ code: "closed", message: "control socket closed" }));
   }
 
   private tell(event: Record<string, any>) {
@@ -81,7 +71,7 @@ export class ControlClient {
         listener(event);
       } catch (error) {
         // Thrown from here it would leave the lines after this event unread, so it goes out once they are read.
-        queueMicrotask(() => { throw error; });
+        raise(error);
       }
     }
   }
@@ -95,17 +85,12 @@ export class ControlClient {
   }
 
   static async connect(path = defaultSocket, helloMs = 15000): Promise<ControlClient> {
-    const socket = createConnection(path);
-    await new Promise<void>((resolve, reject) => {
-      socket.once("connect", resolve);
-      socket.once("error", (error: NodeJS.ErrnoException) => {
-        // A crashed Hush leaves its socket file behind with nobody listening, so a refused connection means no Hush too.
-        if (error.code === "ENOENT" || error.code === "ECONNREFUSED") {
-          reject(new ControlError("hush_not_running", `no Hush is listening at ${path}, so open Hush first`));
-        } else reject(error);
-      });
+    const pipe = await openPipe(path).catch((error: Error & { code?: string }) => {
+      // A crashed Hush leaves its socket file behind with nobody listening, so a refused connection means no Hush too.
+      if (error.code !== "ENOENT" && error.code !== "ECONNREFUSED") throw error;
+      throw new ControlError("hush_not_running", `no Hush is listening at ${path}, so open Hush first`);
     });
-    const client = new ControlClient(socket, path);
+    const client = new ControlClient(pipe, path);
     try {
       client.hello = await client.call("hello", { versions: PROTOCOL_VERSIONS }, helloMs);
     } catch (error) {
@@ -117,7 +102,7 @@ export class ControlClient {
 
   // A timeoutMs of 0 waits as long as Hush does.
   call<T = any>(verb: string, args: Record<string, unknown> = {}, timeoutMs = 15000): Promise<T> {
-    if (this.socket.destroyed) return Promise.reject(new ControlError("closed", `${verb}: control socket closed`));
+    if (this.closed) return Promise.reject(new ControlError("closed", `${verb}: control socket closed`));
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = timeoutMs ? setTimeout(() => {
@@ -129,12 +114,12 @@ export class ControlClient {
         if (reply.ok) resolve(reply.result);
         else reject(new ControlError(reply.error.code, `${verb}: ${reply.error.message}`, reply.error.message));
       });
-      this.socket.write(JSON.stringify({ id, verb, args }) + "\n");
+      this.pipe.send(id, verb, args);
     });
   }
 
   get closed(): boolean {
-    return this.socket.destroyed;
+    return this.pipe.closed;
   }
 
   onEvent(listener: (event: Record<string, any>) => void): () => void {
@@ -143,11 +128,10 @@ export class ControlClient {
   }
 
   onClose(listener: () => void): () => void {
-    this.socket.once("close", listener);
-    return () => this.socket.off("close", listener);
+    return this.pipe.onClose(listener);
   }
 
   close() {
-    this.socket.destroy();
+    this.pipe.close();
   }
 }

@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { readdirSync } from "node:fs";
+import { clearTimeout, codeLine, setTimeout, sha256, URL, type Timer } from "#edge";
 import type { SnapshotChange } from "./diff";
 import type { FailedLoad } from "./loads";
 import type { Used } from "./reads";
@@ -52,7 +51,6 @@ export type Started = { task: string; space: string; resumed: boolean; paused: s
   used?: Used[] };
 export type Executed = { value?: string; proof: Proof; events: TaskEvent[]; ms: number; paused?: true };
 
-export const AsyncFunction = (async () => {}).constructor as new (...args: string[]) => (...args: unknown[]) => Promise<unknown>;
 export const helperNames = ["page", "context", "pages", "use", "snapshot", "ref", "screenshot", "cdp"];
 const valueCap = 20_000;
 export const stageLost = "the control you staged is no longer on its page, so take a new snapshot and call approve again if the step still needs the user's OK";
@@ -116,9 +114,8 @@ export function describe(error: unknown): string {
   const log = text.indexOf("Call log:");
   if (log >= 0) text = text.slice(0, log) + text.slice(log).split("\n").slice(0, 4).join("\n");
   if (text.includes("aria-ref=")) text += "\nRefs change when the page does, so take a new snapshot.";
-  // The Function constructor puts two header lines before the body.
-  const line = error.stack?.match(/at (?:async )?anonymous \([^)]*:(\d+):\d+\)/)?.[1];
-  if (line && Number(line) > 2) text += `\nat line ${Number(line) - 2} of the code`;
+  const line = codeLine(error.stack ?? "");
+  if (line) text += `\nat line ${line} of the code`;
   return clip(text.trim(), 2000);
 }
 
@@ -139,13 +136,5 @@ export function clip(text: string, cap: number): string {
 }
 
 export function sha12(text: string): string {
-  return createHash("sha256").update(text).digest("hex").slice(0, 12);
-}
-
-export function lastShot(dir: string): number {
-  try {
-    return Math.max(0, ...readdirSync(dir).map(name => Number.parseInt(name, 10)).filter(Number.isFinite));
-  } catch {
-    return 0;
-  }
+  return sha256(text).slice(0, 12);
 }

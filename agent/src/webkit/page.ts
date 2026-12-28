@@ -1,9 +1,7 @@
 // A Playwright-shaped page for an engine with no CDP: the parts of the API execute code uses, built on Playwright's own
 // injected script in Hush's world and on trusted input Hush hands the web view.
-import { readFileSync, copyFileSync } from "node:fs";
-import { basename } from "node:path";
+import { Buffer, clearTimeout, copyShot, readShot, readUploads, setTimeout, sleep, URL, uuid } from "#edge";
 import { ToolError } from "../session";
-import { outsideFolders, uploadFolders, uploadRefusal } from "../uploads";
 import { Network, networkEvents, noRouting, urlMatches, type UrlMatch } from "./network";
 
 class TimeoutError extends Error { name = "TimeoutError"; }
@@ -73,6 +71,7 @@ export interface Wire {
 type Point = { x: number; y: number };
 type FrameInfo = { name: string; parent: string | null; iframe: string };
 type Text = string | RegExp;
+type Element = any;
 type FilePayload = { name: string; mimeType: string; buffer: Buffer };
 
 const quoteText = (text: Text, exact?: boolean) => text instanceof RegExp ? String(text) : JSON.stringify(text) + (exact ? "s" : "i");
@@ -166,7 +165,7 @@ async function poll(test: () => Promise<boolean>, timeout: number, what: string,
   const until = Date.now() + timeout;
   while (!(await test())) {
     if (Date.now() > until) throw new TimeoutError(`${what}: Timeout ${said}ms exceeded.`);
-    await Bun.sleep(50);
+    await sleep(50);
   }
 }
 
@@ -667,15 +666,15 @@ export class Page {
   // A full page prints as one PDF page, since a shot of the view leaves everything past the viewport white.
   async screenshot(options: { path?: string; fullPage?: boolean; clip?: { x: number; y: number; width: number; height: number } } = {}): Promise<Buffer> {
     const shot = await this.shot(options, `${this.id}-last.png`);
-    const bytes = readFileSync(shot.path);
-    if (options.path) copyFileSync(shot.path, options.path);
+    const bytes = Buffer.from(readShot(shot.path), "base64");
+    if (options.path) copyShot(shot.path, options.path);
     return bytes;
   }
 
   async shot(options: { fullPage?: boolean; clip?: { x: number; y: number; width: number; height: number }; jpeg?: number; width?: number },
              file: string): Promise<{ path: string; width: number; height: number; bytes: number }> {
     const rect = options.clip ? [options.clip.x, options.clip.y, options.clip.width, options.clip.height] : undefined;
-    return this.call("shot", { file: basename(file), rect, full: options.fullPage === true, jpeg: options.jpeg, width: options.width }, 30_000);
+    return this.call("shot", { file: file.slice(file.lastIndexOf("/") + 1), rect, full: options.fullPage === true, jpeg: options.jpeg, width: options.width }, 30_000);
   }
 
   async setViewportSize(size: { width: number; height: number }) {
@@ -690,7 +689,7 @@ export class Page {
   }
 
   async waitForTimeout(ms: number) {
-    if (!this.wire.stopped) await Bun.sleep(ms);
+    if (!this.wire.stopped) await sleep(ms);
     if (this.wire.stopped) await never();
   }
 
@@ -825,7 +824,7 @@ export class Page {
       // Tab can move the focus to another frame between its key down and its key up, and that frame can hear the key up in the millisecond it was sent.
       const { last: now } = await this.inputTarget(type, spot, "now");
       if (now >= sent && now > before.last) return true;
-      await Bun.sleep(15);
+      await sleep(15);
     }
     this.wire.log({ event: "unheard", page: this.id, input: type });
     return false;
@@ -833,7 +832,7 @@ export class Page {
 
   // WebKit merges a held move into the one before it until the page took that one, and a script's answer comes back sooner, so each waits a frame's time.
   private async seen() {
-    await Bun.sleep(16);
+    await sleep(16);
     await this.hush(null, "return 0").catch(() => {});
   }
 
@@ -879,7 +878,7 @@ export class Page {
   // A click that starts a navigation waits for it to commit, like Playwright's click. A same-document move or a
   // download never commits, so a policy check with no provisional start soon after ends the wait.
   async settleNavigation(seq: number) {
-    await Bun.sleep(60);
+    await sleep(60);
     const mine = (event: WkEvent) => event.page === this.id && event.type === "nav" && event.main !== false;
     if (!this.wire.feed.since(seq, this.id).some(event => mine(event) && ["policy", "start", "blocked"].includes(event.phase))) return;
     const started = await this.wire.feed.wait(event => mine(event) && ["start", "blocked", "fail", "commit"].includes(event.phase), 500, seq).catch(() => null);
@@ -991,7 +990,7 @@ export class Locator {
       if (!result || result.wait === undefined) return result;
       last = result.wait;
       if (Date.now() > until) throw new TimeoutError(`locator.${action}: Timeout ${timeout}ms exceeded.\nCall log:\n  - waiting for ${this.selector}\n  - ${last}`);
-      await Bun.sleep(100);
+      await sleep(100);
     }
   }
 
@@ -1061,11 +1060,9 @@ export class Locator {
   // The bytes travel to the injected script, which sets them the way Playwright does when it reads the files itself.
   async setInputFiles(files: Files) {
     const list = (Array.isArray(files) ? files : [files]) as (string | FilePayload)[];
-    const paths = list.filter((file): file is string => typeof file === "string");
-    const outside = outsideFolders(paths, uploadFolders([this.host.wire.tasksRoot]));
-    if (outside) throw new Error(uploadRefusal(outside));
+    const read = readUploads(list.filter((file): file is string => typeof file === "string"), this.host.wire.tasksRoot).values();
     const payloads = list.map(file => typeof file === "string"
-      ? { name: basename(file), mimeType: mimeFor(file), buffer: readFileSync(file).toString("base64"), lastModifiedMs: Date.now() }
+      ? { ...read.next().value!, mimeType: mimeFor(file), lastModifiedMs: Date.now() }
       : { name: file.name, mimeType: file.mimeType, buffer: file.buffer.toString("base64"), lastModifiedMs: Date.now() });
     await this.retry("setInputFiles", `const el = find(true); if (!el) return { wait: "no element matches" };
       const r = inj.setInputFiles(el, payloads); return r ? { wait: r } : true;`, { payloads });
@@ -1137,7 +1134,7 @@ export class Locator {
   // A handle reads undefined in another world and a node snapshot is a detached copy, so an event with a name only this call
   // knows carries the live element into the page world, where the function sees the page's own globals.
   async evaluate<T>(fn: (el: Element, arg: any) => T, arg?: unknown): Promise<T> {
-    const name = `node-${crypto.randomUUID()}`;
+    const name = `node-${uuid()}`;
     await this.retry("evaluate", `return find(true) ? true : { wait: "no element matches" };`);
     const frame = await this.frame();
     const ran: Promise<T> = this.host.call("js", { frame: frame ?? undefined, world: "page", args: { name, arg: arg ?? null },

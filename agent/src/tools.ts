@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { clearTimeout, config, log, readShot, setTimeout, type Timer } from "#edge";
 import { wrongArguments, type Schema } from "./args";
 import { Cancelled, type Call } from "./call";
 import { ControlError } from "./control";
@@ -325,8 +325,6 @@ const loose: Definition[] = [
 
 export const definitions = loose.map((definition): Definition => ({ ...definition, inputSchema: { ...definition.inputSchema, additionalProperties: false } }));
 
-// A task nobody has used for this long gives its pages back, and task_start wakes it where it was.
-const idleMs = Number(process.env.HUSH_AGENT_IDLE_MS) || 10 * 60_000;
 const whileHeld = "execute and dialog wait until the user hands it back";
 
 export class Tools {
@@ -341,7 +339,7 @@ export class Tools {
   private readonly record: boolean;
 
   constructor(private readonly link: HushLink, options: { record?: boolean } = {}) {
-    this.record = options.record ?? Boolean(process.env.HUSH_RUN);
+    this.record = options.record ?? Boolean(config.run);
     link.onLost(() => {
       for (const session of this.sessions.values()) session.gone = true;
     });
@@ -491,7 +489,7 @@ export class Tools {
           return {
             content: [
               { type: "text", text: [path, ...eventLines(await session.drain())].join("\n") },
-              { type: "image", data: readFileSync(path).toString("base64"), mimeType: "image/png" },
+              { type: "image", data: readShot(path), mimeType: "image/png" },
             ],
           };
         }
@@ -528,7 +526,8 @@ export class Tools {
     const session = this.sessions.get(task);
     if (!session || session.gone) return void this.idle.delete(task);
     clearTimeout(watch.timer);
-    watch.timer = setTimeout(() => void this.sleep(task, session), idleMs);
+    // A task nobody has used for this long gives its pages back, and task_start wakes it where it was.
+    watch.timer = setTimeout(() => void this.sleep(task, session), config.idleMs);
   }
 
   private async sleep(task: string, session: WebKitSession) {
@@ -561,7 +560,7 @@ export class Tools {
       }
       // The user or another session ended it already.
       if (error instanceof ControlError && ["task_closed", "unknown_task"].includes(error.code)) return void this.idle.delete(task);
-      return void console.error(`hush-agent: task ${task} couldn't sleep:`, error);
+      return void log(`hush-agent: task ${task} couldn't sleep:`, error);
     }
     session.slept = true;
     await session.detach();
@@ -572,7 +571,7 @@ export class Tools {
       const woken = await WebKitSession.start(this.link, start, this.secrets);
       this.sessions.set(task, woken);
     } catch (error) {
-      console.error(`hush-agent: task ${task} couldn't wake for a call that came while it went to sleep:`, error);
+      log(`hush-agent: task ${task} couldn't wake for a call that came while it went to sleep:`, error);
     }
   }
 

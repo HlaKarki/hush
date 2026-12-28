@@ -8,8 +8,9 @@ import { pageScripts } from "./src/webkit/injected";
 const root = import.meta.dir;
 const runtimeCall = /\b(?:require|import)\(|\bimport\.meta\b|\bprocess\.|\bBun\./;
 
-// One plain script with nothing of bun or node in it. The entry sets `handed`, which the script gives back when it runs.
-export async function bundle(entry: string): Promise<string> {
+// One plain script with nothing of bun or node in it. The entry sets `handed`, which the script gives back when it runs,
+// and `edge` is the file that stands behind `#edge`.
+export async function bundle(entry: string, edge = join(root, "src/edge/host.ts")): Promise<string> {
   // Bun names a module by its path from the current folder, so two builds match only from the same one.
   process.chdir(root);
   const built = await Bun.build({
@@ -19,7 +20,7 @@ export async function bundle(entry: string): Promise<string> {
       setup(build) {
         build.onResolve({ filter: /.*/ }, ({ path, importer }) => {
           if (isBuiltin(path)) throw new Error(`${relative(root, importer)} imports ${path}, which only bun has`);
-          return undefined;
+          return path === "#edge" ? { path: edge } : undefined;
         });
         build.onLoad({ filter: /\/src\/edge\/playwright\.ts$/ }, () => ({ loader: "js", contents: `export function urlMatcher() {\n${matcherText()}\n}` }));
       },
@@ -50,7 +51,9 @@ async function main(kind: string | undefined, folder: string | undefined) {
   const files: Record<string, string> = {};
   if (kind === "page") files["agent-page.json"] = pageFile();
   else {
-    files["agent.js"] = await bundle(join(root, "src/main.ts"));
+    const entry = join(root, "src/start.ts");
+    if (!existsSync(entry)) throw new Error("agent/src/start.ts isn't written yet, so there is no agent to bundle for the app");
+    files["agent.js"] = await bundle(entry);
     files["AgentStamp.swift"] = stampFile(files["agent.js"]);
   }
   mkdirSync(into, { recursive: true });

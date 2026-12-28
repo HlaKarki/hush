@@ -245,7 +245,8 @@ final class PagePiPState {
     // Hush's own world in every frame, so a page can't call these or see what they report.
     static let script = """
         (() => {
-          if (window.__hushPiP) return;
+          if (\(PageDOM.own("__hushPiP"))) return;
+          \(PageDOM.script)
           const doc = Math.random().toString(36).slice(2, 12);
           const post = body => { try { window.webkit.messageHandlers.\(handler).postMessage({ doc, ...body }); } catch {} };
           const seen = new Set();
@@ -253,7 +254,7 @@ final class PagePiPState {
           let ticked = 0;
           const floats = v => !v.paused && !v.ended && !v.muted && v.videoWidth > 0 && !v.disablePictureInPicture;
           // WebKit empties the document's element when an older video leaves after a newer one came, so the video's own mode says which floats.
-          const floating = () => document.pictureInPictureElement ?? [...seen].find(v => v.webkitPresentationMode === "picture-in-picture") ?? null;
+          const floating = () => dom.get(document, "pictureInPictureElement") ?? [...seen].find(v => v.webkitPresentationMode === "picture-in-picture") ?? null;
           const report = () => {
             let any = false;
             for (const v of seen) {
@@ -277,7 +278,7 @@ final class PagePiPState {
             report();
           };
           for (const kind of ["play", "playing", "pause", "ended", "emptied", "volumechange", "seeked", "ratechange", "durationchange",
-            "loadedmetadata", "resize", "timeupdate", "enterpictureinpicture", "leavepictureinpicture"]) document.addEventListener(kind, heard, true);
+            "loadedmetadata", "resize", "timeupdate", "enterpictureinpicture", "leavepictureinpicture"]) dom.call(document, "addEventListener", kind, heard, true);
           addEventListener("pagehide", () => post({ floats: false, pip: null }));
           const pick = () => current && current.isConnected && floats(current) ? current : [...seen].find(floats);
           const start = async () => {
@@ -289,7 +290,7 @@ final class PagePiPState {
             const el = floating();
             if (!el) return false;
             if (stop) el.pause();
-            if (el === document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+            if (el === dom.get(document, "pictureInPictureElement")) dom.call(document, "exitPictureInPicture").catch(() => {});
             else el.webkitSetPresentationMode("inline");
             return true;
           };
@@ -392,7 +393,7 @@ extension HushPage {
     // A frame that went away or was rewritten leaves its last report behind, and one that left during the ask leaves none, so either drops out and the next newest tries.
     private func floatNewest() {
         let newest = pipState.floatingFrame
-        web?.callAsyncJavaScript("return await window.__hushPiP?.start() ?? 'missing'", arguments: [:], in: newest?.frame.info, in: .defaultClient) { [weak self] result in
+        web?.callAsyncJavaScript("return await \(PageDOM.own("__hushPiP"))?.start() ?? 'missing'", arguments: [:], in: newest?.frame.info, in: .defaultClient) { [weak self] result in
             guard let self else { return }
             let answer: String
             switch result {
@@ -434,12 +435,12 @@ extension HushPage {
     }
 
     private func askExit(in frame: WKFrameInfo, stop: Bool) {
-        web?.callAsyncJavaScript("return window.__hushPiP?.exit(stop) ?? false", arguments: ["stop": stop], in: frame, in: .defaultClient) { _ in }
+        web?.callAsyncJavaScript("return \(PageDOM.own("__hushPiP"))?.exit(stop) ?? false", arguments: ["stop": stop], in: frame, in: .defaultClient) { _ in }
     }
 
     func setPiPPlaying(_ playing: Bool) {
         guard pip != nil else { return }
-        web?.callAsyncJavaScript("return window.__hushPiP?.play(on) ?? false", arguments: ["on": playing], in: pipState.frame?.info, in: .defaultClient) { [weak self] in
+        web?.callAsyncJavaScript("return \(PageDOM.own("__hushPiP"))?.play(on) ?? false", arguments: ["on": playing], in: pipState.frame?.info, in: .defaultClient) { [weak self] in
             self?.pipCalled(playing ? "play" : "pause", $0)
         }
     }
@@ -455,7 +456,7 @@ extension HushPage {
         guard pip != nil else { return }
         pipState.report?.time = seconds
         pipState.report?.at = ProcessInfo.processInfo.systemUptime
-        web?.callAsyncJavaScript("return window.__hushPiP?.seek(t) ?? false", arguments: ["t": seconds], in: pipState.frame?.info, in: .defaultClient) { [weak self] in
+        web?.callAsyncJavaScript("return \(PageDOM.own("__hushPiP"))?.seek(t) ?? false", arguments: ["t": seconds], in: pipState.frame?.info, in: .defaultClient) { [weak self] in
             self?.pipCalled("seek", $0)
         }
     }

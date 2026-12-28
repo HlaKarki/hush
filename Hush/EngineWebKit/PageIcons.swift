@@ -85,18 +85,20 @@ extension HushPage {
 
     private static let iconScript = """
         (() => {
+          \(PageDOM.script)
           const read = () => {
             const links = [];
-            for (const l of document.head?.children ?? []) {
+            for (const l of dom.get(document, "head")?.children ?? []) {
               if (!(l instanceof HTMLLinkElement) || !/icon/i.test(l.rel)) continue;
-              links.push({ rel: l.rel, href: l.getAttribute("href") ? l.href : "", sizes: l.getAttribute("sizes") ?? "", media: !l.media || matchMedia(l.media).matches });
+              const sizes = dom.call(l, "getAttribute", "sizes") ?? "";
+              links.push({ rel: l.rel, href: dom.call(l, "getAttribute", "href") ? l.href : "", sizes, media: !l.media || matchMedia(l.media).matches });
             }
             return JSON.stringify(links);
           };
           let last = null;
           globalThis.hushIcons = () => (last = read());
           const isLink = node => node instanceof HTMLLinkElement;
-          const head = document.head;
+          const head = dom.get(document, "head");
           if (!head) return;
           new MutationObserver(records => {
             if (last === null || !records.some(r => isLink(r.target) || [...r.addedNodes, ...r.removedNodes].some(isLink))) return;
@@ -129,7 +131,7 @@ extension HushPage {
         guard url.scheme == "http" || url.scheme == "https" else { return iconsNamedNone() }
         icons.ready = true
         let commit = commits
-        web.runQuietly("globalThis.hushIcons?.() ?? \"[]\"", in: nil, in: Self.iconWorld) { [weak self, weak web] result in
+        web.runQuietly("\(PageDOM.own("hushIcons"))?.() ?? \"[]\"", in: nil, in: Self.iconWorld) { [weak self, weak web] result in
             // A read fails when its view is torn down, so only the page's own view may end the pick with none.
             guard let self, let web, web === self.web, commit == commits else { return }
             guard case .success(let value) = result, let text = value as? String else { return iconsNamedNone() }

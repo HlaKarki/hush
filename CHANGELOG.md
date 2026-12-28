@@ -17,6 +17,7 @@ Notable changes to Hush, newest first. Hush has no version numbers yet, so each 
 
 ### Fixed
 
+- Find in Page, Zap, a video's full screen, Close in Picture in Picture and the "Leave this page?" ask work on a few pages where they did nothing. On those pages a tab also stays awake while it holds text you typed.
 - When you stop lending Claude a tab, or keep a page of a task that ended, the answer of a script Claude left waiting there no longer reaches Claude.
 - An Ask Claude chat stays where you scroll it while an answer comes in, by keys too. A scroll right after the button back to the end, or a very small one, was pulled back down.
 - An Ask Claude chat you read at its end stays at its end when the window gets shorter, and switching chats right after the button back to the end no longer moves the other chat.

@@ -202,7 +202,7 @@ if (locked) console.log("skipping the draft check: the screen is locked");
 
 test.skipIf(locked)("a tab with unsent text in a field stays awake", async () => {
   const before = open(await hush.state()).length;
-  await hush.newTab(fixtures.url("/hello"));
+  await hush.newTab(fixtures.url("/hello?named=createTreeWalker"));
   const typing = await hush.waitFor("Hello shown", s => open(s).length === before + 1 && s.page?.title === "Hello" && !s.page.loading);
   const draft = typing.tabs.general.active;
   await hush.type("half a reply");

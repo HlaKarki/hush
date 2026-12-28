@@ -323,7 +323,7 @@ extension HushPage: WKNavigationDelegate {
         }
         // Another try that fails leaves the page where it is, and a second one would add a history entry.
         if failure == failed, Self.unreachable(web) == failed {
-            web.callAsyncJavaScript("document.getElementById('cause').textContent = sentence", arguments: ["sentence": page.sentence], in: nil, in: .page) { _ in }
+            web.callAsyncJavaScript("Document.prototype.getElementById.call(document, 'cause').textContent = sentence", arguments: ["sentence": page.sentence], in: nil, in: .page) { _ in }
             return false
         }
         failure = failed

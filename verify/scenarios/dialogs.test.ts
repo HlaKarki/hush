@@ -362,7 +362,7 @@ describe("on a page the user clicked", () => {
       const back = elsewhere("/second");
       await withCdp.open(back);
       await withCdp.waitFor("the other site's page", s => s.page?.url === back && s.page.title === "Second" && !s.page.loading, 5000);
-      await armedUnloadPage();
+      await armedUnloadPage(fixtures.url("/beforeunload?named=createEvent"));
       await leaveOnce("Back", () => withCdp.key("[", "cmd"), s => s.page?.url === back && s.page.title === "Second" && !s.page.loading);
     } finally {
       page.off("dialog", hold);

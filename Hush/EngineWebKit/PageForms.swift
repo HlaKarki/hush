@@ -96,7 +96,7 @@ final class PageForms {
 
     // A value a script set fires no event, so each frame reads its fields once more right before the view goes.
     func read(from view: WKWebView, within seconds: TimeInterval) async {
-        let answers = await askAll(view, "return window.__hushForms ? JSON.stringify(window.__hushForms.snapshot()) : null", within: seconds)
+        let answers = await askAll(view, "const forms = \(PageDOM.own("__hushForms")); return forms ? JSON.stringify(forms.snapshot()) : null", within: seconds)
         for (path, answer) in answers {
             guard case .value(let reply) = answer, let text = reply as? String,
                   let snapshot = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
@@ -108,7 +108,7 @@ final class PageForms {
 
     // Nil means a frame gave no answer, as a hung page does, so the caller can't call the page clean.
     func edited(in view: WKWebView) async -> Bool? {
-        let answers = await askAll(view, "return !!window.__hushForms && window.__hushForms.edited()", within: 2)
+        let answers = await askAll(view, "return \(PageDOM.own("__hushForms"))?.edited() ?? false", within: 2)
         var edited = false
         for answer in answers.values {
             switch answer {
@@ -148,7 +148,8 @@ final class PageForms {
     // or form with autocomplete off, which Chromium's session restore leaves out too.
     private static let script = """
         (() => {
-          if (window.__hushForms) return;
+          if (\(PageDOM.own("__hushForms"))) return;
+          \(PageDOM.script)
           const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(handler);
           if (!handler) return;
           const post = message => { try { return handler.postMessage(message) } catch (error) { return Promise.resolve(null) } };
@@ -167,7 +168,7 @@ final class PageForms {
           const LIMIT = 262144;
           const PLAIN = new Set(["hidden", "file", "submit", "button", "reset", "image", "password"]);
           const SECRET = /\\b(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp|cc-exp-month|cc-exp-year)\\b/;
-          const auto = el => (el.getAttribute("autocomplete") || "").trim().toLowerCase();
+          const auto = el => (dom.call(el, "getAttribute", "autocomplete") || "").trim().toLowerCase();
 
           function kindOf(el) {
             if (el instanceof HTMLInputElement) {
@@ -177,63 +178,66 @@ final class PageForms {
             }
             if (el instanceof HTMLTextAreaElement) return auto(el) === "off" || (el.form && auto(el.form) === "off") ? null : "text";
             if (el instanceof HTMLSelectElement) return "select";
-            if (el instanceof HTMLElement && el.hasAttribute("contenteditable") && el.isContentEditable &&
-                !(el.parentElement && el.parentElement.isContentEditable)) return "editable";
+            if (el instanceof HTMLElement && dom.call(el, "hasAttribute", "contenteditable") && dom.get(el, "isContentEditable") &&
+                !dom.get(dom.get(el, "parentElement"), "isContentEditable")) return "editable";
             return null;
           }
           function fieldFor(node) {
             if (!(node instanceof Element)) return null;
             if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement) return node;
             if (node instanceof HTMLOptionElement) return node.closest("select");
-            if (!node.isContentEditable) return null;
+            if (!dom.get(node, "isContentEditable")) return null;
             let host = node;
-            while (host.parentElement && host.parentElement.isContentEditable) host = host.parentElement;
+            for (let up; (up = dom.get(host, "parentElement")) && dom.get(up, "isContentEditable");) host = up;
             return host;
           }
 
           function nth(el) {
+            const kind = dom.get(el, "localName");
             let i = 1;
-            for (let s = el.previousElementSibling; s; s = s.previousElementSibling) if (s.localName === el.localName) i++;
-            return el.localName + ":nth-of-type(" + i + ")";
+            for (let s = dom.get(el, "previousElementSibling"); s; s = dom.get(s, "previousElementSibling")) if (dom.get(s, "localName") === kind) i++;
+            return kind + ":nth-of-type(" + i + ")";
           }
           function pathIn(el) {
             const parts = [];
-            for (let e = el; e && e.nodeType === 1; e = e.parentElement) parts.unshift(nth(e));
+            for (let e = el; e; e = dom.get(e, "parentElement")) parts.unshift(nth(e));
             return parts.join(">");
           }
           function scopeKey(node) {
-            const root = node.getRootNode();
+            const root = dom.call(node, "getRootNode");
             if (!(root instanceof ShadowRoot)) return "";
             return scopeKey(root.host) + (root.host.id ? "#" + root.host.id : pathIn(root.host)) + "::shadow|";
           }
           function formKey(form) {
             if (!form) return "";
-            if (form.id) return "form#" + form.id + "|";
-            const name = form.getAttribute("name");
-            return name ? "form[" + name + "]|" : "form" + Array.prototype.indexOf.call(document.forms, form) + "|";
+            const id = dom.get(form, "id");
+            if (id) return "form#" + id + "|";
+            const name = dom.call(form, "getAttribute", "name");
+            return name ? "form[" + name + "]|" : "form" + Array.prototype.indexOf.call(dom.get(document, "forms"), form) + "|";
           }
           function keyOf(el) {
-            const scope = scopeKey(el);
-            const type = el.localName + (el instanceof HTMLInputElement ? ":" + el.type : "");
-            const name = el.getAttribute("name");
+            const scope = scopeKey(el), tag = dom.get(el, "localName"), kind = dom.get(el, "type");
+            const type = tag + (el instanceof HTMLInputElement ? ":" + kind : "");
+            const name = dom.call(el, "getAttribute", "name");
             if (name) {
-              const form = el.form || null;
-              if (el.type === "radio") return scope + formKey(form) + type + "|" + name + "=" + el.value;
+              const form = dom.get(el, "form") || null;
+              if (kind === "radio") return scope + formKey(form) + type + "|" + name + "=" + el.value;
               let i = 0;
-              for (const peer of el.getRootNode().querySelectorAll(el.localName + '[name="' + CSS.escape(name) + '"]')) {
+              for (const peer of dom.call(dom.call(el, "getRootNode"), "querySelectorAll", tag + '[name="' + CSS.escape(name) + '"]')) {
                 if (peer === el) break;
-                if ((peer.form || null) === form && peer.type === el.type) i++;
+                if ((dom.get(peer, "form") || null) === form && dom.get(peer, "type") === kind) i++;
               }
               return scope + formKey(form) + type + "|" + name + "|" + i;
             }
-            if (el.id) return scope + "#" + el.id + "|" + type;
+            const id = dom.get(el, "id");
+            if (id) return scope + "#" + id + "|" + type;
             return scope + "path|" + pathIn(el) + "|" + type;
           }
 
           function read(el, kind) {
             if (kind === "check") return el.checked;
             if (kind === "select") return el.multiple ? Array.from(el.selectedOptions, o => o.value) : el.value;
-            return kind === "editable" ? el.innerHTML : el.value;
+            return kind === "editable" ? dom.get(el, "innerHTML") : el.value;
           }
           function firstValue(el, kind) {
             if (kind === "check") return el.defaultChecked;
@@ -259,10 +263,11 @@ final class PageForms {
 
           const FIELD = "input,textarea,select,[contenteditable]";
           function* fields(root) {
-            const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+            const walker = dom.call(document, "createTreeWalker", root, NodeFilter.SHOW_ELEMENT);
             for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-              if (n.matches(FIELD)) yield n;
-              if (n.shadowRoot) yield* fields(n.shadowRoot);
+              if (dom.call(n, "matches", FIELD)) yield n;
+              const shadow = dom.get(n, "shadowRoot");
+              if (shadow) yield* fields(shadow);
             }
           }
 
@@ -307,7 +312,7 @@ final class PageForms {
             later = 0;
             for (const el of late) {
               const kind = kindOf(el);
-              if (kind && el.isConnected) pending.set(keyOf(el), entryOf(el, kind));
+              if (kind && dom.get(el, "isConnected")) pending.set(keyOf(el), entryOf(el, kind));
             }
             late.clear();
             flush();
@@ -325,7 +330,7 @@ final class PageForms {
             pending.set(keyOf(el), entryOf(el, kind));
             // A newly checked radio unchecks the others with no event, so the whole group is sent.
             if (el.type === "radio" && el.name) {
-              for (const peer of el.getRootNode().querySelectorAll('input[type=radio][name="' + CSS.escape(el.name) + '"]')) {
+              for (const peer of dom.call(dom.call(el, "getRootNode"), "querySelectorAll", 'input[type=radio][name="' + CSS.escape(el.name) + '"]')) {
                 if ((peer.form || null) !== (el.form || null) || !kindOf(peer)) continue;
                 see(peer, true);
                 pending.set(keyOf(peer), entryOf(peer, "check"));
@@ -366,17 +371,17 @@ final class PageForms {
               if (entry.kind === "select") {
                 if (el.multiple) for (const o of el.options) o.selected = entry.value.includes(o.value);
                 else el.value = entry.value;
-              } else if (entry.kind === "editable") el.innerHTML = entry.value;
+              } else if (entry.kind === "editable") dom.set(el, "innerHTML", entry.value);
               else el.value = entry.value;
-              el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-              el.dispatchEvent(new Event("change", { bubbles: true }));
+              dom.call(el, "dispatchEvent", new Event("input", { bubbles: true, composed: true }));
+              dom.call(el, "dispatchEvent", new Event("change", { bubbles: true }));
             } finally { writing = false }
           }
           // A textarea, select or editable gets its children after it is inserted, so it waits until the parser has moved past it.
           function parsed(el) {
-            if (el instanceof HTMLInputElement || document.readyState !== "loading") return true;
-            if (el.getRootNode() instanceof ShadowRoot) return true;
-            for (let n = el; n; n = n.parentNode) if (n.nextSibling) return true;
+            if (el instanceof HTMLInputElement || dom.get(document, "readyState") !== "loading") return true;
+            if (dom.call(el, "getRootNode") instanceof ShadowRoot) return true;
+            for (let n = el; n; n = dom.get(n, "parentNode")) if (dom.get(n, "nextSibling")) return true;
             return false;
           }
           function tryFill(el) {
@@ -394,7 +399,7 @@ final class PageForms {
             filled.set(key, entry);
           }
           function scan(root) {
-            if (root.nodeType === 1 && root.matches(FIELD)) tryFill(root);
+            if (root instanceof Element && dom.call(root, "matches", FIELD)) tryFill(root);
             for (const el of fields(root)) tryFill(el);
           }
           function again() {
@@ -412,7 +417,7 @@ final class PageForms {
             want = new Map(Object.entries(saved));
             if (!want.size) return;
             observer = new MutationObserver(records => {
-              for (const record of records) for (const node of record.addedNodes) if (node.nodeType === 1) scan(node);
+              for (const record of records) for (const node of record.addedNodes) if (node instanceof Element) scan(node);
               for (const el of [...waiting]) tryFill(el);
             });
             observer.observe(document, { childList: true, subtree: true });
@@ -422,8 +427,9 @@ final class PageForms {
               again();
               setTimeout(() => { again(); observer.disconnect(); observer = null }, 1000);
             };
-            if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => { scan(document); again() }, { once: true });
-            if (document.readyState === "complete") settle(); else addEventListener("load", settle, { once: true });
+            const state = dom.get(document, "readyState");
+            if (state === "loading") dom.call(document, "addEventListener", "DOMContentLoaded", () => { scan(document); again() }, { once: true });
+            if (state === "complete") settle(); else addEventListener("load", settle, { once: true });
           }
 
           window.__hushForms = { snapshot, edited };

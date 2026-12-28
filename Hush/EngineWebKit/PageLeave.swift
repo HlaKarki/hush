@@ -51,7 +51,7 @@ extension HushPage {
 
     // A page's script can't reach Hush's world, so it can't swap out createEvent or dispatchEvent to skip the ask.
     private static let leaveScript = """
-        const event = document.createEvent("BeforeUnloadEvent");
+        const event = Document.prototype.createEvent.call(document, "BeforeUnloadEvent");
         event.initEvent("beforeunload", false, true);
         dispatchEvent(event);
         const asks = event.defaultPrevented || (typeof event.returnValue === "string" && event.returnValue !== "");

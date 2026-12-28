@@ -162,7 +162,30 @@ test("1,200 rows replaced on a long page and one line changed far above them lea
   });
 });
 
-test("where two shortest answers exist, the removed lines come before the added ones", () => {
+const groups = (count: number, from: number) => Array.from({ length: count }, (_, i) => [...rows(from + i * 5, 5).split("\n"), `  - separator`]);
+const groupPage = (all: string[][]) => `- list [ref=e1]:\n${rows(10, 4_000)}\n${all.flat().join("\n")}`;
+const mark = (sign: string, lines: string[]) => lines.map(line => `${sign} ${line}`);
+
+test("100 groups of new rows between equal separators leave every separator out", () => {
+  const [old, now] = [groups(100, 20_000), groups(100, 30_000)];
+  expect(textOf(compareSnapshots(groupPage(old), groupPage(now))).split("\n")).toEqual([
+    `  - list [ref=e1]:`,
+    ...old.flatMap((group, i) => [...mark("-", group.slice(0, 5)), ...mark("+", now[i]!.slice(0, 5))]),
+  ]);
+});
+
+test("150 such groups are past the bound, so the stretch comes back whole, its equal separators included", () => {
+  const [old, now] = [groups(150, 20_000), groups(150, 30_000)];
+  const change = compareSnapshots(groupPage(old), groupPage(now));
+  expect(change.kind).toBe("diff");
+  expect(textOf(change).split("\n")).toEqual([
+    `  - list [ref=e1]:`,
+    ...mark("-", old.flat().slice(0, -1)),
+    ...mark("+", now.flat().slice(0, -1)),
+  ]);
+});
+
+test("where two shortest answers exist,the removed lines come before the added ones", () => {
   const page = (lines: string[]) => [`- list [ref=e1]:`, ...lines.map(name => `  - text: ${name}`), rows(10, 50)].join("\n");
   expect(textOf(compareSnapshots(page(["a", "b", "c", "a", "b", "b", "a"]), page(["c", "b", "a", "b", "a", "c"])))).toBe([
     `  - list [ref=e1]:`,

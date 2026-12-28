@@ -7,11 +7,12 @@ export class Logged {
   private dropped = 0;
 
   add(line: string) {
-    const kept = line.slice(0, cap);
+    const kept = line.slice(0, cap - 1);
     this.lines.push(kept);
-    this.size += kept.length;
+    // Empty lines take room too, so each line counts its line end.
+    this.size += kept.length + 1;
     while (this.size > cap) {
-      this.size -= this.lines.shift()!.length;
+      this.size -= this.lines.shift()!.length + 1;
       this.dropped++;
     }
   }

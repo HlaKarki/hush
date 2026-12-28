@@ -1520,6 +1520,20 @@ return 'carried on'` });
   expect(caught.text).toContain("nothing after that ran");
   expect(caught.text).not.toContain("carried on");
   expect((await agent.tool("execute", { task: "halt", code: "return await page.title()" })).text).toStartWith("value: second\n");
+
+  // The refusal ends the script while the other half of its Promise.all still waits, and that half must find the page closed to it.
+  const halves = agent.tool("execute", { task: "halt", code: `const paying = new Promise(r => { globalThis.pay = r });
+const watch = async () => { for (;;) { await page.evaluate(() => { document.title = 'watching' }); await new Promise(r => setTimeout(r, 100)) } };
+const pay = async () => { await paying; await page.locator('textarea').fill('paid'); await page.evaluate(() => { document.title = 'paid' }) };
+await Promise.all([watch(), pay()])` });
+  await titled("watching");
+  await take("halt");
+  await waits("halt");
+  await press("halt");
+  expect((await within(halves, "the script in two halves")).text).toContain("nothing after that ran");
+  const later = await agent.tool("execute", { task: "halt", code: `pay(); await new Promise(r => setTimeout(r, 1500));
+return [await page.title(), await page.locator('textarea').inputValue()]` });
+  expect(later.text).toStartWith(`value: ["watching",""]\n`);
   expect((await agent.tool("task_end", { task: "halt" })).isError).toBe(false);
   expect(await agent.close()).toBe(0);
   expect(agent.stderr).toBe("");

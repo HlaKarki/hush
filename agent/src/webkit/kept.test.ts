@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Call } from "../call";
 import { HushLink } from "../link";
 import { Tools } from "../tools";
 
@@ -12,20 +13,23 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-// A stand-in Hush with one task page. `asked` holds the wk calls that code made by the text of its evaluate, or by their verb.
+// A stand-in Hush with one page for each task. `asked` holds the wk calls of code that reached a page, by the text of the evaluate or by the verb.
+// While `held` is true the user has task kept's page, and Hush refuses input and the calls that say a script asks.
 async function start() {
   const dir = mkdtempSync(join(tmpdir(), "hush-kept-"));
   dirs.push(dir);
   const path = join(dir, "control.sock");
   const asked: { what: string; script: unknown }[] = [];
+  const user = { held: false, gave: false };
   let push = (_: object) => {};
   const answers: Record<string, (args: any) => unknown> = {
     hello: () => ({ protocol: 2, version: "kept", cdp: null, pid: 1 }),
     "task.start": args => ({ task: args.name, space: args.space, resumed: false, paused: null }),
-    "task.pages": () => ({ targetIDs: ["PA"] }),
+    "task.pages": args => ({ targetIDs: [args.name === "kept" ? "PA" : "PB"] }),
+    "task.act": () => ({ handed_back: user.gave && !(user.gave = false) }),
     "wk.state": () => ({ url: "https://example.com/", loading: false }),
     "wk.fields": () => ({ values: [], filled: false }),
-    "wk.js": args => (args.world === "page" ? 1 : args.body.includes("ariaSnapshot") ? { full: "", iframeRefs: [], iframeDepths: {} } : ""),
+    "wk.js": args => (args.world === "page" ? 1 : args.body.includes("AriaSnapshot") ? { full: "", iframeRefs: [], iframeDepths: {} } : ""),
   };
   servers.push(Bun.listen<{ buffer: string }>({
     unix: path,
@@ -40,8 +44,12 @@ async function start() {
         while ((newline = socket.data.buffer.indexOf("\n")) >= 0) {
           const { id, verb, args } = JSON.parse(socket.data.buffer.slice(0, newline));
           socket.data.buffer = socket.data.buffer.slice(newline + 1);
+          if (user.held && args.name === "kept" && (args.script === true || verb === "wk.input")) {
+            socket.write(JSON.stringify({ id, ok: false, error: { code: "paused", message: "the user has this page" } }) + "\n");
+            continue;
+          }
           if (verb === "wk.js" && args.world === "page") asked.push({ what: args.body.match(/"(.*)"/)[1], script: args.script });
-          if (verb === "wk.dialog") asked.push({ what: "dialog", script: args.script });
+          if (verb === "wk.dialog" || verb === "wk.input") asked.push({ what: args.text || "dialog", script: args.script });
           socket.write(JSON.stringify({ id, ok: true, result: answers[verb]?.(args) ?? {} }) + "\n");
         }
       },
@@ -50,11 +58,16 @@ async function start() {
   const tools = new Tools(new HushLink(path), { record: false });
   await tools.call("task_start", { name: "kept", space: "general", allow: ["*"] });
   return {
-    asked, tools,
+    asked, tools, user,
     push: (event: object) => push(event),
-    execute: async (code: string, more: object = {}) => ((await tools.call("execute", { task: "kept", code, ...more })).content[0] as { text: string }).text,
+    execute: async (code: string, more: object = {}) =>
+      ((await tools.call("execute", { task: "kept", code, ...more }, undefined, new Call())).content[0] as { text: string }).text,
   };
 }
+
+// Scripts share the test's globals, so a script hands this what ends it once it runs.
+const running = () => new Promise<() => void>(resolve => { (globalThis as any).ready = resolve; });
+const untilReleased = "await new Promise(done => ready(done));";
 
 test("a page an earlier script kept belongs to the script that uses it, so it stops with that one", async () => {
   const { asked, tools, execute } = await start();
@@ -77,6 +90,47 @@ test("code that takes a page a stopped script kept hears how to take it again, a
   expect(await execute(`await kept.evaluate('"dead"')`)).toStartWith(`page_stopped: code that was stopped kept this page, so take it again with use("p1")`);
   expect(await execute(`return await use("p1").evaluate('"again"')`)).toStartWith("value: 1\n");
   expect(asked).toEqual([{ what: "again", script: true }]);
+  await tools.close();
+});
+
+test("a takeover stops what an ended script left running, for good and beside a later script, and its listener goes on", async () => {
+  for (const seen of ["the takeover", "nothing until the hand back"]) {
+    const { asked, tools, user, push, execute } = await start();
+    await execute(`page.on("request", () => { page.evaluate('"heard"'); page.keyboard.insertText("typed").catch(() => {}); });
+      globalThis.left = () => page.evaluate('"left"').then(() => "ran", error => error.message)`);
+    const left = (globalThis as any).left as () => Promise<string>;
+    expect(await left()).toBe("ran");
+    asked.length = 0;
+
+    user.held = true;
+    if (seen === "the takeover") expect(await left()).toBe("the user has this page");
+    push({ type: "request", id: "1", url: "https://example.com/a", method: "GET" });
+    expect((await tools.call("snapshot", { task: "kept" })).isError).toBeUndefined();
+    user.held = false;
+    user.gave = true;
+    expect(await execute("return 1")).toStartWith("handed_back: ");
+
+    const ready = running();
+    const run = execute(`${untilReleased} await page.evaluate('"next"')`);
+    const release = await ready;
+    expect(await left()).toStartWith("code that was stopped kept this page");
+    push({ type: "request", id: "2", url: "https://example.com/a", method: "GET" });
+    await tools.call("snapshot", { task: "kept" });
+    release();
+    await run;
+    const listener = (what: string) => ({ what, script: undefined });
+    expect(asked).toEqual([listener("heard"), listener("heard"), listener("typed"), { what: "next", script: true }]);
+    await tools.close();
+  }
+});
+
+test("another task's code on a page the user has is refused, as the page's own script is", async () => {
+  const { asked, tools, user, execute } = await start();
+  await tools.call("task_start", { name: "other", space: "general", allow: ["*"] });
+  await execute("globalThis.kept = page");
+  user.held = true;
+  expect(await execute(`return await kept.evaluate('"read"')`, { task: "other" })).toStartWith("paused: the user has this page");
+  expect(asked).toEqual([]);
   await tools.close();
 });
 

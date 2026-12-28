@@ -19,8 +19,9 @@ import { Feed, MissingError, never, Page, settled, strict, WkDialog, type Locato
 type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; snapshot?: string; snapshotURL?: string; dialog?: Held; filledURL?: string };
 type Held = { dialog: WkDialog; kind: string; message: string };
 type Outcome = { value?: unknown; failure?: unknown };
-type Script = { from: number; refused?: ControlError; stopped?: true; over?: true; bound: WeakSet<object>; wire: ScriptWire; wires: Map<Entry, ScriptWire>; context: Context };
-// Who a call is for: a script, or a listener it left on a page, which a takeover doesn't refuse. The session's own calls have none.
+type Script = { from: number; refused?: ControlError; stopped?: true; over?: true; bound: WeakSet<object>; wire: ScriptWire; ear?: ScriptWire; wires: Map<Entry, ScriptWire>; context: Context };
+// Who a call is for. Only a listener that hears an event right now counts as one, so a takeover refuses what it does after an await, as it does
+// any other code a script left running. The session's own calls have none.
 type Asker = { script: Script; listener: boolean };
 type Work = (page: Page | undefined, context: Context) => Promise<unknown>;
 type HandBack = { page?: string; did?: string };
@@ -617,7 +618,12 @@ export class WebKitSession implements Wire {
     this.owed = undefined;
   }
 
-  // Once a takeover refuses one of a script's steps, none of the later ones reach the page.
+  // What a script left running can't be told from a later script that uses its page, so once the user had the page that page stays with the script that ended.
+  dead({ stopped, over, refused, from }: Script): boolean {
+    return stopped === true || (over === true && (refused !== undefined || from !== this.handBacks));
+  }
+
+  // Once a takeover refuses one of a script's steps, or passes while it makes none, no later step of its code reaches the page, even after the script ended.
   private refuseStopped(asker?: Asker) {
     if (!asker || asker.listener) return;
     const { script } = asker;
@@ -1010,26 +1016,37 @@ export class WebKitSession implements Wire {
 class ScriptWire implements Wire {
   // The later script that heard this page's own script was stopped.
   private told?: Script;
-  constructor(private readonly session: WebKitSession, private script: Script) {}
+  constructor(private readonly session: WebKitSession, private script: Script, private readonly listener = false) {}
+
+  get ear(): ScriptWire | undefined {
+    const { hearing } = this.session;
+    return this.listener || !hearing ? undefined : hearing.ear ??= new ScriptWire(this.session, hearing, true);
+  }
 
   private asker(): Asker {
     const { hearing } = this.session;
+    if (this.listener) return { script: this.script, listener: true };
     if (hearing) return { script: hearing, listener: true };
     // The page of a script that ended goes to the one that runs now, so that one's stop reaches it too.
-    if (this.script.over && !this.script.stopped) this.script = this.session.newest() ?? this.script;
-    return { script: this.script, listener: this.script.over === true };
+    if (this.script.over && !this.session.dead(this.script)) this.script = this.session.newest() ?? this.script;
+    return { script: this.script, listener: false };
   }
 
   get feed() { return this.session.feed; }
   get tasksRoot() { return this.session.tasksRoot; }
   get defaultTimeout() { return this.session.defaultTimeout; }
-  get stopped() { return this.asker().script.stopped === true; }
+  get stopped() {
+    const { script, listener } = this.asker();
+    return listener ? script.stopped === true : this.session.dead(script);
+  }
 
   bind<T>(listener: (value: T) => void): (value: T) => void {
     const { session } = this, { script } = this.asker();
+    // What a listener's wait hands back can be kept past the event, so it goes out on the script's own wire.
+    const wire = this.listener ? script.wire : this;
     const bound = (value: T) => {
       if (script.stopped) return;
-      const own = value instanceof Page || value instanceof WkDialog ? value.as(this) as T : value;
+      const own = value instanceof Page || value instanceof WkDialog ? value.as(wire) as T : value;
       const outer = session.hearing;
       session.hearing = script;
       try {
@@ -1045,7 +1062,7 @@ class ScriptWire implements Wire {
   async call(page: string, verb: string, args?: Record<string, unknown>, ms?: number): Promise<any> {
     const asker = this.asker(), now = this.session.newest();
     // The stopped script can still hold this page, so a later one takes its own. It hears so once, since a loop that catches this would spin.
-    if (asker.script.stopped && now && this.told !== now) {
+    if (this.stopped && now && this.told !== now) {
       this.told = now;
       throw new ToolError("page_stopped", `code that was stopped kept this page, so take it again with ${this.session.handle(page)}`);
     }

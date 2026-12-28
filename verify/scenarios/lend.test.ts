@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Hush, expectQuit } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
 import { cover, drawn, occlusionArgs, settled } from "../lib/frames";
+import { lendShownToAct } from "../lib/lent";
 import { Mcp } from "../lib/mcp";
 import { ControlClient } from "../../agent/src/control";
 import { pageScripts } from "../../agent/src/webkit/injected";
@@ -183,7 +184,7 @@ test("Claude reads a lent tab by name, and every act, task_start, handoff and ap
   expect((await mcp.tool("task_start", { name: "lent-1", space: "general", allow: ["*"] })).text)
     .toStartWith("bad_name: lent- names belong to tabs the user lends");
   expect((await mcp.tool("handoff", { task: "lent-1", message: "Sign in." })).text).toStartWith("lent_tab: lent-1 is the user's own tab");
-  const count = snap.text.match(/button "count" \[ref=(e\d+)\]/)?.[1];
+  const count = snap.text.match(/button "count" \[ref=(\w+)\]/)?.[1];
   expect(count).toBeDefined();
   expect((await mcp.tool("approve", { task: "lent-1", summary: "Count", ref: count!, wait_s: 5 })).text).toStartWith("lent_tab: lent-1 is the user's own tab");
   expect(lendTab(await hush.state()).title).toBe("clicks:0");
@@ -687,7 +688,7 @@ test("Claude reads and clicks a lent page that has an element named __hush", asy
     expect(read.text).toContain("words");
     await hush.menu(...center((row(await hush.state(), tab) as any).frame), "Allow Claude to Act");
     await hush.waitFor("acting allowed", s => s.lends[0]?.mode === "actions");
-    const ref = /button "Press" \[ref=(e\d+)\]/.exec(read.text)?.[1];
+    const ref = /button "Press" \[ref=(\w+)\]/.exec(read.text)?.[1];
     const clicked = await mcp.tool("execute", { task: lent, code: `await ref(${JSON.stringify(ref)}).click(); return await page.title()` });
     expect(clicked.text).toStartWith("value: Pressed\n");
     await hush.key("l", "cmd", "shift");
@@ -696,6 +697,73 @@ test("Claude reads and clicks a lent page that has an element named __hush", asy
   } finally {
     site.stop(true);
   }
+});
+
+// Every button on this site tells the top page it was clicked, so a click that lands on the wrong one shows.
+const button = (label: string) => `<button onclick="top.clicked.push(this.textContent)">${label}</button>`;
+async function onLentSite(pages: Record<string, string>, test: (lent: string, url: string) => Promise<void>) {
+  const site = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: req => {
+    const { pathname, search } = new URL(req.url);
+    return new Response(`<!doctype html><script>if (top === window) window.clicked = []</script>${pages[pathname] ?? button(decodeURIComponent(search.slice(1)))}`, { headers: { "content-type": "text/html" } });
+  } });
+  try {
+    await hush.newTab(site.url.href);
+    await hush.waitFor("the page", s => s.page?.url === site.url.href && s.page.title === "Shown" && !s.page.loading);
+    await test(await lendShownToAct(hush), site.url.href);
+    await hush.key("l", "cmd", "shift");
+    await hush.waitFor("the lend gone", s => s.lends.length === 0);
+    await hush.key("w", "cmd");
+  } finally {
+    site.stop(true);
+  }
+}
+const valueOf = (ran: { text: string }) => JSON.parse(ran.text.split("\n")[0]!.slice("value: ".length));
+
+// Both agents start on the page anew: one's connection ends as soon as it is idle, and the other never saw the page before.
+test.each(["the same agent back from an idle stop", "a second agent"])("once the user's click swaps a lent page's frames, a ref from before clicks nothing and %s clicks the button its new snapshot shows", async who => {
+  const reader = await Mcp.start(join(hush.dir, "control.sock"), { HUSH_AGENT_IDLE_MS: "1" });
+  const second = who === "a second agent" ? await Mcp.start(join(hush.dir, "control.sock")) : reader;
+  try {
+    await onLentSite({ "/": `<title>Shown</title><style>body{margin:0;height:100vh}</style><iframe src="/frame?Ad"></iframe><iframe src="/frame?Keep draft"></iframe><script>onclick = () => {
+        const frame = document.createElement("iframe"); frame.src = "/frame?Delete all"; frame.onload = () => { document.title = "Swapped"; };
+        document.querySelector("iframe").remove(); document.body.append(frame); }</script>` }, async lent => {
+      const old = (await reader.tool("snapshot", { task: lent })).text.match(/button "Keep draft" \[ref=(\w+)\]/)![1]!;
+      const { x, y, w, h } = (await hush.state()).sidebar.card;
+      await hush.click(x + w / 2, y + h * 0.75);
+      await hush.waitFor("the frames swapped", s => s.page?.title === "Swapped");
+
+      const stale = await reader.tool("execute", { task: lent, code: `const said = await ref("${old}").click({ timeout: 2000 }).then(() => "clicked", error => error.message); return [said, await page.evaluate(() => clicked)]` });
+      // Only an agent that starts anew shows the whole page.
+      expect(stale.text).toContain("\nsnapshot:\n");
+      const ran = await second.tool("execute", { task: lent, code: `const shown = await snapshot(), refs = shown.match(/(?<=\\[ref=)\\w+/g);
+        await ref(/button "Keep draft" \\[ref=(\\w+)\\]/.exec(shown)[1]).click({ timeout: 2000 });
+        return { twice: refs.filter((ref, n) => refs.indexOf(ref) !== n), clicked: await page.evaluate(() => clicked) }` });
+      expect({ stale: valueOf(stale), ran: valueOf(ran) }).toEqual({
+        stale: [`locator.click: the ref ${old} isn't from a current snapshot of this page, so take a new snapshot`, []], ran: { twice: [], clicked: ["Keep draft"] } });
+    });
+  } finally {
+    reader.kill();
+    second.kill();
+  }
+});
+
+test.each(["a task's page", "a lent tab"])("on %s a question about a ref whose page left says it isn't there, and that it is after a step back", async kind => {
+  await onLentSite({ "/": `<title>Shown</title><a href="/next">Next</a><iframe src="/frame?Inside"></iframe>`, "/next": "<title>Next</title>" }, async (lent, url) => {
+    const name = kind === "a lent tab" ? lent : "asks";
+    if (name === "asks") expect((await mcp.tool("task_start", { name, space: "general", allow: ["127.0.0.1"], url })).isError).toBe(false);
+    const ran = await mcp.tool("execute", { task: name, code: `const shown = await snapshot(), refs = [/link "Next" \\[ref=(\\w+)\\]/, /button "Inside" \\[ref=(\\w+)\\]/].map(line => line.exec(shown)[1]);
+      const asked = () => Promise.all(refs.map(async one => [await ref(one).isVisible(), await ref(one).count()]));
+      const before = await asked();
+      await ref(refs[0]).click();
+      for (const one of refs) await ref(one).waitFor({ state: "hidden", timeout: 5000 });
+      const gone = await asked();
+      await page.goBack();
+      return { before, gone, back: await asked(), never: await ref("zzzze1").isVisible().catch(error => error.message) }` });
+    expect(ran.isError, ran.text).toBe(false);
+    const there = [[true, 1], [true, 1]];
+    expect(valueOf(ran)).toEqual({ before: there, gone: [[false, 0], [false, 0]], back: there, never: "the ref zzzze1 isn't from a current snapshot of this page, so take a new snapshot" });
+    if (name === "asks") await mcp.tool("task_end", { task: name });
+  });
 });
 
 test("a lent tab names the data loads that failed while Claude read it, and none from before, and an unwatched tab has no load delegate", async () => {

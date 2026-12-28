@@ -3,6 +3,7 @@ import type { SnapshotChange } from "./diff";
 import type { FailedLoad } from "./loads";
 import type { Used } from "./reads";
 import { URL } from "./url";
+import { cutAt } from "./webkit/refs";
 
 export type TaskEvent =
   | { type: "page"; page: string }
@@ -84,7 +85,8 @@ export function clipChange(change: SnapshotChange, cap: number): SnapshotChange 
   if (change.kind === "none" || change.text.length <= cap) return change;
   // A cut at the end drops the page's content whenever its menus come first, so the main landmark leads.
   const text = change.kind === "full" ? mainFirst(change.text) : change.text;
-  return { kind: change.kind, text: `${text.slice(0, cap)}\n[${cap} of ${change.text.length} characters shown, so read a part with locator.ariaSnapshot() in execute]` };
+  const shown = fit(text, cap);
+  return { kind: change.kind, text: `${shown}\n[${shown.length} of ${change.text.length} characters shown, so read a part with locator.ariaSnapshot() in execute]` };
 }
 
 function mainFirst(text: string): string {
@@ -132,8 +134,16 @@ export function render(value: unknown): string | undefined {
   return clip(text, valueCap);
 }
 
+// A cut ends with a whole line, unless that would drop more than half of what fits.
+function fit(text: string, cap: number): string {
+  const end = text.lastIndexOf("\n", cap);
+  return end * 2 >= cap ? text.slice(0, end) : cutAt(text, cap);
+}
+
 export function clip(text: string, cap: number): string {
-  return text.length <= cap ? text : `${text.slice(0, cap)}[${text.length - cap} more characters cut]`;
+  if (text.length <= cap) return text;
+  const shown = fit(text, cap);
+  return `${shown}[${text.length - shown.length} more characters cut]`;
 }
 
 export function sha12(text: string): string {

@@ -4,6 +4,9 @@ import { pageSource } from "#edge";
 // actionability checks and ai snapshots.
 let made: { script: string; hook: string } | undefined;
 
+// The elements a document gave refs for. An element's name can stand in for a global, so they sit under a symbol.
+export const givenRefs = `globalThis[Symbol.for("hush.refs")]`;
+
 export function pageScripts(): { script: string; hook: string } {
   made ??= build();
   return made;
@@ -15,12 +18,17 @@ function build(): { script: string; hook: string } {
   const cursorRead = "const cursor = style.cursor;";
   if (!source.includes(cursorRead)) throw new Error("the injected script no longer reads style.cursor the way the WebKit driver patches it");
   source = source.replace(cursorRead, `const cursor = style.cursor === "auto" && element.matches("a[href], area[href]") ? "pointer" : style.cursor;`);
+  // An element keeps its ref for as long as it lives, so one that an earlier run of this script marked needs a new ref here.
+  const refRead = "if (!ariaRef || ariaRef.role !== ariaNode.role || ariaRef.name !== ariaNode.name) {";
+  if (!source.includes(refRead)) throw new Error("the injected script no longer gives an element its ref the way the WebKit driver patches it");
+  source = source.replace(refRead, "if (!ariaRef || !ariaRef.ref.startsWith(options.refPrefix) || ariaRef.role !== ariaNode.role || ariaRef.name !== ariaNode.name) {");
   // The options are the ones Playwright passes for its WebKit utility world.
   const options = {
     isUnderTest: false, sdkLanguage: "javascript", testIdAttributeName: "data-testid", stableRafCount: 1,
     browserName: "webkit", shouldPrependErrorPrefix: true, isUtilityWorld: true, customEngines: [],
   };
   // A lent tab must go back with none of this world's listeners or observers, so the world notes each one for __hushOff.
+  // A document that came back can still be asked about a ref it gave, so it keeps those.
   const script = `(() => {
   if (Object.hasOwn(globalThis, "__hush")) return;
   const added = [], observers = [];
@@ -31,7 +39,7 @@ function build(): { script: string; hook: string } {
   };
   const Observer = MutationObserver;
   globalThis.MutationObserver = class extends Observer { constructor(callback) { super(callback); observers.push(this); } };
-  globalThis.__hushOff = () => {
+  globalThis.__hushOff = cameBack => {
     for (const [target, type, listener, options] of added) target.removeEventListener(type, listener, options);
     for (const observer of observers) observer.disconnect();
     EventTarget.prototype.addEventListener = listen;
@@ -40,6 +48,7 @@ function build(): { script: string; hook: string } {
     delete globalThis.__hushInput;
     delete globalThis.__hushListen;
     delete globalThis.__hushOff;
+    if (!cameBack) delete ${givenRefs};
   };
   const module = {};
 ${source}
@@ -48,7 +57,7 @@ ${source}
   globalThis.__hush = () => made ??= new Injected(globalThis, ${JSON.stringify(options)});
   // A document the back-forward cache kept from a lend comes back after Hush took the handler away, so it cleans up itself.
   window.addEventListener("pageshow", event => {
-    if (event.persisted && !(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hush)) globalThis.__hushOff?.();
+    if (event.persisted && !(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hush)) globalThis.__hushOff?.(true);
   });
   // WebKit hands a click or key to the page after Hush's call returns, so the driver waits on when each kind was last heard.
   // A press can replace this document before the driver looks, so each kind starts at the load time and the new document counts as an answer.

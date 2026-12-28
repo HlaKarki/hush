@@ -37,6 +37,7 @@ test("a Playwright that moved or changed its page script says what is missing", 
   sourceFails(sourceMark, `${sourceMark}var source99;\n`).toThrow(sourceError("it has 2 source variables"));
   sourceFails("init_injectedScriptSource", "init_source").toThrow(sourceError("init_injectedScriptSource is not defined"));
   sourceFails("InjectedScript: () => InjectedScript", "Injected: () => Injected").toThrow(sourceError("its source has no InjectedScript"));
+  sourceFails("_lastAriaSnapshotForQuery) == null", "_lastSnapshot) == null").toThrow(sourceError("its source looks a ref up another way"));
 });
 
 test("the installed Playwright gives both", () => {

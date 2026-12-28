@@ -64,7 +64,7 @@ test("the line says what to send instead", () => {
   expect(wrong("execute", { ...run, timeout: 5000 })).toBe("execute has no argument timeout, it takes task, code, doing, timeout_ms");
   expect(wrong("spaces_list", { space: "general" })).toBe("spaces_list has no argument space, it takes none");
   expect(wrong("execute", { task: "form", script: "return 1" })).toBe("execute has no argument script, it takes task, code, doing, timeout_ms\n" +
-    "execute needs code, a string: An async function body, like: await ref('e4').fill('hi'); return page.url()");
+    "execute needs code, a string: An async function body, like: await ref('k7q2e4').fill('hi'); return page.url()");
   expect(wrong("sidebar_add", { space: "general", where: "top" })).toBe(`sidebar_add's where must be one of favorites, pinned, open, and it got "top"`);
   const start = { name: "form", space: "general" };
   expect(wrong("task_start", { ...start, allow: "example.edu" })).toBe(`task_start's allow must be a list like ["example.edu"], and it got "example.edu"`);

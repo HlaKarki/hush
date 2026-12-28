@@ -259,11 +259,14 @@ test("a mouse button whose press got an unreadable reply counts as down", async 
   expect(said).toContain("still has the left mouse button down");
 });
 
+// What a page's snapshot call answers, with the mark the driver offered.
+const shown = (id: number, mark: string, full: string) => good(id, { mark, full, iframeDepths: Object.fromEntries([...full.matchAll(/iframe \[ref=(\w+)\]/g)].map(found => [found[1]!, 0])) });
+
 // One task asks the user while another task on the same connection gets a line nobody can read. Gives the ask's result, its call and what Hush heard after it.
 async function askThenLose(name: string, tool: "handoff" | "approve", listed: { approval?: string } = {}) {
   const path = fakeHush(name);
   const heard: Request[] = [];
-  let ask: Request | undefined, landed = () => {};
+  let ask: Request | undefined, landed = () => {}, ref = "";
   const asked = new Promise<void>(resolve => { landed = resolve; });
   fakes.get(path)!.say = request => {
     const { id, verb, args } = request;
@@ -273,6 +276,7 @@ async function askThenLose(name: string, tool: "handoff" | "approve", listed: { 
     if (verb === "wk.stage") return good(id, { armed: true });
     if (verb === "task.list") return good(id, [{ name: "pay", ...(ask ? listed : {}) }]);
     if (verb === "wk.input") return "\n";
+    if (args.args?.track) return shown(id, args.args.mark, `- button "Pay" [ref=${ref = `${args.args.mark}e1`}]`);
     if (verb !== `task.${tool}`) return undefined;
     ask = request;
     landed();
@@ -282,7 +286,8 @@ async function askThenLose(name: string, tool: "handoff" | "approve", listed: { 
   const text = async (call: ReturnType<Tools["call"]>) => ((await call).content[0] as { text: string }).text;
   try {
     for (const task of ["pay", "other"]) await tools.call("task_start", { name: task, space: "general", allow: ["127.0.0.1"] });
-    const said = text(tools.call(tool, { task: "pay", ...(tool === "approve" ? { summary: "Pay", ref: "e1" } : { message: "Sign in" }) }));
+    await tools.call("snapshot", { task: "pay" });
+    const said = text(tools.call(tool, { task: "pay", ...(tool === "approve" ? { summary: "Pay", ref } : { message: "Sign in" }) }));
     await Promise.race([asked, said.then(early => { throw new Error(`the ask ended before it reached Hush: ${early}`); })]);
     await tools.call("execute", { task: "other", code: "await page.mouse.down()" });
     const result = await said;
@@ -310,7 +315,7 @@ test("an approve that ends without an answer keeps its outline while Hush still 
 async function read(name: string, answers: Record<string, unknown>[], selector = "main", from = "page") {
   let asked = 0;
   const said = await execute(name, `page.setDefaultTimeout(${patience}); return await ${from}.locator("${selector}").textContent()`, ({ id, verb, args }) => {
-    if (verb === "wk.frames") return good(id, [{ name: "f1", url: "http://127.0.0.1/" }]);
+    if (verb === "wk.frames") return good(id, [{ name: args.names[0], url: "http://127.0.0.1/" }]);
     if (verb !== "wk.js" || args.args?.selector !== selector) return undefined;
     const answer = answers[Math.min(asked++, answers.length - 1)]!;
     return "code" in answer ? JSON.stringify({ id, ok: false, error: answer }) + "\n" : good(id, answer.value ?? answer);
@@ -343,10 +348,43 @@ test("a locator in a frameLocator asks again after its frame went, since each tr
   expect(asked).toBe(2);
 });
 
-test("a ref in a frame that went fails at once, since no later try can find its frame", async () => {
-  const { said, asked } = await read("frame gone", [noFrame], "aria-ref=f1e3");
-  expect(said).toStartWith("code_failed: locator.textContent: no_frame: no frame f1 on t1");
-  expect(asked).toBe(1);
+// WebKit's words for a call in a frame that left. Hush says no_frame when it forgot the frame's name.
+const noDocument = { code: "js", message: "JavaScript execution targeted an invalid frame" };
+const strictly = { code: "js", message: "Error: strict mode violation" };
+
+async function readInFrame(name: string, answers: Record<string, unknown>[]) {
+  const asked: (string | undefined)[] = [], marks: Record<string, string> = {};
+  let ref = "", framed = "";
+  const said = await execute(name, `page.setDefaultTimeout(${patience}); return await ref((await snapshot()).match(/button \\[ref=(\\w+)/)[1]).textContent()`, ({ id, verb, args }) => {
+    if (verb === "wk.frames") return good(id, [{ name: args.names[0], url: "http://127.0.0.1/" }]);
+    // A document keeps the first mark it was offered.
+    const mark = args.args?.track && (marks[args.frame ?? "main"] ??= args.args.mark);
+    if (mark && args.frame) framed = args.frame;
+    if (mark) return shown(id, mark, `- ${args.frame ? "button" : "iframe"} [ref=${ref = `${mark}e3`}]`);
+    if (!args.args?.selector) return undefined;
+    asked.push(args.frame);
+    const answer = answers[Math.min(asked.length, answers.length) - 1]!;
+    return "code" in answer ? JSON.stringify({ id, ok: false, error: answer }) + "\n" : good(id, answer.value ?? answer);
+  });
+  return { said, asked, ref, framed };
+}
+
+test.each([["Hush forgot", noFrame], ["left the page", noDocument]] as const)("a ref goes to the frame whose snapshot gave it, and fails at once when Hush says that frame %s", async (what, error) => {
+  const { said, asked, ref, framed } = await readInFrame(what, [error]);
+  expect(said).toStartWith(`code_failed: locator.textContent: the ref ${ref} isn't from a current snapshot of this page, so take a new snapshot`);
+  expect(asked).toEqual([framed, framed]);
+});
+
+test("a ref in a frame that is still there fails with the page's own words", async () => {
+  const { said, asked, framed } = await readInFrame("still there", [strictly, { value: null }]);
+  expect(said).toStartWith("code_failed: locator.textContent: Error: strict mode violation");
+  expect(asked).toEqual([framed, framed]);
+});
+
+test.each(["e12", "f1e3", "k7q2e12"])("the ref %s that no snapshot of this page gave fails before Hush is asked", async ref => {
+  const { said, asked } = await read(`stray ${ref}`, [{ value: "read" }], `aria-ref=${ref}`);
+  expect(said).toStartWith(`code_failed: locator.textContent: the ref ${ref} isn't from a current snapshot of this page, so take a new snapshot`);
+  expect(asked).toBe(0);
 });
 
 test("a locator fails at once on what this WebKit can't do", async () => {

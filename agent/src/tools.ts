@@ -212,7 +212,7 @@ const loose: Definition[] = [
     description: "Run an async JavaScript function body with Playwright against a task's pages. Put steps that " +
       "don't need you to read the page between them in one call. In scope: page (the " +
       "current Page), context, pages() (each page's id and URL), use(id) (make a page current and return it), snapshot() " +
-      "(the current page's full AI snapshot with refs), ref(id) (a Locator for a ref like e12), screenshot({ fullPage, " +
+      "(the current page's full AI snapshot with refs), ref(id) (a Locator for a ref like k7q2e12), screenshot({ fullPage, " +
       "ref }) (saves a PNG and returns its path). Return a value to see it. Every result shows the current page's URL, title " +
       "and the snapshot lines that changed, cut to 4,000 characters when the code returns a value, plus events like new tabs and console errors. A tab the page opens becomes the current page. A dialog (alert, confirm, prompt, " +
       "beforeunload) that your own page.on('dialog') doesn't answer pauses the result: answer it with the dialog tool, " +
@@ -230,7 +230,7 @@ const loose: Definition[] = [
       type: "object",
       properties: {
         task,
-        code: { type: "string", description: "An async function body, like: await ref('e4').fill('hi'); return page.url()" },
+        code: { type: "string", description: "An async function body, like: await ref('k7q2e4').fill('hi'); return page.url()" },
         doing: { type: "string", description: "A few words for the user on what this code does, like \"Filling in the shipping form\". " +
           "Hush shows them on the tab while you work in it." },
         // A timer set for longer than 2^31 - 1 ms fires at once, so the range ends there.
@@ -288,7 +288,7 @@ const loose: Definition[] = [
       properties: {
         task,
         summary: { type: "string", description: "One sentence for the user of what the click does, up to 300 characters, like: Send the reply to Alex." },
-        ref: { type: "string", description: "The control's ref, like e12, from the current page's latest snapshot." },
+        ref: { type: "string", description: "The control's ref, like k7q2e12, from the current page's latest snapshot." },
         wait_s: {
           type: "number", minimum: 1, maximum: 600,
           description: "Leave it out to wait until the user answers. With it, 1 to 600 seconds, approval_pending comes back " +

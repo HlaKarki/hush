@@ -988,7 +988,7 @@ export class WebKitSession implements Wire {
   }
 
   private note(id: string, entry: Entry, asker?: Asker) {
-    if (this.notes && !asker?.script.stopped &&!this.notes.has(id)) this.notes.set(id, entry.snapshot ? describeRef(entry.snapshot, id) : null);
+    if (this.notes && !asker?.script.stopped && !this.notes.has(id)) this.notes.set(id, entry.snapshot ? describeRef(entry.snapshot, id) : null);
   }
 
   private pick(id?: string): Entry {

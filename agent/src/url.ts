@@ -132,7 +132,6 @@ function readPort(url: Parts, digits: string): boolean {
   return true;
 }
 
-// Takes the path without the slash it begins with.
 function readPath(url: Parts, text: string): Parts {
   const path = url.path as string[], file = url.scheme === "file";
   const parts = text.split(isSpecial(url.scheme) ? /[/\\]/ : "/");

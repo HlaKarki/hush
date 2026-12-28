@@ -2,10 +2,8 @@ export type SnapshotChange = { kind: "none" } | { kind: "diff"; text: string } |
 
 type Op = { mark: "-" | "+"; index: number };
 
-// Two pages with little in common would keep the search going for seconds, so past this many steps the stretch is split instead.
-const maxSteps = 500_000;
-// Past this many line pairs the table gets too big to be worth it, so a longer stretch first splits at the lines it kept.
-const maxCells = 250_000;
+// Two pages with little in common would take seconds, so a stretch that needs more search steps and more line pairs than this splits at the lines it kept.
+const maxWork = 500_000;
 
 // Diffs two aria snapshots line by line. Each changed line comes after the ancestor lines not already printed above it,
 // so the reader knows where on the page it is without the whole tree.
@@ -49,7 +47,7 @@ function diffRange(old: string[], now: string[], oldStart: number, oldEnd: numbe
     nowEnd--;
   }
   if (diffSearch(old, now, oldStart, oldEnd, nowStart, nowEnd, ops)) return;
-  if ((oldEnd - oldStart) * (nowEnd - nowStart) <= maxCells) return diffTable(old, now, oldStart, oldEnd, nowStart, nowEnd, ops);
+  if ((oldEnd - oldStart) * (nowEnd - nowStart) <= maxWork) return diffTable(old, now, oldStart, oldEnd, nowStart, nowEnd, ops);
   const kept = anchors(old, now, oldStart, oldEnd, nowStart, nowEnd);
   if (!kept.length) {
     for (let i = oldStart; i < oldEnd; i++) ops.push({ mark: "-", index: i });
@@ -72,7 +70,10 @@ function diffSearch(old: string[], now: string[], oldStart: number, oldEnd: numb
   // reach[d][x] is how many old lines, counted from the end, d edits get through when x of them are removals.
   const reach: Int32Array[] = [];
   // The table answers in one step for each pair of lines, so a search that needs more than that is no gain.
-  const most = Math.min(maxSteps, n * m);
+  const most = Math.min(maxWork, n * m);
+  // d edits take at least d(d + 1) / 2 steps, so a search that has to give up is known before it starts.
+  const fewest = n + m - 2 * inCommon(old, now, oldStart, oldEnd, nowStart, nowEnd);
+  if (fewest * (fewest + 1) / 2 > most) return false;
   let steps = 0;
   for (let d = 0, done = false; !done; d++) {
     const last = reach[d - 1];
@@ -108,6 +109,20 @@ function diffSearch(old: string[], now: string[], oldStart: number, oldEnd: numb
     else ops.push({ mark: "+", index: nowStart + j++ });
   }
   return true;
+}
+
+// How many lines the two stretches share in any order, so no diff can keep more.
+function inCommon(old: string[], now: string[], oldStart: number, oldEnd: number, nowStart: number, nowEnd: number): number {
+  const spare = new Map<string, number>();
+  for (let i = oldStart; i < oldEnd; i++) spare.set(old[i]!, (spare.get(old[i]!) ?? 0) + 1);
+  let count = 0;
+  for (let j = nowStart; j < nowEnd; j++) {
+    const have = spare.get(now[j]!) ?? 0;
+    if (!have) continue;
+    spare.set(now[j]!, have - 1);
+    count++;
+  }
+  return count;
 }
 
 // The longest run, in order, of lines that each stretch holds exactly once.

@@ -100,6 +100,11 @@ const fillsWindow = async (page: any, name: string) => {
 
 test("a player under a transformed row, a clip and a z-index fills the window and takes the hits", async () => {
   const page = await nested("/fullscreen-nested", "Nested");
+  // Hush's script runs among the page's globals, so full screen has to work on a page that replaced some.
+  await page.evaluate(() => {
+    for (const name of ["HTMLDialogElement", "HTMLFrameElement", "HTMLIFrameElement", "HTMLVideoElement"]) (globalThis as any)[name] = undefined;
+    Object.getPrototypeOf = Object.getOwnPropertyDescriptor = undefined as any;
+  });
   await goFull();
   await hush.waitFor("the player full screen", s => s.page.title === "nested true");
   // The top layer adds its own background, border and padding, and a player's look stays as the page wrote it, then and later.

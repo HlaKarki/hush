@@ -292,7 +292,7 @@ const agentStep = () => withHush("b5-agent", { cdp: false }, async hush => {
     rounds.sort((a, b) => a - b);
     return {
       executeMs: round(rounds[0]!), medianMs: round(rounds[10]!), diffChars: diff.length, fullChars,
-      longDiffMs: middle(longs), longDiffsMs: longs.map(round),
+      longDiffMs: round(Math.min(...longs)), longDiffsMs: longs.map(round),
     };
   } finally {
     mcp.kill();

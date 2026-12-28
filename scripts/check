@@ -22,7 +22,7 @@ grep -E 'Test run with' $logs/unit.log
 
 print "== agent"
 [[ -d agent/node_modules ]] || (cd agent && bun install --silent)
-if ! (cd agent && limit 120 ./node_modules/.bin/tsc -p . && limit 60 bun test src) >$logs/agent.log 2>&1; then
+if ! (cd agent && limit 120 ./node_modules/.bin/tsc -p . && limit 120 ./node_modules/.bin/tsc -p tsconfig.edge.json && limit 60 bun test src) >$logs/agent.log 2>&1; then
   tail -40 $logs/agent.log
   print "agent checks failed, full log at $logs/agent.log"; exit 1
 fi

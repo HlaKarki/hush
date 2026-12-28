@@ -22,7 +22,7 @@ function build(): { script: string; hook: string } {
   };
   // A lent tab must go back with none of this world's listeners or observers, so the world notes each one for __hushOff.
   const script = `(() => {
-  if (globalThis.__hush) return;
+  if (Object.hasOwn(globalThis, "__hush")) return;
   const added = [], observers = [];
   const listen = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function (type, listener, options) {
@@ -64,16 +64,17 @@ ${source}
   // A page that writes its own frame takes every listener off it, so the driver puts these back before each press.
   globalThis.__hushListen = () => { for (const [type, listener] of hears) listen.call(window, type, listener, true); };
   const post = body => { try { window.webkit.messageHandlers.hush.postMessage(body); } catch {} };
+  const cut = value => typeof value === "string" ? value.slice(0, 4000) : value;
   // A capturing listener also hears an image or script that failed to load, which targets its own element.
-  window.addEventListener("error", event => { if (event.target === window) post({ type: "pageerror", world: "hush", message: event.message,
-    stack: event.error && event.error.stack || null }); }, true);
+  window.addEventListener("error", event => { if (event.target === window) post({ type: "pageerror", world: "hush", message: cut(event.message),
+    stack: cut(event.error && event.error.stack || null) }); }, true);
   window.addEventListener("unhandledrejection", event => post({ type: "pageerror", world: "hush", rejection: true,
-    message: String(event.reason && event.reason.message || event.reason) }), true);
+    message: cut(String(event.reason && event.reason.message || event.reason)) }), true);
 })();`;
   // console is per world, so only a page world hook hears a page's console.error. The page can post to it too, so
   // page errors come only from Hush's world.
   const hook = `(() => {
-  if (window.__hushHooked) return;
+  if (Object.hasOwn(window, "__hushHooked")) return;
   window.__hushHooked = true;
   const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.hushConsole;
   if (!handler) return;

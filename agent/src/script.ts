@@ -1,4 +1,4 @@
-import { URL } from "#edge";
+import { URL } from "./url";
 
 // A finished chat's steps, which Hush saves as a script that replay.ts runs again with no model.
 export type RefDesc = { role: string; name: string; nth: number };

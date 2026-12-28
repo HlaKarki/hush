@@ -1,9 +1,10 @@
-import { now, URL } from "#edge";
+import { now } from "#edge";
 import { fitted } from "./args";
 import { HushLink } from "./link";
 import { replayName, samePlace, type Script, type Step } from "./script";
 import type { Frame } from "./session";
 import { definitions, Tools, type ToolResult } from "./tools";
+import { URL } from "./url";
 
 // Runs a saved script again with no model. Hush reads stdout the way it reads claude's stream-json, so the replay
 // shows as a chat of its own.

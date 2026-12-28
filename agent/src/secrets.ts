@@ -1,4 +1,4 @@
-import { URLSearchParams } from "#edge";
+import { URLSearchParams } from "./url";
 
 const hiddenPassword = "(hidden password)";
 // A short value would blank ordinary words all over a result, so only values this long get hidden.

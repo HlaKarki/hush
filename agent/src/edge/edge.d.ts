@@ -50,9 +50,5 @@ export type UrlMatcher = (base: string | undefined, url: string, match: unknown,
 export function urlMatcher(): UrlMatcher;
 export function pageSource(): string;
 
-export interface URL { readonly href: string; readonly origin: string; readonly host: string; readonly hostname: string; readonly pathname: string; readonly search: string; readonly hash: string }
-export const URL: new (url: string, base?: string) => URL;
-export interface URLSearchParams extends Iterable<[string, string]> {}
-export const URLSearchParams: new (init: string | Record<string, string>) => URLSearchParams;
-export interface Buffer extends Uint8Array { toString(encoding?: "utf8" | "base64" | "hex"): string }
-export const Buffer: { from(text: string, encoding?: "utf8" | "base64" | "hex"): Buffer };
+// A host name with letters outside ASCII as a URL writes it, like xn--bcher-kva.de, or null when none is allowed.
+export function asciiHost(name: string): string | null;

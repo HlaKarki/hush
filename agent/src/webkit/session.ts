@@ -1,4 +1,4 @@
-import { compile, config, now, prepare, readShot, setTimeout, shotNames, uuid } from "#edge";
+import { compile, config, now, prepare, readShot, setTimeout, shotNames, sleep, uuid } from "#edge";
 import { Cancelled, type Call } from "../call";
 import { Clock } from "../clock";
 import { ControlError, type ControlClient } from "../control";
@@ -14,7 +14,7 @@ import {
 import { failedLoads, type FailedLoad } from "../loads";
 import { shownURL } from "../urls";
 import { noRouting, watchInstead } from "./network";
-import { Feed, MissingError, never, Page, settled, strict, WkDialog, type Locator, type Wire, type WkEvent } from "./page";
+import { Feed, MissingError, never, Page, refusalPause, refused, settled, strict, WkDialog, type Locator, type Wire, type WkEvent } from "./page";
 
 type Entry = { id: string; agent: string; page: Page; seeded: Promise<void>; snapshot?: string; snapshotURL?: string; dialog?: Held; filledURL?: string };
 type Held = { dialog: WkDialog; kind: string; message: string };
@@ -31,6 +31,9 @@ type Paused = { run: Promise<Outcome>; script: Script; code: string; from: strin
 
 // The user has the page or closed the task, so Hush refuses the rest of a script too.
 const stopsScript = new Set(["paused", "task_closed"]);
+
+// The scripts of every task that run and were not stopped.
+const live = new Set<Script>();
 
 const frameWidth = 800;
 const frameBytes = 700_000;
@@ -212,13 +215,19 @@ export class WebKitSession implements Wire {
   // A page keeps its listeners for as long as it is open, so a stopped script's go now with all they hold.
   private halt(script: Script) {
     script.stopped = true;
+    live.delete(script);
     for (const { page } of this.byId.values()) page.drop(script.bound);
   }
 
   async call(page: string, verb: string, args: Record<string, unknown> = {}, ms?: number, asker?: Asker): Promise<any> {
     if (asker?.script.stopped) return never();
-    this.check();
-    this.refuseStopped(asker);
+    try {
+      this.check();
+      this.refuseStopped(asker);
+    } catch (error) {
+      if (asker) await sleep(refusalPause);
+      throw error;
+    }
     const script = asker?.listener ? undefined : asker?.script;
     try {
       // Hush lets only the Ask Claude chat that lent a tab act in it, so a lent tab's verbs say which chat is asking.
@@ -238,7 +247,12 @@ export class WebKitSession implements Wire {
   async newPage(asker?: Asker): Promise<Page> {
     const seq = this.feed.seq;
     if (asker?.script.stopped) return never();
-    this.refuseStopped(asker);
+    try {
+      this.refuseStopped(asker);
+    } catch (error) {
+      await sleep(refusalPause);
+      throw error;
+    }
     const opening = { script: asker?.script };
     this.opening.add(opening);
     const { targetID } = await this.control.call("task.open", { name: this.name, url: "about:blank" }).catch((error: unknown) => {
@@ -374,6 +388,7 @@ export class WebKitSession implements Wire {
     });
     this.clocks.add(clock);
     this.running.push(script);
+    live.add(script);
     this.pace();
     try {
       const run = typeof code === "string" ? compile(helperNames, code) : code as ReturnType<typeof compile>;
@@ -394,6 +409,7 @@ export class WebKitSession implements Wire {
       clock.stop();
       this.clocks.delete(clock);
       this.running.splice(this.running.indexOf(script), 1);
+      live.delete(script);
       script.over = true;
     }
   }
@@ -1014,8 +1030,6 @@ export class WebKitSession implements Wire {
 
 // The task as one script holds it. Its pages, locators and listeners all carry one of these, so a stop finds the script however its code came to run.
 class ScriptWire implements Wire {
-  // The later script that heard this page's own script was stopped.
-  private told?: Script;
   constructor(private readonly session: WebKitSession, private script: Script, private readonly listener = false) {}
 
   get ear(): ScriptWire | undefined {
@@ -1059,14 +1073,15 @@ class ScriptWire implements Wire {
     return bound;
   }
 
+  // The script that asks can be another task's, so any that runs counts.
+  refusal(page?: string) {
+    if (!live.size) return undefined;
+    return new ToolError("page_stopped", page ? `code that was stopped kept this page, so take it again with ${this.session.handle(page)}`
+      : "code that was stopped kept this context, so use this script's own");
+  }
+
   async call(page: string, verb: string, args?: Record<string, unknown>, ms?: number): Promise<any> {
-    const asker = this.asker(), now = this.session.newest();
-    // The stopped script can still hold this page, so a later one takes its own. It hears so once, since a loop that catches this would spin.
-    if (this.stopped && now && this.told !== now) {
-      this.told = now;
-      throw new ToolError("page_stopped", `code that was stopped kept this page, so take it again with ${this.session.handle(page)}`);
-    }
-    return await this.session.call(page, verb, args, ms, asker);
+    return await this.session.call(page, verb, args, ms, this.asker());
   }
   context() { return this.asker().script.context; }
   newPage() { return this.session.newPage(this.asker()); }
@@ -1089,7 +1104,7 @@ class ScriptWire implements Wire {
 class Context {
   readonly proxy: Context;
   constructor(private readonly session: ScriptWire) {
-    this.proxy = strict(this, "context");
+    this.proxy = strict<Context>(this, "context", {}, method => refused(session, undefined, method) ?? method);
   }
   pages() { return this.session.allPages(); }
   newPage() { return this.session.newPage(); }

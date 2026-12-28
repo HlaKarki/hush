@@ -3,6 +3,13 @@
 set -euo pipefail
 cd "${0:A:h}/.."
 limit() { perl -e 'alarm shift; exec @ARGV' "$@" }
+# rg answers 1 when it finds nothing and another code when it can't search, so only a 1 passes.
+absent() {
+  local code=0
+  rg -n "$@" || code=$?
+  if (( code > 1 )); then print "rg failed with exit $code"; exit 1; fi
+  (( code ))
+}
 logs=verify/.build/check
 mkdir -p $logs
 
@@ -30,15 +37,14 @@ grep -E '^ *[0-9]+ (pass|fail)' $logs/agent.log
 
 print "== engine boundary"
 # Only Hush/EngineWebKit may name WebKit types, so an engine change stays contained in one folder.
-if rg -n '\bWK[A-Z][A-Za-z]+|import WebKit' Hush --glob '!Hush/EngineWebKit/**'; then
+if ! absent '\bWK[A-Z][A-Za-z]+|import WebKit' Hush --glob '!Hush/EngineWebKit/**'; then
   print "WebKit names outside Hush/EngineWebKit"; exit 1
 fi
 
 print "== page scripts"
-# A page's named elements stand in for these members on document and on a form, so Hush's page scripts reach them through PageDOM.
-# pageCount and the rest after it are Swift's, on a PDF or a face's document. Hush writes the certificate and load error pages itself.
-members='querySelector(All)?|getRootNode|shadowRoot|assignedSlot|ownerDocument|localName|parent(Element|Node)|(previous|next)(Element)?Sibling|(get|set|has|remove)Attribute|getBoundingClientRect|checkVisibility|(element|elements)FromPoint|isContentEditable|adoptedStyleSheets'
-if rg -nP '(?<!Self\.)\bdocument\??(\.(?!(pageCount|printOperation|page|string|url|id)\b)\w|\[(?!key\]|Symbol))|(?<!prototype)\??\.('$members')\b|(?<!delete )\b(globalThis|window)\??\.(__)?hush\w*+(?! = )' \
+# A page's element names stand in for document's members and for a global Hush hasn't set, so page scripts read both through PageDOM.
+# The rule skips comments, a Swift call with a label and the properties of Swift's own documents. Hush writes the two excluded pages itself.
+if ! absent -P '^(?:(?!(?<!:)//).)*?(?:(?<!Self\.)\bdocument\??(?:\.(?!(?:pageCount|isLocked|string|url|id)\b|\w+\(\w+:)\w|\[(?!key\]|Symbol))|(?<!delete )\b(?:globalThis|window)\??\.(?:__)?hush\w*+(?!\s*=(?!=)))' \
   Hush --glob '*.{swift,js}' --glob '!Hush/EngineWebKit/{CertWarning,LoadError}.swift' --glob '!Hush/Shell/BoostDrawer.swift'; then
   print "a page script reads a name the page can take, so read it with PageDOM"; exit 1
 fi

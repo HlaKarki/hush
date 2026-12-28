@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { Hush, expectQuit, macprobe, repo } from "../lib/hush";
 import { serveFixtures } from "../lib/fixtures";
-import { cover, drawn, occlusionArgs } from "../lib/frames";
+import { cover, drawn, occlusionArgs, settled } from "../lib/frames";
 import { center, row } from "../lib/sidebar";
 
 // S17 tab sleep: a tab the user hasn't looked at for --hush-sleep-after seconds drops its renderer,
@@ -50,6 +50,7 @@ test("the shown tab draws while its window shows, stops while the window is cove
   expect(before.visibility).toBe("visible");
   expect(before.frames).toBeGreaterThan(5);
   await cover(hush, true);
+  await settled(hush, shown, "hidden");
   expect(await drawn(hush, shown)).toEqual({ frames: 0, visibility: "hidden" });
   await cover(hush, false);
   const again = await drawn(hush, shown);

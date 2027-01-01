@@ -1,8 +1,18 @@
 # Hush
 
-Hush is a Mac browser with Arc's layout, built so Claude can work in it beside you. Pages run on WebKit, the engine Safari uses.
+Hush is my own Mac browser. It has Arc's layout, and Claude can work in it beside you. Pages run on WebKit, the engine Safari uses.
 
-Hush is one person's daily browser and is in alpha. There is no download, so you build it from source.
+I started it in November 2026, and it's been my daily driver since. It is in alpha and built around how I work. You're welcome to look around, build it or take parts of it.
+
+## Before you build it
+
+Hush is a personal project, shared as is. The [MIT License](LICENSE) comes with no warranty, so you use Hush at your own risk.
+
+- Things break. Features change or go away without notice, and I don't promise support. Hush also uses private parts of WebKit, so a macOS update can break it.
+- You update it yourself. There is no download and no automatic update. WebKit's own security fixes come with macOS, but a fix in Hush reaches you only when you pull and install again.
+- Hush has had no outside security review. Any program that runs under your Mac account can start work in your signed-in Spaces, and Hush doesn't ask you first. Don't use it on a Mac that runs programs you don't trust.
+- Claude can get things wrong. A page can hold text that tries to trick it, and the code Claude runs for a task is not sandboxed from your Mac. Claude is told to get your OK before it sends, posts, pays or deletes, but that is an instruction, so it can fail.
+- Pages you let Claude read go to the model provider your Claude Code uses, and that includes pages you are signed in to.
 
 ## Browse
 
@@ -109,3 +119,5 @@ Ask Claude inside Hush needs no setup. To let Claude Code in a terminal run task
 ## License
 
 Hush is released under the [MIT License](LICENSE). [NOTICE](NOTICE) lists the third-party material in the repo.
+
+Hush is not affiliated with The Browser Company, Apple, Google or Anthropic.

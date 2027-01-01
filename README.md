@@ -4,6 +4,9 @@ Hush is my own Mac browser. It has Arc's layout, and Claude can work in it besid
 
 I started it in November 2026, and it's been my daily driver since. It is in alpha and built around how I work. You're welcome to look around, build it or take parts of it.
 
+> [!WARNING]
+> Alpha, shared as is. Use at your own risk.
+
 ## Before you build it
 
 Hush is a personal project, shared as is. The [MIT License](LICENSE) comes with no warranty, so you use Hush at your own risk.
